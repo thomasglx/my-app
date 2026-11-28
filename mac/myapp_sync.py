@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 1
+VERSION = 2
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -24,6 +24,9 @@ PATHS = {  # overridable for tests
     "messages": os.environ.get("MYAPP_CHATDB", os.path.join(HOME, "Library/Messages/chat.db")),
     "whatsapp": os.environ.get("MYAPP_WADB", os.path.join(HOME, "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite")),
     "calls": os.environ.get("MYAPP_CALLDB", os.path.join(HOME, "Library/Application Support/CallHistoryDB/CallHistory.storedata")),
+    "voicememos": os.environ.get("MYAPP_VMDIRS", os.pathsep.join([
+        os.path.join(HOME, "Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings"),
+        os.path.join(HOME, "Library/Application Support/com.apple.voicememos/Recordings")])),
     "contacts": os.environ.get("MYAPP_ABGLOB", os.path.join(HOME, "Library/Application Support/AddressBook/**/AddressBook-v22.abcddb")),
 }
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
@@ -407,6 +410,176 @@ def enrich_profiles(state):
     return state["pdl_status"]
 
 
+# ------------------------------------------------------------------ call recordings (Voice Memos → local Whisper → transcript)
+VM_MIN_SECONDS = 120                     # shorter recordings are not calls
+VM_WINDOW_MIN = 60                       # a recording starting within 1 h of a booked call belongs to it
+WORKER_MAX_MIN = 120                     # a transcription running longer than this is killed and retried
+
+
+def load_calls(state):
+    """Booked / done calls of tracked people: [{person, name, firm, at (ISO or date), kind}] (cached 30 min)."""
+    cache = os.path.join(DIR, "calls.json")
+    if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 1800:
+        return json.load(open(cache))
+    base = gh("export/networking.json", raw=True) or {}
+    ov = gh("state/networking_overrides.json", raw=True) or {}
+    people = {p["id"]: p for p in base.get("people", [])}
+    people.update({k: {**v, "id": k} for k, v in (ov.get("people_new") or {}).items()})
+    for k, patch in (ov.get("people") or {}).items():
+        if k in people: people[k] = {**people[k], **patch}
+    hidden = set(ov.get("deleted_events") or [])
+    out = []
+    for e in base.get("events", []) + ov.get("events", []):
+        if e.get("id") in hidden or e.get("type") not in ("call_booked", "call_done"): continue
+        p = people.get(e.get("person"), {})
+        out.append({"person": e["person"], "name": p.get("name", ""), "firm": p.get("firm", ""),
+                    "at": e.get("call_at") or e.get("at"), "kind": e["type"]})
+    json.dump(out, open(cache, "w"))
+    return out
+
+
+def _parse_when(v):
+    v = str(v or "")
+    try:
+        if len(v) == 10: return datetime.fromisoformat(v + "T12:00:00+00:00"), True          # date only
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.replace(tzinfo=datetime.now().astimezone().tzinfo)), False   # app times are local
+    except ValueError:
+        return None, False
+
+
+def vm_db():
+    for d in PATHS["voicememos"].split(os.pathsep):
+        db = os.path.join(d, "CloudRecordings.db")
+        if os.path.exists(db): return d, db
+    return None, None
+
+
+def vm_schema(db):
+    """Column names only (no content): lets us check the Voice Memos layout from the repo before renaming anything."""
+    c = ro(db)
+    cols = [r[1] for r in c.execute("PRAGMA table_info(ZCLOUDRECORDING)").fetchall()]
+    c.close()
+    return cols
+
+
+def read_voicememos(m, since, state):
+    """Find new recordings, attach each to a call, transcribe locally in the background, upload the transcript.
+       Recordings that match no call never leave the Mac."""
+    d, db = vm_db()
+    if not db: return "no Voice Memos library found"
+    cols = vm_schema(db)
+    state["vm_cols"] = cols
+    have = lambda c: c in cols
+    vm = state.setdefault("vm", {})
+    state.setdefault("vm_since", iso(datetime.now(timezone.utc) - timedelta(days=1)))   # nothing older than the install
+    since_s = (datetime.fromisoformat(state["vm_since"].replace("Z", "+00:00")) - APPLE_EPOCH).total_seconds()
+    sel = ", ".join(c for c in ("Z_PK", "ZUNIQUEID", "ZDATE", "ZDURATION", "ZPATH", "ZCUSTOMLABEL", "ZENCRYPTEDTITLE") if have(c))
+    c = ro(db)
+    rows = [dict(zip([x.strip() for x in sel.split(",")], r)) for r in c.execute(f"SELECT {sel} FROM ZCLOUDRECORDING WHERE ZDATE > ? ORDER BY ZDATE", (since_s,)).fetchall()]
+    c.close()
+    calls = load_calls(state)
+    os.makedirs(os.path.join(DIR, "audio"), exist_ok=True)
+    stats = {"new": 0, "transcribing": 0, "done": 0, "unmatched": 0}
+    for r in rows:
+        uid = str(r.get("ZUNIQUEID") or r["Z_PK"])
+        st = vm.get(uid, {})
+        if st.get("status") in ("done", "skipped"): stats["done" if st["status"] == "done" else "unmatched"] += 1; continue
+        if (r.get("ZDURATION") or 0) < VM_MIN_SECONDS: vm[uid] = {"status": "skipped", "why": "short"}; continue
+        start = apple_time(r["ZDATE"]); title = str(r.get("ZCUSTOMLABEL") or r.get("ZENCRYPTEDTITLE") or "")
+        if not st.get("person"):
+            pid = None
+            for cl in calls:                                       # 1) the person's name in the memo title
+                if cl["name"] and key(cl["name"]) and key(cl["name"]) in key(title): pid = cl["person"]; break
+            if not pid:                                            # 2) a call booked around that time
+                best = None
+                for cl in calls:
+                    when, date_only = _parse_when(cl["at"])
+                    if not when: continue
+                    gap = abs((when - start).total_seconds()) / 60
+                    ok = (when.date() == start.astimezone().date()) if date_only else gap <= VM_WINDOW_MIN
+                    if ok and (best is None or gap < best[0]): best = (gap, cl["person"])
+                pid = best and best[1]
+            if not pid:
+                if (datetime.now(timezone.utc) - start).total_seconds() > 3 * 86400: vm[uid] = {"status": "skipped", "why": "no call"}
+                stats["unmatched"] += 1; continue
+            cl = next(x for x in calls if x["person"] == pid)
+            st = vm[uid] = {"status": "new", "person": pid, "name": cl["name"], "firm": cl["firm"], "start": iso(start),
+                            "duration": int(r["ZDURATION"]), "path": r.get("ZPATH") or ""}
+        wav = os.path.join(DIR, "audio", uid + ".wav"); out = os.path.join(DIR, "audio", uid + ".json")
+        if st["status"] == "new":
+            src = st["path"] if os.path.isabs(st["path"]) else os.path.join(d, st["path"])
+            if not os.path.exists(src): continue                   # still downloading from iCloud
+            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", src, wav], check=True, capture_output=True)
+            st["status"] = "converted"; stats["new"] += 1
+        if st["status"] in ("converted", "transcribing") and os.path.exists(out):
+            res = json.load(open(out))
+            key_ = f"{st['start'][:10]}_{st['person']}_{uid[:6]}"
+            doc = {"person": st["person"], "name": st["name"], "firm": st["firm"], "call_at": st["start"],
+                   "duration_min": round(st["duration"] / 60), "language": res.get("language"), "text": res.get("text", ""),
+                   "memo_title": title, "at": iso(datetime.now(timezone.utc))}
+            if not DRY:
+                gh(f"state/transcripts/{key_}.json", "PUT", {"message": f"Transcript: call with {st['name']}",
+                   "content": base64.b64encode(json.dumps(doc, ensure_ascii=False, indent=1).encode()).decode(),
+                   "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            st.update({"status": "done", "transcript": key_}); stats["done"] += 1
+            for f in (wav, out): 
+                try: os.remove(f)
+                except OSError: pass
+            notify("Call recording transcribed", f"{st['name']}: the recap will be ready at the next run (8:00, 12:00, 16:00 or 20:00).")
+            continue
+        if st["status"] in ("converted", "transcribing"):
+            stats["transcribing"] += 1
+    # one transcription at a time, in the background (it can take a few minutes)
+    lock = os.path.join(DIR, "audio", "worker.lock")
+    running = os.path.exists(lock) and time.time() - os.path.getmtime(lock) < WORKER_MAX_MIN * 60
+    if not running:
+        todo = [u for u, s in vm.items() if s.get("status") in ("converted", "transcribing") and not os.path.exists(os.path.join(DIR, "audio", u + ".json"))]
+        py = os.path.join(DIR, "venv/bin/python")
+        if todo and os.path.exists(py):
+            u = todo[0]; vm[u]["status"] = "transcribing"; vm[u]["tries"] = vm[u].get("tries", 0) + 1
+            if vm[u]["tries"] > 3:
+                vm[u]["status"] = "failed"; log("transcription failed 3 times for", u, "(see transcribe.log)")
+                return "error: transcription failed (see transcribe.log)"
+            open(lock, "w").write(u)
+            subprocess.Popen(f'"{py}" "{os.path.join(DIR, "transcribe.py")}" "{os.path.join(DIR, "audio", u + ".wav")}" "{os.path.join(DIR, "audio", u + ".json")}"; rm -f "{lock}"',
+                             shell=True, start_new_session=True, stdout=open(os.path.join(DIR, "transcribe.log"), "a"), stderr=subprocess.STDOUT)
+        elif todo:
+            return "Whisper not installed: run the update command"
+    return "ok" + (f" ({stats['transcribing']} transcribing)" if stats["transcribing"] else "") + (f" ({stats['done']} done)" if stats["done"] else "")
+
+
+RECAP_DIR = os.environ.get("MYAPP_RECAPDIR", os.path.join(HOME, "Documents/SKEMA S3/Stage/Calls Recap"))
+
+
+def gh_bytes(path):
+    req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/contents/{urllib.parse.quote(path)}")
+    req.add_header("Authorization", "Bearer " + secret("myapp-github"))
+    req.add_header("Accept", "application/vnd.github.raw")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def fetch_recaps(state):
+    """Copy the recap PDFs written by Claude (state/recaps/) to Documents/SKEMA S3/Stage/Calls Recap."""
+    if state.get("recap_next", "") > iso(datetime.now(timezone.utc)): return state.get("recap_status", "ok")
+    state["recap_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=10))
+    files = gh("state/recaps") or []
+    got = state.setdefault("recaps", [])
+    os.makedirs(RECAP_DIR, exist_ok=True)
+    new = 0
+    for f in files if isinstance(files, list) else []:
+        if not f["name"].endswith(".pdf") or f["name"] in got: continue
+        dest = os.path.join(RECAP_DIR, f["name"])
+        if not os.path.exists(dest):
+            open(dest, "wb").write(gh_bytes(f["path"]))
+            new += 1
+            notify("Call recap ready", f"{f['name']} is in Calls Recap. The thank-you draft is in MyApp.")
+        got.append(f["name"])
+    state["recap_status"] = f"ok ({len(got)} PDFs)"
+    return state["recap_status"]
+
+
 def notify(title, text):
     if DRY: log("notify:", title, "|", text); return
     t = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')[:180]
@@ -437,6 +610,18 @@ def main():
             sources[name] = "error: " + str(e)[:160]
             log(name, "failed:", e)
 
+    try:
+        sources["recordings"] = read_voicememos(m, since, state)
+    except Exception as e:
+        sources["recordings"] = "error: " + str(e)[:120]; log("recordings failed:", repr(e))
+    try:
+        sources["recaps"] = fetch_recaps(state)
+    except Exception as e:
+        sources["recaps"] = "error: " + str(e)[:120]; log("recaps failed:", repr(e))
+    for u, v in (state.get("vm") or {}).items():   # a transcribed recording = the call happened
+        if v.get("status") == "done" and v.get("person"):
+            events.append({"id": eid("vm", u), "person": v["person"], "type": "call_done", "at": v["start"], "channel": "recording",
+                           "duration": v.get("duration", 0)})
     try:
         sources["profiles"] = enrich_profiles(state)
     except Exception as e:
@@ -469,7 +654,7 @@ def main():
         keep_after = iso(now - timedelta(days=120))
         merged = {e["id"]: e for e in old.get("events", []) if e["at"] >= keep_after}
         merged.update({e["id"]: e for e in events})
-        doc = {"device": {"name": socket.gethostname(), "last_run": iso(now), "version": VERSION, "sources": sources},
+        doc = {"device": {"name": socket.gethostname(), "last_run": iso(now), "version": VERSION, "sources": sources, "voicememos_columns": state.get("vm_cols", [])},
                "events": sorted(merged.values(), key=lambda e: e["at"]),
                "unmatched": [u for u in unmatched if u["channel"].startswith("linkedin")][-50:],
                "unmatched_private": {c: sum(1 for u in unmatched if u["channel"] == c) for c in ("sms", "whatsapp")}}

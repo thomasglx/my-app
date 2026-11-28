@@ -491,3 +491,5 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 .pb-tag.guess { border-style: dashed; }
 .tl-doc summary { cursor: pointer; color: var(--ocean); font-size: 12.5px; }
 .tl-doc .tl-t { white-space: pre-wrap; max-height: 420px; overflow-y: auto; }
+.rc-r { color: #C0392B; } .rc-g { color: #2E8B3D; } .rc-b { color: #2D5DA8; }
+.rc-h1 { font-size: 14px; color: var(--fg); } .rc-h2 { font-size: 13px; color: var(--fg); } .rc-h3, .rc-h4 { color: var(--fg); }

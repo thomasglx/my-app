@@ -384,6 +384,11 @@ const Networking = (() => {
         <textarea class="ptext" name="hooks" rows="10" placeholder="SKEMA: skema">${esc(((st.ov.settings || {}).hooks || []).join("\n"))}</textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`);
   };
 
+  /* Recap text (render_recap format) → coloured HTML: {r}red{/r} {g}green{/g} {b}blue{/b}, # headings, **bold** */
+  const recapHtml = t => esc(t).replace(/\{(r|g|b)\}([\s\S]*?)\{\/\1\}/g, (_, c, x) => `<span class="rc-${c}">${x}</span>`)
+    .replace(/\{\/?[rgb]\}/g, "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^!legend$/m, "")
+    .replace(/^(#{1,4}) (.*)$/gm, (_, h, x) => `<b class="rc-h${h.length}">${x}</b>`);
+
   // ------------------------------------------------------------ person sheet
   /* LinkedIn profile as bubbles (read-only). The raw text stays stored for Claude's drafts. */
   function profileView(p) {
@@ -443,7 +448,7 @@ const Networking = (() => {
                   contact_logged: "Contact", closed: "Closed", reopened: "Reopened", withdrawn: "Request withdrawn / not pending", copied: "Copied", not_sent: "Not sent", note: "Note", handled: "No reply needed", skipped: "No need" };
     const tl = p.evs.slice().reverse().map(e => `<div class="tl ${e.type}"><div class="tl-d">${e.approx ? "~" : ""}${fmt(e.at)}</div><div class="tl-b"><b>${LBL[e.type] || e.type}</b>${e.kind ? ` · ${esc(e.kind.replace("_", " "))}` : ""}${e.channel ? ` · ${esc(CH[e.channel] || e.channel)}` : ""}${e.call_at ? ` · ${fmtT(e.call_at)}` : ""}${e.reason ? ` · ${esc(e.reason)}` : ""}
       ${e.text ? (["recap", "call_sheet"].includes(e.kind) || e.text.length > 600
-        ? `<details class="tl-doc"><summary>${e.kind === "recap" ? "Call recap" : e.kind === "call_sheet" ? "Call sheet" : "Full text"}${e.file ? ` · ${esc(e.file)}` : ""}</summary><div class="tl-t">${esc(e.text)}</div></details>`
+        ? `<details class="tl-doc"><summary>${e.kind === "recap" ? "Call recap" : e.kind === "call_sheet" ? "Call sheet" : "Full text"}${e.file ? ` · ${esc(e.file)}` : ""}</summary><div class="tl-t">${recapHtml(e.text)}</div></details>`
         : `<div class="tl-t">${esc(e.text)}</div>`) : ""}</div>${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>`).join("");
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
       <div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title)}${p.firm ? " · " + esc(p.firm) : ""}</div>

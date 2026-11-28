@@ -9,6 +9,24 @@ PLIST="$HOME/Library/LaunchAgents/com.myapp.sync.plist"
 LABEL="com.myapp.sync"
 URL="https://api.github.com/repos/thomasglx/my-app/contents/mac/myapp_sync.py"  # GitHub API: the latest version at once (Pages takes 1-2 min)
 
+TURL="https://api.github.com/repos/thomasglx/my-app/contents/mac/transcribe.py"
+setup_whisper() {
+  curl -fsSL -H "Accept: application/vnd.github.raw" "$TURL" -o "$DIR/transcribe.py"
+  if "$DIR/venv/bin/python" -c "import mlx_whisper" 2>/dev/null || "$DIR/venv/bin/python" -c "import faster_whisper" 2>/dev/null; then
+    echo "✓ Whisper already installed"; return 0; fi
+  echo "Installing Whisper for call transcription (French + English, runs on this Mac). A few minutes…"
+  /usr/bin/python3 -m venv "$DIR/venv"
+  "$DIR/venv/bin/python" -m pip install -q --upgrade pip
+  if ! "$DIR/venv/bin/python" -m pip install -q mlx-whisper; then
+    echo "   (Apple-silicon version unavailable, installing the standard one)"
+    "$DIR/venv/bin/python" -m pip install -q faster-whisper || { echo "✗ Whisper install failed: send me a screenshot"; return 1; }
+  fi
+  echo "Downloading the speech model (~1.5 GB, once)…"
+  "$DIR/venv/bin/python" -c "import wave;w=wave.open('/tmp/myapp_silence.wav','w');w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(bytes(64000));w.close()"
+  if "$DIR/venv/bin/python" "$DIR/transcribe.py" /tmp/myapp_silence.wav /tmp/myapp_silence.json >>"$DIR/transcribe.log" 2>&1; then echo "✓ Whisper ready"
+  else echo "✗ Whisper test failed: send me a screenshot of: tail -20 \"$DIR/transcribe.log\""; fi
+}
+
 if [ "$1" = "uninstall" ]; then
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   rm -f "$PLIST"
@@ -24,6 +42,8 @@ if [ "$1" = "update" ]; then
     C=$(printf %s "$K" | sed $'s/\e\\[20[01]~//g' | tr -cd 'A-Za-z0-9')
     [ -n "$C" ] && security add-generic-password -U -a myapp -s myapp-pdl -T /usr/bin/security -w "$C" >/dev/null && echo "✓ key saved (${#C} characters, ends with ${C: -6})"
   fi
+  setup_whisper
+  rm -f "$DIR/calls.json"
   launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null || true
   echo "✓ MyApp sync updated and restarted."
   exit 0
@@ -46,6 +66,7 @@ echo "2/5  Downloading the program…"
 mkdir -p "$DIR"
 curl -fsSL -H "Accept: application/vnd.github.raw" "$URL" -o "$DIR/myapp_sync.py"
 echo "   ✓ $DIR/myapp_sync.py"
+setup_whisper
 
 echo "3/5  Secrets (stored in your Mac's Keychain, never in a file)"
 save() { security add-generic-password -U -a myapp -s "$1" -T /usr/bin/security -w "$2" >/dev/null; }
