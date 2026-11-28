@@ -324,7 +324,7 @@ const Networking = (() => {
     return `<div class="page-intro">Before: the contact card for your iPhone, the calendar event with a 30-min reminder, the call sheet. After: "Done", then your recap.</div>
       <div class="net-grid"><div class="net-col">` +
       card("Upcoming", up.length, up.map(callRow).join("") || empty("No call booked.")) +
-      (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
+      (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
       `</div><div class="net-col">` +
       card("Calls done", done.length, done.map(p => {
         const recap = recapsOf(p)[0], keys = recap ? recapKeys(recap.text).slice(0, 2) : [];
