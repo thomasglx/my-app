@@ -7,7 +7,7 @@ set -e
 DIR="$HOME/Library/Application Support/MyAppSync"
 PLIST="$HOME/Library/LaunchAgents/com.myapp.sync.plist"
 LABEL="com.myapp.sync"
-URL="https://thomasglx.github.io/my-app/mac/myapp_sync.py"
+URL="https://api.github.com/repos/thomasglx/my-app/contents/mac/myapp_sync.py"  # GitHub API: the latest version at once (Pages takes 1-2 min)
 
 if [ "$1" = "uninstall" ]; then
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
@@ -17,7 +17,7 @@ if [ "$1" = "uninstall" ]; then
 fi
 
 if [ "$1" = "update" ]; then
-  curl -fsSL "$URL?$(date +%s)" -o "$DIR/myapp_sync.py"
+  curl -fsSL -H "Accept: application/vnd.github.raw" "$URL" -o "$DIR/myapp_sync.py"
   [ "$2" = "newkey" ] && security delete-generic-password -s myapp-pdl >/dev/null 2>&1
   if ! security find-generic-password -s myapp-pdl -w >/dev/null 2>&1; then
     read -r -s -p "People Data Labs API key (Enter to skip): " K; echo
@@ -44,7 +44,7 @@ echo "   ✓ $REAL_PY"
 
 echo "2/5  Downloading the program…"
 mkdir -p "$DIR"
-curl -fsSL "$URL?$(date +%s)" -o "$DIR/myapp_sync.py"
+curl -fsSL -H "Accept: application/vnd.github.raw" "$URL" -o "$DIR/myapp_sync.py"
 echo "   ✓ $DIR/myapp_sync.py"
 
 echo "3/5  Secrets (stored in your Mac's Keychain, never in a file)"
