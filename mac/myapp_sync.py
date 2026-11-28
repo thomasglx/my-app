@@ -486,6 +486,8 @@ def read_app_recordings(state, people):
         subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", dest, wav], check=True, capture_output=True)
         import wave as _w
         with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
+        if dur < 60:                                                          # a test, not a call
+            vm[uid] = {"status": "skipped", "why": "test (< 1 min)", "path": dest}; os.remove(wav); continue
         vm[uid] = {"status": "converted", "person": pid, "name": names.get(pid, nm.replace("-", " ")), "firm": "", "start": iso(start),
                    "duration": dur, "path": dest, "source": "app"}
         n += 1
