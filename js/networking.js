@@ -93,7 +93,9 @@ const Networking = (() => {
     const lr = p.st.s.lastRecv;
     const theirs = kind !== "reply" || !lr ? "" : lr.text ? `<div class="their"><span>${esc(CH[lr.channel] || "")} · ${fmtT(lr.at)}</span>${esc(lr.text)}</div>`
       : lr.digest ? `<div class="their"><span>LinkedIn · ${fmtT(lr.at)}</span>LinkedIn's e-mail doesn't include the text. <a href="${esc(lr.thread_url || "https://www.linkedin.com/messaging/")}" target="_blank" rel="noopener">Open the conversation ↗</a></div>` : "";
-    return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}">${theirs}
+    const rc = kind === "thanks" ? recapsOf(p)[0] : null;
+    const recapBox = rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
+    return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}">${theirs}${recapBox}
       <div class="comp-top"><div class="seg small">${["tu", "vous", "en"].map(f => `<button class="seg-b ${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f}</button>`).join("")}</div>
         <span class="muted small">${d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
@@ -325,8 +327,9 @@ const Networking = (() => {
       (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
       `</div><div class="net-col">` +
       card("Calls done", done.length, done.map(p => {
-        const recap = p.evs.filter(e => e.type === "note" && e.kind === "recap").pop();
-        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)}${recap ? `<br><span class="note">${esc(recap.text.replace(/\{\/?[rgb]\}|^#+ |!legend|\*\*/gm, "").replace(/\s+/g, " ").slice(0, 160))}</span>` : ""}`, `<button class="btn mini ghost" data-person="${esc(p.id)}">Recap</button>`);
+        const recap = recapsOf(p)[0], keys = recap ? recapKeys(recap.text).slice(0, 2) : [];
+        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)} · ${recap ? `<span class="rc-ok">✓ Recap</span>` : `<span class="muted">No recap yet</span>`}${keys.length ? `<br><span class="note">${keys.map(esc).join(" · ")}</span>` : ""}`,
+          `<button class="btn mini ${recap ? "" : "ghost"}" data-recapof="${esc(p.id)}">${recap ? "Open recap" : "Add recap"}</button>`);
       }).join("") || empty("None yet.")) + `</div></div>`;
   };
 
@@ -385,97 +388,68 @@ const Networking = (() => {
         <textarea class="ptext" name="hooks" rows="10" placeholder="SKEMA: skema">${esc(((st.ov.settings || {}).hooks || []).join("\n"))}</textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`);
   };
 
-  /* Recap text (render_recap format) → coloured HTML: {r}red{/r} {g}green{/g} {b}blue{/b}, # headings, **bold** */
-  const recapHtml = t => esc(t).replace(/\{(r|g|b)\}([\s\S]*?)\{\/\1\}/g, (_, c, x) => `<span class="rc-${c}">${x}</span>`)
-    .replace(/\{\/?[rgb]\}/g, "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^!legend$/m, "")
-    .replace(/^(#{1,4}) (.*)$/gm, (_, h, x) => `<b class="rc-h${h.length}">${x}</b>`);
-
-  /* ------------------------------------------------------------ call recording
-     iPhone on speaker, the Mac's microphone records. On Stop the file goes to Downloads as
-     MyApp-call__<person id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a; the Mac program transcribes it locally (Whisper),
-     then the next run writes the recap and the thank-you draft. Nothing is uploaded before transcription. */
-  const recBtn = p => st.rec && st.rec.pid === p.id
-    ? `<button class="btn mini rec on" data-rec="${esc(p.id)}">■ Stop</button>`
-    : `<button class="btn mini rec" data-rec="${esc(p.id)}" ${st.rec ? "disabled" : ""} title="Record the call (iPhone on speaker)">● Record call</button>`;
-  function recBar() {
-    let b = $("recbar");
-    if (!st.rec) { if (b) b.remove(); return; }
-    if (!b) {
-      b = document.createElement("div"); b.id = "recbar"; document.body.appendChild(b);
-      b.innerHTML = `<span class="rec-dot"></span><span>Recording · <b>${esc(st.rec.name)}</b></span><canvas id="rec-wave" width="200" height="28"></canvas>
-        <span id="rec-time">00:00</span><span id="rec-warn"></span><button class="btn mini" data-rec="${esc(st.rec.pid)}">■ Stop</button>`;
+  /* Recap text (render_recap format) → structured, coloured HTML: {r}red{/r} {g}green{/g} {b}blue{/b}, #…#### headings, → bullets, | tables */
+  const rcInline = t => esc(t).replace(/\{(r|g|b)\}([\s\S]*?)\{\/\1\}/g, (_, c, x) => `<span class="rc-${c}">${x}</span>`)
+    .replace(/\{\/?[rgb]\}/g, "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  function recapHtml(t) {
+    const out = []; let rows = [];
+    const flush = () => { if (rows.length) out.push(`<table class="rc-tab">${rows.map(r => `<tr>${r.map(c => `<td>${rcInline(c)}</td>`).join("")}</tr>`).join("")}</table>`); rows = []; };
+    for (const raw of String(t || "").split("\n")) {
+      const l = raw.replace(/\s+$/, ""), s0 = l.trim();
+      if (s0.startsWith("|")) { const c = s0.replace(/^\||\|$/g, "").split("|").map(x => x.trim()); if (!c.every(x => /^-+$/.test(x))) rows.push(c); continue; }
+      flush();
+      if (!s0 || s0 === "!legend" || /^Code couleur/.test(s0)) continue;
+      const h = s0.match(/^(#{1,4}) (.*)$/);
+      if (h) { out.push(`<div class="rc-h${h[1].length}">${rcInline(h[2])}</div>`); continue; }
+      const lead = (l.match(/^ */) || [""])[0].length;
+      if (s0.startsWith("→")) out.push(`<div class="rc-li" style="margin-left:${8 + Math.floor(lead / 2) * 14}px">→ ${rcInline(s0.slice(1).trim())}</div>`);
+      else out.push(`<div class="rc-p">${rcInline(s0)}</div>`);
     }
-    const sec = Math.floor((Date.now() - st.rec.start) / 1000);
-    $("rec-time").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+    flush();
+    return out.join("");
   }
-  /* live sound meter: one bar every ~100 ms, the last 20 s on screen; warns after 10 s of silence */
-  function startMeter(stream) {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser();
-    an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
-    const buf = new Float32Array(an.fftSize), hist = [];
-    let last = 0, quietSince = Date.now();
-    const draw = t => {
-      if (!st.rec) return;
-      st.rec.raf = requestAnimationFrame(draw);
-      if (t - last < 100) return; last = t;
-      an.getFloatTimeDomainData(buf);
-      let sum = 0; for (const v of buf) sum += v * v;
-      const level = Math.min(1, Math.sqrt(sum / buf.length) * 6);           // speech ≈ 0.2-0.8
-      hist.push(level); if (hist.length > 200) hist.shift();
-      if (level > 0.04) quietSince = Date.now();
-      const silent = Date.now() - quietSince > 10000, bar = $("recbar"), cv = $("rec-wave");
-      if (!cv) return;
-      bar.classList.toggle("quiet", silent);
-      $("rec-warn").textContent = silent ? "No sound: check the mic / speakerphone" : "";
-      const g = cv.getContext("2d"), w = cv.width, h = cv.height, n = 100, bw = w / n;
-      g.clearRect(0, 0, w, h);
-      g.fillStyle = silent ? "#D9822B" : "#C0392B";
-      hist.slice(-n).forEach((v, i, arr) => {
-        const bh = Math.max(2, v * h);
-        g.fillRect(w - (arr.length - i) * bw, (h - bh) / 2, Math.max(1, bw - 0.5), bh);
-      });
-    };
-    st.rec.audio = ctx; st.rec.raf = requestAnimationFrame(draw);
+  /* key points of a recap = its red items (what Thomas marks "très important") */
+  const recapKeys = t => {
+    const red = [...String(t || "").matchAll(/\{r\}([\s\S]*?)\{\/r\}/g)].map(m => m[1].replace(/\s+/g, " ").trim()).filter(x => x.length > 3 && !/très important/.test(x));
+    if (red.length) return red;
+    // recaps imported from PDFs have no colour marks: take the "Conseils" block, else the start of "Ce qu'il m'a appris"
+    const L = String(t || "").split("\n").map(x => x.trim());
+    for (const head of [/^#*\s*Conseils\b/i, /^#*\s*Ce qu.il m.a appris/i]) {
+      const i = L.findIndex(x => head.test(x)); if (i < 0) continue;
+      const out = [];
+      for (const x of L.slice(i + 1)) {
+        if (x.startsWith("→")) { out.push(x.slice(1).trim()); continue; }
+        if (out.length && x && !/^[a-zà-ÿ(«"]/.test(x)) break;              // next heading
+        if (out.length && x) out[out.length - 1] += " " + x;                // wrapped line
+      }
+      if (out.length) return out;
+    }
+    return [];
+  };
+  const recapThanks = t => { const m = String(t || "").match(/(?:^|\n)#*\s*B\.\s[^\n]*\n([\s\S]*?)(?=\n#*\s*C\.\s|\n##\s|$)/); return m ? m[1].replace(/\{\/?[rgb]\}|\*\*/g, "").split("\n").map(x => x.trim()).filter(Boolean).join("\n") : ""; };
+  const recapsOf = p => p.evs.filter(e => e.type === "note" && e.kind === "recap").slice().reverse();
+  function recapSection(p) {
+    const rs = recapsOf(p);
+    if (!rs.length) return p.st.s.callDone ? `<div class="psec" id="p-recaps">Call recaps</div><div class="pb-empty">No recap yet for the call of ${fmt(p.st.s.callDone.at)}. Record your next call with <b>● Record call</b>, or add one with Note → "This is a call recap".</div>` : "";
+    return `<div class="psec" id="p-recaps">Call recaps <span class="psrc">${rs.length}</span></div>` + rs.map((r, i) => {
+      const keys = recapKeys(r.text).slice(0, 4), sub = (r.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "");
+      return `<div class="rc-card">
+        <div class="rc-top"><b>${esc(sub.split("·").slice(1, 2).join("").trim() || fmt(r.at))}</b><span class="muted small">${esc(sub.split("·").slice(2).join(" · ").trim())}</span></div>
+        ${keys.length ? `<ul class="rc-keys">${keys.map(k => `<li>${esc(k)}</li>`).join("")}</ul>` : ""}
+        <div class="rc-actions"><details ${i === 0 && st.openRecap === p.id ? "open" : ""}><summary>Read the full recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>
+        ${r.file && r.source === "claude" ? `<button class="btn mini ghost" data-pdf="${esc(r.file)}">Open PDF</button>` : r.file ? `<span class="muted small">PDF in Calls Recap: ${esc(r.file)}</span>` : ""}</div></div>`;
+    }).join("");
   }
-  async function toggleRec(pid) {
-    if (st.rec) return stopRec();
-    const p = person(pid); if (!p) return;
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
-    catch (e) { return toast("No access to the microphone. Safari → Settings for thomasglx.github.io → Microphone: Allow", false); }
-    const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
-    const mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : {});
-    st.rec = { pid, name: p.name, mr, stream, chunks: [], start: Date.now(), type: mr.mimeType || type };
-    mr.ondataavailable = e => { if (e.data && e.data.size) st.rec && st.rec.chunks.push(e.data); };
-    mr.start(10000);
-    try { st.rec.lock = await navigator.wakeLock?.request("screen"); } catch {}
-    st.rec.tick = setInterval(recBar, 1000);
-    recBar(); try { startMeter(stream); } catch (e) { console.warn("meter", e); }
-    window.onbeforeunload = () => "A call is being recorded. Stop it first, or it will be lost.";
-    recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
-    toast("Recording. Keep this window open until you press Stop.", true);
+  async function openPdf(name) {
+    try { const b = await GH.readBlob("state/recaps/" + name); window.open(URL.createObjectURL(new Blob([b], { type: "application/pdf" })), "_blank"); }
+    catch (e) { toast("PDF not available yet: it appears after the next run", false); }
   }
-  function stopRec() {
-    const r = st.rec; if (!r) return;
-    r.mr.onstop = () => {
-      const blob = new Blob(r.chunks, { type: r.type || "audio/mp4" });
-      const ext = /webm/.test(r.type) ? "webm" : "m4a", d = new Date(r.start);
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
-      const nm = r.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `MyApp-call__${r.pid}__${nm}__${stamp}.${ext}`;
-      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
-      const min = Math.round((Date.now() - r.start) / 60000);
-      if (min >= 2) addEvents([ev(r.pid, "call_done", { channel: "recording", duration: min * 60 })], "call done " + r.name);
-      toast(`Saved to Downloads (${min} min). Your Mac transcribes it, then the recap comes at the next run.`, true);
-    };
-    try { r.mr.stop(); } catch {}
-    r.stream.getTracks().forEach(t => t.stop());
-    try { r.lock?.release(); } catch {}
-    clearInterval(r.tick); cancelAnimationFrame(r.raf); try { r.audio?.close(); } catch {}
-    window.onbeforeunload = null; st.rec = null;
-    recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
-  }
-  document.addEventListener("click", e => { const b = e.target.closest("[data-rec]"); if (b) { e.preventDefault(); e.stopPropagation(); toggleRec(b.dataset.rec); } }, true);
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-recapof]"); if (!b) return;
+    e.preventDefault(); e.stopPropagation(); st.openRecap = b.dataset.recapof; openPerson(b.dataset.recapof);
+    setTimeout(() => $("p-recaps")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }, true);
+  document.addEventListener("click", e => { const b = e.target.closest("[data-pdf]"); if (b) { e.preventDefault(); openPdf(b.dataset.pdf); } });
 
   // ------------------------------------------------------------ person sheet
   /* LinkedIn profile as bubbles (read-only). The raw text stays stored for Claude's drafts. */
@@ -547,6 +521,7 @@ const Networking = (() => {
         ${recBtn(p)}<button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
         ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
       <div id="pact-box"></div>
+      ${recapSection(p)}
       ${profileView(p)}
       <div class="psec">History</div><div class="timeline">${tl || empty("Nothing yet.")}</div>
       ${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}

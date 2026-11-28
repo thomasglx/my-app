@@ -503,3 +503,17 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 #rec-time { font-variant-numeric: tabular-nums; }
 #rec-warn { color: #D9822B; font-size: 12.5px; font-weight: 600; }
 #recbar.quiet { border-color: #D9822B; }
+.rc-card { border: 1px solid var(--line); border-left: 3px solid #C0392B; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--bg); }
+.rc-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.rc-keys { margin: 6px 0 4px 18px; padding: 0; font-size: 13px; color: #C0392B; }
+.rc-keys li { margin: 2px 0; }
+.rc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.rc-actions details { width: 100%; }
+.rc-actions summary { cursor: pointer; color: var(--ocean); font-size: 12.5px; }
+.rc-full { margin-top: 8px; max-height: 520px; overflow-y: auto; font-size: 12.5px; line-height: 1.45; }
+.rc-h1 { font-weight: 700; font-size: 14px; margin: 6px 0 2px; } .rc-h2 { font-weight: 700; font-size: 13px; margin: 10px 0 3px; }
+.rc-h3 { font-weight: 700; margin: 6px 0 2px; } .rc-h4 { font-weight: 600; margin: 4px 0 1px 8px; }
+.rc-li { margin: 1px 0; } .rc-p { margin: 1px 0 1px 8px; }
+.rc-tab td { padding: 1px 14px 1px 8px; font-size: 12px; }
+.rc-ok { color: #2E8B3D; font-weight: 600; }
+.rc-remind { border-left-color: #C0392B; }

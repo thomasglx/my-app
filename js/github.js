@@ -75,5 +75,10 @@ const GH = (() => {
 
   class GhError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
 
-  return { getToken, setToken, readJson, updateJson, GhError };
+  async function readBlob(path) {
+    const res = await call(path, { headers: { Accept: "application/vnd.github.raw" } });
+    if (!res.ok) throw new GhError(`GitHub error ${res.status} reading ${path}`, res.status);
+    return res.blob();
+  }
+  return { getToken, setToken, readJson, readBlob, updateJson, GhError };
 })();
