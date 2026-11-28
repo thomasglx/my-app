@@ -374,6 +374,27 @@ const NetEngine = (() => {
     return { text: res, title: cur[0] || "", firm: (cur[1] || "").split(" · ")[0].trim() };
   }
 
+  /* Contract type when the source doesn't give it (People Data Labs): from the title, else from the duration. */
+  const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+                janv: 0, fevr: 1, mars: 2, avr: 3, mai: 4, juin: 5, juil: 6, aout: 7, sept: 8, oct: 9, nov: 10, dec: 11 };
+  function monthsOf(dates) {
+    const d = plain(dates), pts = [...d.matchAll(/(?:([a-z]{3,5})\.?\s+)?((?:19|20)\d{2})/g)].map(m => (+m[2]) * 12 + (MON[m[1]] ?? 0));
+    if (!pts.length) return null;
+    const end = /present|aujourd/.test(d) ? new Date().getFullYear() * 12 + new Date().getMonth() : pts[1] ?? pts[0];
+    return end - pts[0] + 1;
+  }
+  function contractOf(title, dates) {
+    const t = plain(title);
+    if (/\bv\.?i\.?e\b|volontariat international/.test(t)) return "VIE";
+    if (/alternan|apprenti|work[- ]study/.test(t)) return "Apprenticeship";
+    if (/\bintern\b|internship|stagiaire|\bstage\b|summer analyst|off[- ]cycle|spring week/.test(t)) return "Internship";
+    if (/freelance|independ|self[- ]employed/.test(t)) return "Freelance";
+    if (/\b(co-?founder|founder|fondat)/.test(t)) return "Founder";
+    if (/graduate program|\bvia\b|trainee/.test(t)) return "Graduate program";
+    const m = monthsOf(dates);
+    return m != null && (m >= 6 || /present|aujourd/.test(plain(dates))) ? "Full-time" : "";
+  }
+
   /* Cleaned profile text → { name, headline, location, mutual, sections: { EXPERIENCE: [[line, line…], …], … } } */
   const SECTION_NAMES = [...new Set(Object.values(SECTIONS))];
   function parseProfile(text) {
@@ -424,5 +445,5 @@ const NetEngine = (() => {
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
   return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
-           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates };
+           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();

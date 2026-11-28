@@ -376,9 +376,12 @@ const Networking = (() => {
       const loc = di > 0 && e[di + 1] && e[di + 1].length < 50 && !isD(e[di + 1]) ? (used.add(di + 1), e[di + 1]) : "";
       const rest = e.filter((_, i) => !used.has(i));
       const now = di > 0 && /present|aujourd/i.test(e[di]);
-      const [firm, type] = sub.split(" · ");
+      const [firm, given] = sub.split(" · ");
+      const own = now ? NetEngine.contractOf(p.title || "", "") : "";   // your own data on their current job wins (e.g. "Stagiaire")
+      const guess = kind === "job" && !given ? (["Internship", "VIE", "Apprenticeship"].includes(own) ? own : NetEngine.contractOf(e[0], di > 0 ? e[di] : "")) : "";
+      const type = given || guess;
       return `<div class="pb ${kind}${now ? " now" : ""}"><div class="pb-h"><div class="pb-t">${esc(e[0])}${now ? `<span class="pb-now">now</span>` : ""}</div>${di > 0 ? `<div class="pb-date">${esc(e[di])}</div>` : ""}</div>
-        ${sub ? `<div class="pb-s">${esc(firm)}${type ? ` <span class="pb-tag">${esc(type)}</span>` : ""}</div>` : ""}
+        ${sub ? `<div class="pb-s">${esc(firm)}${type ? ` <span class="pb-tag${guess ? " guess" : ""}"${guess ? ` title="Deduced from the title and dates (the source doesn't give it)"` : ""}>${esc(type)}${guess ? " ?" : ""}</span>` : ""}</div>` : ""}
         ${loc ? `<div class="pb-m">${esc(loc)}</div>` : ""}
         ${rest.length ? `<div class="pb-d">${rest.map(esc).join("<br>")}</div>` : ""}</div>`;
     };
