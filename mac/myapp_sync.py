@@ -314,24 +314,35 @@ def pdl_text(d):
     UP = {"ubs", "bnp", "axa", "hsbc", "jp", "cfa", "msc", "mba", "am", "ib", "ecm", "dcm", "m&a", "ceo", "cio", "cfo", "coo", "vp", "md", "uk", "usa",
           "hec", "essec", "edhec", "em", "iae", "ey", "kpmg", "pwc", "bpce", "cic", "lcl", "sg", "cib", "amf", "ofi", "lfde", "dnca", "cpr", "esg", "isg",
           "skema", "kedge", "insead", "lse", "ucl", "epfl", "eth", "ubp", "lgt", "bcv", "bcge", "rbc", "bnpp", "cacib", "ssga", "pgim", "fx", "pe", "vc"}
+    clean = lambda x: "" if isinstance(x, bool) or x is None else str(x)   # free plan: hidden fields come back as true
     cap = lambda x: " ".join(w.upper() if w.lower() in UP else w.lower() if (i and w.lower() in SMALL) else w[:1].upper() + w[1:]
-                             for i, w in enumerate(str(x or "").split()))
+                             for i, w in enumerate(clean(x).split()))
     head = " at ".join(x for x in (cap(d.get("job_title")), cap(d.get("job_company_name"))) if x)
+    if not head and d.get("experience"):
+        e0 = d["experience"][0]; head = " at ".join(x for x in (cap((e0.get("title") or {}).get("name")), cap((e0.get("company") or {}).get("name"))) if x)
     L = [cap(d.get("full_name")), head, cap(d.get("location_name"))]
     if d.get("summary"): L += ["", "About", d["summary"][:1500]]
     exp = sorted(d.get("experience") or [], key=lambda e: (e.get("end_date") or "9999", e.get("start_date") or ""), reverse=True)
     if exp:
         L += ["", "Experience"]
+        seen = set()
         for e in exp[:15]:
+            k = (str((e.get("title") or {}).get("name")), str((e.get("company") or {}).get("name")), str(e.get("start_date")))
+            if k in seen: continue
+            seen.add(k)
             t = cap((e.get("title") or {}).get("name")); c = cap((e.get("company") or {}).get("name"))
             dates = f"{_ym(e.get('start_date')) or '?'} - {_ym(e.get('end_date')) if e.get('end_date') else 'Present'}"
-            loc = ((e.get("location_names") or [None])[0]) or ""
+            loc = clean(((e.get("location_names") or [None]) if isinstance(e.get("location_names"), list) else [None])[0])
             L += ["", t or c, c if t else "", dates] + ([cap(loc)] if loc else [])
     edu = d.get("education") or []
     if edu:
         L += ["", "Education"]
-        for e in edu[:8]:
-            deg = ", ".join((e.get("degrees") or []) + [cap(x) for x in (e.get("majors") or [])])
+        seen = {}
+        for e in edu:   # PDL often lists the same school twice: keep the most detailed entry
+            k = (str((e.get("school") or {}).get("name")), str(e.get("end_date"))[:4])
+            if k not in seen or len(e.get("degrees") or []) > len(seen[k].get("degrees") or []): seen[k] = e
+        for e in list(seen.values())[:8]:
+            deg = ", ".join([cap(x) for x in (e.get("degrees") or [])] + [cap(x) for x in (e.get("majors") or [])])
             yrs = " – ".join(x for x in (_ym(e.get("start_date"))[-4:], _ym(e.get("end_date"))[-4:]) if x)
             L += ["", cap((e.get("school") or {}).get("name"))] + ([deg] if deg else []) + ([yrs] if yrs else [])
     certs = d.get("certifications") or []
