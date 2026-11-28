@@ -451,6 +451,93 @@ const Networking = (() => {
   }, true);
   document.addEventListener("click", e => { const b = e.target.closest("[data-pdf]"); if (b) { e.preventDefault(); openPdf(b.dataset.pdf); } });
 
+  /* ------------------------------------------------------------ call recording
+     iPhone on speaker, the Mac's microphone records. On Stop the file goes to Downloads as
+     MyApp-call__<person id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a; the Mac program transcribes it locally (Whisper),
+     then the next run writes the recap and the thank-you draft. Nothing is uploaded before transcription. */
+  const recBtn = p => st.rec && st.rec.pid === p.id
+    ? `<button class="btn mini rec on" data-rec="${esc(p.id)}">■ Stop</button>`
+    : `<button class="btn mini rec" data-rec="${esc(p.id)}" ${st.rec ? "disabled" : ""} title="Record the call (iPhone on speaker)">● Record call</button>`;
+  function recBar() {
+    let b = $("recbar");
+    if (!st.rec) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement("div"); b.id = "recbar"; document.body.appendChild(b);
+      b.innerHTML = `<span class="rec-dot"></span><span>Recording · <b>${esc(st.rec.name)}</b></span><canvas id="rec-wave" width="200" height="28"></canvas>
+        <span id="rec-time">00:00</span><span id="rec-warn"></span><button class="btn mini" data-rec="${esc(st.rec.pid)}">■ Stop</button>`;
+    }
+    const sec = Math.floor((Date.now() - st.rec.start) / 1000);
+    $("rec-time").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+  }
+  /* live sound meter: one bar every ~100 ms, the last 20 s on screen; warns after 10 s of silence */
+  function startMeter(stream) {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser();
+    an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize), hist = [];
+    let last = 0, quietSince = Date.now();
+    const draw = t => {
+      if (!st.rec) return;
+      st.rec.raf = requestAnimationFrame(draw);
+      if (t - last < 100) return; last = t;
+      an.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const level = Math.min(1, Math.sqrt(sum / buf.length) * 6);           // speech ≈ 0.2-0.8
+      hist.push(level); if (hist.length > 200) hist.shift();
+      if (level > 0.04) quietSince = Date.now();
+      const silent = Date.now() - quietSince > 10000, bar = $("recbar"), cv = $("rec-wave");
+      if (!cv) return;
+      bar.classList.toggle("quiet", silent);
+      $("rec-warn").textContent = silent ? "No sound: check the mic / speakerphone" : "";
+      const g = cv.getContext("2d"), w = cv.width, h = cv.height, n = 100, bw = w / n;
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = silent ? "#D9822B" : "#C0392B";
+      hist.slice(-n).forEach((v, i, arr) => {
+        const bh = Math.max(2, v * h);
+        g.fillRect(w - (arr.length - i) * bw, (h - bh) / 2, Math.max(1, bw - 0.5), bh);
+      });
+    };
+    st.rec.audio = ctx; st.rec.raf = requestAnimationFrame(draw);
+  }
+  async function toggleRec(pid) {
+    if (st.rec) return stopRec();
+    const p = person(pid); if (!p) return;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
+    catch (e) { return toast("No access to the microphone. Safari → Settings for thomasglx.github.io → Microphone: Allow", false); }
+    const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+    const mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : {});
+    st.rec = { pid, name: p.name, mr, stream, chunks: [], start: Date.now(), type: mr.mimeType || type };
+    mr.ondataavailable = e => { if (e.data && e.data.size) st.rec && st.rec.chunks.push(e.data); };
+    mr.start(10000);
+    try { st.rec.lock = await navigator.wakeLock?.request("screen"); } catch {}
+    st.rec.tick = setInterval(recBar, 1000);
+    recBar(); try { startMeter(stream); } catch (e) { console.warn("meter", e); }
+    window.onbeforeunload = () => "A call is being recorded. Stop it first, or it will be lost.";
+    recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
+    toast("Recording. Keep this window open until you press Stop.", true);
+  }
+  function stopRec() {
+    const r = st.rec; if (!r) return;
+    r.mr.onstop = () => {
+      const blob = new Blob(r.chunks, { type: r.type || "audio/mp4" });
+      const ext = /webm/.test(r.type) ? "webm" : "m4a", d = new Date(r.start);
+      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
+      const nm = r.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `MyApp-call__${r.pid}__${nm}__${stamp}.${ext}`;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+      const min = Math.round((Date.now() - r.start) / 60000);
+      if (min >= 2) addEvents([ev(r.pid, "call_done", { channel: "recording", duration: min * 60 })], "call done " + r.name);
+      toast(`Saved to Downloads (${min} min). Your Mac transcribes it, then the recap comes at the next run.`, true);
+    };
+    try { r.mr.stop(); } catch {}
+    r.stream.getTracks().forEach(t => t.stop());
+    try { r.lock?.release(); } catch {}
+    clearInterval(r.tick); cancelAnimationFrame(r.raf); try { r.audio?.close(); } catch {}
+    window.onbeforeunload = null; st.rec = null;
+    recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
+  }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-rec]"); if (b) { e.preventDefault(); e.stopPropagation(); toggleRec(b.dataset.rec); } }, true);
+
   // ------------------------------------------------------------ person sheet
   /* LinkedIn profile as bubbles (read-only). The raw text stays stored for Claude's drafts. */
   function profileView(p) {
