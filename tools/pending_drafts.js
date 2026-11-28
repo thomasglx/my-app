@@ -27,8 +27,8 @@ for (const p of wanted) {
   seen.add(key);
   const kind = NetEngine.DRAFT_KIND[p.st.stage];
   if (kind === "first" && !(profiles[p.id] || {}).text) continue; // his rule: no profile, no first message
-  const conv = p.evs.filter(e => ["message_sent", "message_received", "call_done", "call_booked", "note", "contact_logged"].includes(e.type))
-    .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, 1500), ...(e.digest ? { note: "LinkedIn e-mail notice: text not available" } : {}) }));
+  const conv = p.evs.filter(e => e.kind !== "call_sheet").filter(e => ["message_sent", "message_received", "call_done", "call_booked", "note", "contact_logged"].includes(e.type))
+    .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 9000 : 1500), ...(e.digest ? { note: "LinkedIn e-mail notice: text not available" } : {}) }));
   out.push({
     key, kind, prompt_id: PROMPT[kind], stage: p.st.stage, reason: p.st.info,
     form: NetEngine.form(p), channel: kind === "reply" || kind === "keep_warm" ? p.st.bestChannel : "linkedin",
