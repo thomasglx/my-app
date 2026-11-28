@@ -346,6 +346,7 @@ def enrich_profiles(state):
     key = secret("myapp-pdl")
     if not key: return "no key (optional)"
     now = datetime.now(); today = now.strftime("%Y-%m-%d"); month = today[:7]
+    if state.get("pdl_ver") != 2: state["pdl_ver"] = 2; state.pop("pdl_next", None)   # new version: try right away
     if state.get("pdl_next", "") > now.isoformat(): return state.get("pdl_status", "ok")
     state["pdl_next"] = (now + timedelta(minutes=30)).isoformat()       # look at the queue every 30 min
     used = state.setdefault("pdl_month", {}).get(month, 0)
@@ -370,11 +371,16 @@ def enrich_profiles(state):
             profiles[pid] = {"text": pdl_text(d), "at": iso(datetime.now(timezone.utc)), "source": "pdl", "tried": (have.get("tried") or []) + ["pdl"]}
             got += 1; used += 1; today_n += 1
         except urllib.error.HTTPError as e:
-            if e.code == 404: profiles[pid] = {**have, "tried": (have.get("tried") or []) + ["pdl"]}  # not in their database
-            elif e.code in (401, 402, 403, 429):
-                state["pdl_status"] = f"error {e.code}"; state["pdl_next"] = (now + timedelta(hours=6)).isoformat(); break
-        except Exception:
-            break
+            if e.code == 404: profiles[pid] = {**have, "tried": (have.get("tried") or []) + ["pdl"]}; continue  # not in their database
+            try: msg = json.loads(e.read()).get("error", {}).get("message", "")
+            except Exception: msg = ""
+            log(f"PDL error {e.code} for {pid}: {msg[:300]}")
+            state["pdl_status"] = f"error {e.code}: {msg[:120]}"; state["pdl_next"] = (now + timedelta(minutes=10)).isoformat()
+            state["pdl_month"][month] = used; day[today] = today_n
+            return state["pdl_status"]
+        except Exception as e:
+            log(f"PDL error: {e!r}"); state["pdl_status"] = f"error: {e!r}"[:150]; state["pdl_next"] = (now + timedelta(minutes=10)).isoformat()
+            return state["pdl_status"]
     if tried:
         body = {"message": f"Profiles: {got} from People Data Labs", "content": base64.b64encode(json.dumps(profiles, ensure_ascii=False, indent=1).encode()).decode(),
                 "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
