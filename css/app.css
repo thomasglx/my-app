@@ -489,3 +489,5 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 .psrc.pdl, .psrc.web { color: var(--s-action); }
 .psrc-l { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; }
 .pb-tag.guess { border-style: dashed; }
+.tl-doc summary { cursor: pointer; color: var(--ocean); font-size: 12.5px; }
+.tl-doc .tl-t { white-space: pre-wrap; max-height: 420px; overflow-y: auto; }
