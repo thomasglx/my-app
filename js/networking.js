@@ -76,7 +76,12 @@ const Networking = (() => {
     const key = p.id + ":" + kind;
     if (st.drafts[key] && st.drafts[key].form === form) return st.drafts[key];
     // AI draft prepared by the scheduled task for this exact situation (same reply / acceptance / call)
-    const dk = p.st && NetEngine.draftKey(p), ai = dk && dk.split(":")[1] === kind && (st.ai || {})[dk];
+    const dk = p.st && NetEngine.draftKey(p);
+    let ai = dk && dk.split(":")[1] === kind && (st.ai || {})[dk];
+    if (!ai && dk && kind === "thanks") {          // one thank-you per call: accept the latest one written after the recap
+      const rc = recapsOf(p)[0];
+      ai = Object.entries(st.ai || {}).filter(([k, v]) => k.startsWith(p.id + ":thanks:") && rc && (v.at || "") >= rc.at).map(([, v]) => v).sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0];
+    }
     if (ai && (!form || form === ai.form)) return (st.drafts[key] = { form: ai.form || form, text: ai.text, original: ai.text, ai });
     form = form || NetEngine.form(p);
     const t = NetEngine.templates(promptOf(KIND[kind]));
