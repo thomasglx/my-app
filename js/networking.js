@@ -333,16 +333,48 @@ const Networking = (() => {
       }).join("") || empty("None yet.")) + `</div></div>`;
   };
 
-  P.advice = () => {
-    const list = (st.ov.advice || []).slice().reverse();
-    const themes = {}; list.forEach(a => (themes[a.theme || "Other"] = themes[a.theme || "Other"] || []).push(a));
-    return `<div class="page-intro">Advice from your calls. Kept apart from your tasks: send one to your future TO DO only when you decide to act on it.</div>` +
-      card("Add advice", null, `<form class="addp" id="advice-form"><div class="addp-row"><input name="text" placeholder="The advice, in a few words" required><input name="from" placeholder="From (person)"><input name="theme" placeholder="Theme (CFA, modelling…)"></div><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Add</button></div></form>
-        <div class="hint">From phase D, advice is pulled from each call recap automatically.</div>`) +
-      Object.entries(themes).map(([th, items]) => card(esc(th), items.length, items.map(a => `<div class="row"><div class="row-main"><div class="row-title">${esc(a.text)}</div><div class="row-sub">${esc(a.from || "")} · ${fmt(a.at)}</div></div>
-        <div class="row-side"><button class="btn mini ${a.to_todo ? "" : "ghost"}" data-advice="${esc(a.id)}">${a.to_todo ? "In TO DO ✓" : "Send to TO DO"}</button></div></div>`).join(""))).join("");
-  };
+  /* Advice from the call recaps: the "Retour Conseils" block ([Catégorie] lines), else the "Conseils" bullets */
+  function adviceFromRecaps() {
+    const out = [];
+    st.m.P.forEach(p => recapsOf(p).forEach(r => {
+      const L = String(r.text || "").replace(/```/g, "").split("\n").map(x => x.trim());
+      let i = L.findIndex(x => /RETOUR CONSEILS\s*—/i.test(x)), items = [];
+      const isEnd = x => /^#*\s*[A-H]\.\s/.test(x) || /^Calls ·/.test(x) || /^(Journal de progression|Point fort|Axe\b|Grille|Feedback)/i.test(x);
+      if (i >= 0) {
+        for (const x0 of L.slice(i + 1)) {
+          const x = x0.replace(/^[-•→]\s*/, "");
+          if (isEnd(x0) || isEnd(x)) break;
+          if (!x) continue;
+          const m = x.match(/^\[([^\]]+)\]\s*(.*)$/);
+          if (m) items.push({ theme: m[1], text: m[2] });
+          else if (items.length && (/^[a-zà-ÿ(«"0-9]/.test(x) || x.length < 28)) items[items.length - 1].text += " " + x;   // wrapped line
+          else items.push({ theme: "", text: x });
+        }
+      } else {
+        recapKeys(r.text.replace(/\{\/?r\}/g, "")).forEach(t => items.push({ theme: "", text: t }));
+      }
+      const guess = t => /candidat|postul|stage|\bcv\b|entretien|recrut/i.test(t) ? "Candidature" : /contact|réseau|networking|écrire|linkedin|mise en relation|citer/i.test(t) ? "Networking"
+        : /pitch|thèse|catalyseur/i.test(t) ? "Pitch" : /modèl|excel|cash|valoris|analyse|rapport|gouvernance|cfa|certif|portefeuille/i.test(t) ? "Technique" : "Carrière";
+      items.forEach((a, k) => out.push({ id: r.id + ":" + k, pid: p.id, from: p.name, firm: p.firm, at: r.at, theme: (a.theme || guess(a.text)).trim(), text: a.text.replace(/\{\/?[rgb]\}/g, "").trim() }));
+    }));
+    return out;
+  }
 
+  P.advice = () => {
+    const done = st.ov.advice_todo || {};
+    const auto = adviceFromRecaps(), manual = (st.ov.advice || []).map(a => ({ ...a, manual: true }));
+    const all = [...auto, ...manual].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const ORDER = ["Carrière", "Candidature", "Compétences", "Technique", "Pitch", "Networking", "Organisation", "Advice", "Other"];
+    const themes = {}; all.forEach(a => (themes[a.theme || "Other"] = themes[a.theme || "Other"] || []).push(a));
+    const keys = Object.keys(themes).sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
+    const row = a => `<div class="row"><div class="row-main ${a.pid ? "click" : ""}" ${a.pid ? `data-recapof="${esc(a.pid)}"` : ""}><div class="row-title">${esc(a.text)}</div>
+        <div class="row-sub">${esc(a.from || "")}${a.firm ? " · " + esc(a.firm) : ""} · ${fmt(a.at)}</div></div>
+        <div class="row-side"><button class="btn mini ${(a.manual ? a.to_todo : done[a.id]) ? "" : "ghost"}" data-advice="${esc(a.id)}" data-auto="${a.manual ? "" : 1}">${(a.manual ? a.to_todo : done[a.id]) ? "In TO DO ✓" : "Send to TO DO"}</button></div></div>`;
+    return `<div class="page-intro">${auto.length} pieces of advice from ${new Set(auto.map(a => a.pid)).size} call recaps, by theme. Click one to open the call's recap. Kept apart from your tasks: send one to your TO DO only when you decide to act on it.</div>
+      <div class="seg wrap">${keys.map(k => `<a class="seg-b" href="#adv-${esc(k)}">${esc(k)} <span>${themes[k].length}</span></a>`).join("")}</div>` +
+      keys.map(k => `<div id="adv-${esc(k)}">` + card(esc(k), themes[k].length, themes[k].map(row).join("")) + `</div>`).join("") +
+      card("Add advice by hand", null, `<form class="addp" id="advice-form"><div class="addp-row"><input name="text" placeholder="The advice, in a few words" required><input name="from" placeholder="From (person)"><input name="theme" placeholder="Theme (Carrière, Technique…)"></div><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Add</button></div></form>`);
+  };
   P.network = () => {
     const q = st.q.toLowerCase();
     if (st.netTab === "connections") {
@@ -427,6 +459,8 @@ const Networking = (() => {
     return [];
   };
   const recapThanks = t => { const m = String(t || "").match(/(?:^|\n)#*\s*B\.\s[^\n]*\n([\s\S]*?)(?=\n#*\s*C\.\s|\n##\s|$)/); return m ? m[1].replace(/\{\/?[rgb]\}|\*\*/g, "").split("\n").map(x => x.trim()).filter(Boolean).join("\n") : ""; };
+  // one short line: up to the first ";" / " : " if that is long enough, then cut at ~95 characters on a word
+  const short = (t, n = 95) => { let x = String(t).split(/ ; | — /)[0]; if (x.length > n) x = x.slice(0, n).replace(/\s+\S*$/, "") + "…"; return x; };
   const recapsOf = p => p.evs.filter(e => e.type === "note" && e.kind === "recap").slice().reverse();
   function recapSection(p) {
     const rs = recapsOf(p);
@@ -435,7 +469,7 @@ const Networking = (() => {
       const keys = recapKeys(r.text).slice(0, 4), sub = (r.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "");
       return `<div class="rc-card">
         <div class="rc-top"><b>${esc(sub.split("·").slice(1, 2).join("").trim() || fmt(r.at))}</b><span class="muted small">${esc(sub.split("·").slice(2).join(" · ").trim())}</span></div>
-        ${keys.length ? `<ul class="rc-keys">${keys.map(k => `<li>${esc(k)}</li>`).join("")}</ul>` : ""}
+        ${keys.length ? `<div class="rc-keybox"><div class="rc-keyt">Key points</div><ul class="rc-keys">${keys.slice(0, 3).map(k => `<li>${esc(short(k))}</li>`).join("")}</ul></div>` : ""}
         ${r.file ? `<div class="rc-pdfwrap" data-pdfview="${esc(r.file)}"><div class="muted small">Loading the PDF…</div></div>`
           : `<details><summary>Read the recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>`}</div>`;
     }).join("");
@@ -721,7 +755,9 @@ const Networking = (() => {
     const sg = t.closest("[data-stage]"); if (sg) { st.stageF = sg.dataset.stage; return render(); }
     const pr = t.closest("[data-prompt]"); if (pr) { st.promptSel = pr.dataset.prompt; return render(); }
     const rs = t.closest("[data-restore]"); if (rs) { const cur = st.prompts.prompts.find(p => p.id === st.promptSel); $("prompt-text").value = cur.versions[+rs.dataset.restore].text; return toast("Loaded. Press Save to make it the current version.", true); }
-    const ad = t.closest("[data-advice]"); if (ad) { const list = (st.ov.advice || []).map(a => a.id === ad.dataset.advice ? { ...a, to_todo: !a.to_todo } : a); st.ov.advice = list; render(); return save(OVR, d => ({ ...d, advice: list }), "advice"); }
+    const ad = t.closest("[data-advice]");
+    if (ad && ad.dataset.auto) { const id = ad.dataset.advice, cur = { ...(st.ov.advice_todo || {}) }; cur[id] ? delete cur[id] : (cur[id] = nowIso()); st.ov.advice_todo = cur; render(); return save(OVR, d => ({ ...d, advice_todo: cur }), "advice to do"); }
+    if (ad) { const list = (st.ov.advice || []).map(a => a.id === ad.dataset.advice ? { ...a, to_todo: !a.to_todo } : a); st.ov.advice = list; render(); return save(OVR, d => ({ ...d, advice: list }), "advice"); }
     const a = t.closest("[data-act]"); if (!a) return;
     const pid = a.dataset.pid, p = pid && person(pid);
     switch (a.dataset.act) {
