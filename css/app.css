@@ -499,3 +499,7 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
   padding: 8px 10px 8px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.15); font-size: 14px; display: flex; gap: 10px; align-items: center; }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #C0392B; animation: recblink 1s infinite; }
 @keyframes recblink { 50% { opacity: .2; } }
+#rec-wave { width: 200px; height: 28px; }
+#rec-time { font-variant-numeric: tabular-nums; }
+#rec-warn { color: #D9822B; font-size: 12.5px; font-weight: 600; }
+#recbar.quiet { border-color: #D9822B; }
