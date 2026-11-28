@@ -18,9 +18,11 @@ fi
 
 if [ "$1" = "update" ]; then
   curl -fsSL "$URL?$(date +%s)" -o "$DIR/myapp_sync.py"
+  [ "$2" = "newkey" ] && security delete-generic-password -s myapp-pdl >/dev/null 2>&1
   if ! security find-generic-password -s myapp-pdl -w >/dev/null 2>&1; then
     read -r -s -p "People Data Labs API key (Enter to skip): " K; echo
-    [ -n "$K" ] && security add-generic-password -U -a myapp -s myapp-pdl -T /usr/bin/security -w "$(printf %s "$K" | tr -cd 'A-Za-z0-9')" >/dev/null && echo "✓ key saved"
+    C=$(printf %s "$K" | sed $'s/\e\\[20[01]~//g' | tr -cd 'A-Za-z0-9')
+    [ -n "$C" ] && security add-generic-password -U -a myapp -s myapp-pdl -T /usr/bin/security -w "$C" >/dev/null && echo "✓ key saved (${#C} characters, ends with ${C: -6})"
   fi
   launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null || true
   echo "✓ MyApp sync updated and restarted."
