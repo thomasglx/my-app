@@ -436,9 +436,25 @@ const Networking = (() => {
       return `<div class="rc-card">
         <div class="rc-top"><b>${esc(sub.split("·").slice(1, 2).join("").trim() || fmt(r.at))}</b><span class="muted small">${esc(sub.split("·").slice(2).join(" · ").trim())}</span></div>
         ${keys.length ? `<ul class="rc-keys">${keys.map(k => `<li>${esc(k)}</li>`).join("")}</ul>` : ""}
-        <div class="rc-actions"><details ${i === 0 && st.openRecap === p.id ? "open" : ""}><summary>Read the full recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>
-        ${r.file && r.source === "claude" ? `<button class="btn mini ghost" data-pdf="${esc(r.file)}">Open PDF</button>` : r.file ? `<span class="muted small">PDF in Calls Recap: ${esc(r.file)}</span>` : ""}</div></div>`;
+        ${r.file ? `<div class="rc-pdfwrap" data-pdfview="${esc(r.file)}"><div class="muted small">Loading the PDF…</div></div>`
+          : `<details><summary>Read the recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>`}</div>`;
     }).join("");
+  }
+  /* the recap PDF itself, shown in the card (cached per session) */
+  const pdfCache = {};
+  async function pdfUrl(name) {
+    if (!pdfCache[name]) pdfCache[name] = GH.readBlob("state/recaps/" + name).then(b => URL.createObjectURL(new Blob([b], { type: "application/pdf" })));
+    return pdfCache[name];
+  }
+  function loadPdfs() {
+    document.querySelectorAll("#person [data-pdfview]").forEach(async el => {
+      if (el.dataset.done) return; el.dataset.done = 1;
+      try {
+        const u = await pdfUrl(el.dataset.pdfview);
+        el.innerHTML = `<iframe class="rc-pdf" src="${u}#view=FitH&toolbar=0" title="${esc(el.dataset.pdfview)}"></iframe>
+          <div class="rc-pdfbar"><span class="muted small">${esc(el.dataset.pdfview)}</span><a class="btn mini ghost" href="${u}" target="_blank" rel="noopener">Open full screen ↗</a></div>`;
+      } catch { el.innerHTML = `<div class="muted small">PDF not available yet: it appears after the next run.</div>`; }
+    });
   }
   async function openPdf(name) {
     try { const b = await GH.readBlob("state/recaps/" + name); window.open(URL.createObjectURL(new Blob([b], { type: "application/pdf" })), "_blank"); }
@@ -617,6 +633,7 @@ const Networking = (() => {
         <label class="pf-edit"><span>Relationship</span><select data-field="relationship">${["", "friend", "classmate", "family", "not relevant"].map(s => `<option ${(p.relationship || "") === s ? "selected" : ""} value="${s}">${s || "networking contact"}</option>`).join("")}</select></label>
         <label class="pf-edit"><span>Language</span><select data-field="lang">${["FR", "EN"].map(s => `<option ${String(p.lang).toUpperCase() === s ? "selected" : ""}>${s}</option>`).join("")}</select></label></div></details>`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
+    loadPdfs();
     if (st.profiles === null && !preview()) GH.readJson(PROFILES).then(x => { st.profiles = x || {}; if ($("person").dataset.pid === id) openPerson(id); }).catch(() => {});
   }
   function personAction(act) {
