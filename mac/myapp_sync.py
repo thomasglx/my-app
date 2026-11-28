@@ -468,7 +468,14 @@ def read_app_recordings(state, people):
        The person is in the file name: no guessing. The file moves to Calls Recap/Audio and joins the transcription queue."""
     vm = state.setdefault("vm", {})
     names = {p["id"]: p["name"] for p in people}
-    audio_dir = os.path.join(RECAP_DIR, "Audio")
+    old_dir = os.path.join(RECAP_DIR, "Audio")
+    if os.path.isdir(old_dir):                                                 # earlier version put audio there
+        os.makedirs(AUDIO_DIR, exist_ok=True)
+        for f in os.listdir(old_dir): os.replace(os.path.join(old_dir, f), os.path.join(AUDIO_DIR, f))
+        try: os.rmdir(old_dir)
+        except OSError: pass
+    log("app recordings: looking in", DOWNLOADS, "→", AUDIO_DIR, [os.path.basename(f) for f in glob.glob(os.path.join(DOWNLOADS, "MyApp-call*"))])
+    audio_dir = AUDIO_DIR
     n = 0
     for f in sorted(glob.glob(os.path.join(DOWNLOADS, "MyApp-call__*"))):
         m = re.match(r"MyApp-call__(.+?)__(.*?)__(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})\.(m4a|mp4|webm)$", os.path.basename(f))
@@ -592,6 +599,7 @@ def transcription_queue(state, vm_status=""):
 
 DOWNLOADS = os.environ.get("MYAPP_DOWNLOADS", os.path.join(HOME, "Downloads"))
 RECAP_DIR = os.environ.get("MYAPP_RECAPDIR", os.path.join(HOME, "Documents/SKEMA S3/Stage/Calls Recap"))
+AUDIO_DIR = os.environ.get("MYAPP_AUDIODIR", os.path.join(os.path.dirname(RECAP_DIR), "Calls Audio"))   # recordings, apart from the recap PDFs
 
 
 def gh_bytes(path):
