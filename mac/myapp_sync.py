@@ -463,6 +463,35 @@ def vm_schema(db):
     return cols
 
 
+def read_app_recordings(state, people):
+    """Recordings made with the ● Record call button in MyApp (saved to Downloads as MyApp-call__<id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a).
+       The person is in the file name: no guessing. The file moves to Calls Recap/Audio and joins the transcription queue."""
+    vm = state.setdefault("vm", {})
+    names = {p["id"]: p["name"] for p in people}
+    audio_dir = os.path.join(RECAP_DIR, "Audio")
+    n = 0
+    for f in sorted(glob.glob(os.path.join(DOWNLOADS, "MyApp-call__*"))):
+        m = re.match(r"MyApp-call__(.+?)__(.*?)__(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})\.(m4a|mp4|webm)$", os.path.basename(f))
+        if not m or time.time() - os.path.getmtime(f) < 20: continue          # still being written
+        pid, nm, d, hh, mi, ext = m.groups()
+        if ext == "webm": log("webm recording not supported (use Safari):", f); continue
+        uid = "app-" + hashlib.sha1(os.path.basename(f).encode()).hexdigest()[:10]
+        if uid in vm: continue
+        os.makedirs(audio_dir, exist_ok=True)
+        dest = os.path.join(audio_dir, os.path.basename(f).replace("MyApp-call__", "Call__"))
+        os.replace(f, dest)
+        start = datetime.fromisoformat(f"{d}T{hh}:{mi}:00").astimezone()
+        wav = os.path.join(DIR, "audio", uid + ".wav")
+        os.makedirs(os.path.join(DIR, "audio"), exist_ok=True)
+        subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", dest, wav], check=True, capture_output=True)
+        import wave as _w
+        with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
+        vm[uid] = {"status": "converted", "person": pid, "name": names.get(pid, nm.replace("-", " ")), "firm": "", "start": iso(start),
+                   "duration": dur, "path": dest, "source": "app"}
+        n += 1
+    return n
+
+
 def read_voicememos(m, since, state):
     """Find new recordings, attach each to a call, transcribe locally in the background, upload the transcript.
        Recordings that match no call never leave the Mac."""
@@ -506,30 +535,40 @@ def read_voicememos(m, since, state):
             cl = next(x for x in calls if x["person"] == pid)
             st = vm[uid] = {"status": "new", "person": pid, "name": cl["name"], "firm": cl["firm"], "start": iso(start),
                             "duration": int(r["ZDURATION"]), "path": r.get("ZPATH") or ""}
-        wav = os.path.join(DIR, "audio", uid + ".wav"); out = os.path.join(DIR, "audio", uid + ".json")
         if st["status"] == "new":
             src = st["path"] if os.path.isabs(st["path"]) else os.path.join(d, st["path"])
             if not os.path.exists(src): continue                   # still downloading from iCloud
+            wav = os.path.join(DIR, "audio", uid + ".wav")
             subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", src, wav], check=True, capture_output=True)
-            st["status"] = "converted"; stats["new"] += 1
-        if st["status"] in ("converted", "transcribing") and os.path.exists(out):
+            st["status"] = "converted"; st["title"] = title; stats["new"] += 1
+    return stats
+
+
+def transcription_queue(state, vm_status=""):
+    """All recordings (Voice Memos and the MyApp button): upload finished transcripts, start the next transcription."""
+    vm = state.setdefault("vm", {})
+    os.makedirs(os.path.join(DIR, "audio"), exist_ok=True)
+    busy = 0
+    for uid, st in vm.items():
+        if st.get("status") not in ("converted", "transcribing"): continue
+        wav = os.path.join(DIR, "audio", uid + ".wav"); out = os.path.join(DIR, "audio", uid + ".json")
+        if os.path.exists(out):
             res = json.load(open(out))
-            key_ = f"{st['start'][:10]}_{st['person']}_{uid[:6]}"
-            doc = {"person": st["person"], "name": st["name"], "firm": st["firm"], "call_at": st["start"],
-                   "duration_min": round(st["duration"] / 60), "language": res.get("language"), "text": res.get("text", ""),
-                   "memo_title": title, "at": iso(datetime.now(timezone.utc))}
+            key_ = f"{st['start'][:10]}_{st['person']}_{uid[-6:]}"
+            doc = {"person": st["person"], "name": st["name"], "firm": st.get("firm", ""), "call_at": st["start"],
+                   "duration_min": round(st.get("duration", 0) / 60), "language": res.get("language"), "text": res.get("text", ""),
+                   "memo_title": st.get("title", ""), "source": st.get("source", "voicememos"), "at": iso(datetime.now(timezone.utc))}
             if not DRY:
                 gh(f"state/transcripts/{key_}.json", "PUT", {"message": f"Transcript: call with {st['name']}",
                    "content": base64.b64encode(json.dumps(doc, ensure_ascii=False, indent=1).encode()).decode(),
                    "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
-            st.update({"status": "done", "transcript": key_}); stats["done"] += 1
-            for f in (wav, out): 
+            st.update({"status": "done", "transcript": key_})
+            for f in (wav, out):
                 try: os.remove(f)
                 except OSError: pass
-            notify("Call recording transcribed", f"{st['name']}: the recap will be ready at the next run (8:00, 12:00, 16:00 or 20:00).")
-            continue
-        if st["status"] in ("converted", "transcribing"):
-            stats["transcribing"] += 1
+            notify("Call transcribed", f"{st['name']}: the recap will be ready at the next run (8:00, 12:00, 16:00 or 20:00).")
+        else:
+            busy += 1
     # one transcription at a time, in the background (it can take a few minutes)
     lock = os.path.join(DIR, "audio", "worker.lock")
     running = os.path.exists(lock) and time.time() - os.path.getmtime(lock) < WORKER_MAX_MIN * 60
@@ -546,9 +585,10 @@ def read_voicememos(m, since, state):
                              shell=True, start_new_session=True, stdout=open(os.path.join(DIR, "transcribe.log"), "a"), stderr=subprocess.STDOUT)
         elif todo:
             return "Whisper not installed: run the update command"
-    return "ok" + (f" ({stats['transcribing']} transcribing)" if stats["transcribing"] else "") + (f" ({stats['done']} done)" if stats["done"] else "")
+    return (vm_status or "ok") + (f" ({busy} to transcribe)" if busy else "")
 
 
+DOWNLOADS = os.environ.get("MYAPP_DOWNLOADS", os.path.join(HOME, "Downloads"))
 RECAP_DIR = os.environ.get("MYAPP_RECAPDIR", os.path.join(HOME, "Documents/SKEMA S3/Stage/Calls Recap"))
 
 
@@ -611,7 +651,12 @@ def main():
             log(name, "failed:", e)
 
     try:
-        sources["recordings"] = read_voicememos(m, since, state)
+        read_app_recordings(state, people)
+    except Exception as e:
+        log("app recordings failed:", repr(e))
+    try:
+        r = read_voicememos(m, since, state)
+        sources["recordings"] = transcription_queue(state, r if isinstance(r, str) else "")
     except Exception as e:
         sources["recordings"] = "error: " + str(e)[:120]; log("recordings failed:", repr(e))
     try:

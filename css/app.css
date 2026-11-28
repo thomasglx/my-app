@@ -493,3 +493,9 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 .tl-doc .tl-t { white-space: pre-wrap; max-height: 420px; overflow-y: auto; }
 .rc-r { color: #C0392B; } .rc-g { color: #2E8B3D; } .rc-b { color: #2D5DA8; }
 .rc-h1 { font-size: 14px; color: var(--fg); } .rc-h2 { font-size: 13px; color: var(--fg); } .rc-h3, .rc-h4 { color: var(--fg); }
+.btn.rec { color: #C0392B; }
+.btn.rec.on { background: #C0392B; color: #fff; border-color: #C0392B; }
+#recbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 50; background: #fff; border: 1px solid #C0392B; border-radius: 999px;
+  padding: 8px 10px 8px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.15); font-size: 14px; display: flex; gap: 10px; align-items: center; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #C0392B; animation: recblink 1s infinite; }
+@keyframes recblink { 50% { opacity: .2; } }

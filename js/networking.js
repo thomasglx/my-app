@@ -312,10 +312,11 @@ const Networking = (() => {
       return `<div class="row stack"><div class="row-main"><div class="row-title">${pname(p)} <span class="muted">· ${esc(p.firm || p.title)}</span></div>
         <div class="row-sub">${at ? fmtT(at) : `<span class="late">date to set</span>`}${p.phone ? " · " + esc(p.phone) : ""} · best channel ${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</div>
         ${same.length ? `<div class="row-sub small">Same day: ${same.map(o => esc(o.name) + " " + fmtT(o.st.s.callBooked.call_at).split(" ").pop()).join(", ")}</div>` : ""}
-        <div class="row-sub small muted">Call sheet: phase C · Record button: phase D</div></div>
+        </div>
         <div class="row-side"><input type="datetime-local" class="dt" data-calldt="${esc(p.id)}" value="${esc((at || "").slice(0, 16))}">
           ${at ? `<button class="btn mini ghost" data-act="ics" data-pid="${esc(p.id)}">Calendar</button>` : ""}
           <button class="btn mini ghost" data-act="vcard" data-pid="${esc(p.id)}">iPhone contact</button>
+          ${recBtn(p)}
           <button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button></div></div>`;
     };
     return `<div class="page-intro">Before: the contact card for your iPhone, the calendar event with a 30-min reminder, the call sheet. After: "Done", then your recap.</div>
@@ -325,7 +326,7 @@ const Networking = (() => {
       `</div><div class="net-col">` +
       card("Calls done", done.length, done.map(p => {
         const recap = p.evs.filter(e => e.type === "note" && e.kind === "recap").pop();
-        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)}${recap ? `<br><span class="note">${esc(recap.text.slice(0, 160))}</span>` : ""}`, `<button class="btn mini ghost" data-person="${esc(p.id)}">Recap</button>`);
+        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)}${recap ? `<br><span class="note">${esc(recap.text.replace(/\{\/?[rgb]\}|^#+ |!legend|\*\*/gm, "").replace(/\s+/g, " ").slice(0, 160))}</span>` : ""}`, `<button class="btn mini ghost" data-person="${esc(p.id)}">Recap</button>`);
       }).join("") || empty("None yet.")) + `</div></div>`;
   };
 
@@ -388,6 +389,58 @@ const Networking = (() => {
   const recapHtml = t => esc(t).replace(/\{(r|g|b)\}([\s\S]*?)\{\/\1\}/g, (_, c, x) => `<span class="rc-${c}">${x}</span>`)
     .replace(/\{\/?[rgb]\}/g, "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^!legend$/m, "")
     .replace(/^(#{1,4}) (.*)$/gm, (_, h, x) => `<b class="rc-h${h.length}">${x}</b>`);
+
+  /* ------------------------------------------------------------ call recording
+     iPhone on speaker, the Mac's microphone records. On Stop the file goes to Downloads as
+     MyApp-call__<person id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a; the Mac program transcribes it locally (Whisper),
+     then the next run writes the recap and the thank-you draft. Nothing is uploaded before transcription. */
+  const recBtn = p => st.rec && st.rec.pid === p.id
+    ? `<button class="btn mini rec on" data-rec="${esc(p.id)}">■ Stop</button>`
+    : `<button class="btn mini rec" data-rec="${esc(p.id)}" ${st.rec ? "disabled" : ""} title="Record the call (iPhone on speaker)">● Record call</button>`;
+  function recBar() {
+    let b = $("recbar");
+    if (!st.rec) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement("div"); b.id = "recbar"; document.body.appendChild(b); }
+    const sec = Math.floor((Date.now() - st.rec.start) / 1000), mm = String(Math.floor(sec / 60)).padStart(2, "0"), ss = String(sec % 60).padStart(2, "0");
+    b.innerHTML = `<span class="rec-dot"></span> Recording · <b>${esc(st.rec.name)}</b> · ${mm}:${ss} <button class="btn mini" data-rec="${esc(st.rec.pid)}">■ Stop</button>`;
+  }
+  async function toggleRec(pid) {
+    if (st.rec) return stopRec();
+    const p = person(pid); if (!p) return;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
+    catch (e) { return toast("No access to the microphone. Safari → Settings for thomasglx.github.io → Microphone: Allow", false); }
+    const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+    const mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : {});
+    st.rec = { pid, name: p.name, mr, stream, chunks: [], start: Date.now(), type: mr.mimeType || type };
+    mr.ondataavailable = e => { if (e.data && e.data.size) st.rec && st.rec.chunks.push(e.data); };
+    mr.start(10000);
+    try { st.rec.lock = await navigator.wakeLock?.request("screen"); } catch {}
+    st.rec.tick = setInterval(recBar, 1000);
+    window.onbeforeunload = () => "A call is being recorded. Stop it first, or it will be lost.";
+    recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
+    toast("Recording. Keep this window open until you press Stop.", true);
+  }
+  function stopRec() {
+    const r = st.rec; if (!r) return;
+    r.mr.onstop = () => {
+      const blob = new Blob(r.chunks, { type: r.type || "audio/mp4" });
+      const ext = /webm/.test(r.type) ? "webm" : "m4a", d = new Date(r.start);
+      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
+      const nm = r.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `MyApp-call__${r.pid}__${nm}__${stamp}.${ext}`;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+      const min = Math.round((Date.now() - r.start) / 60000);
+      if (min >= 2) addEvents([ev(r.pid, "call_done", { channel: "recording", duration: min * 60 })], "call done " + r.name);
+      toast(`Saved to Downloads (${min} min). Your Mac transcribes it, then the recap comes at the next run.`, true);
+    };
+    try { r.mr.stop(); } catch {}
+    r.stream.getTracks().forEach(t => t.stop());
+    try { r.lock?.release(); } catch {}
+    clearInterval(r.tick); window.onbeforeunload = null; st.rec = null;
+    recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
+  }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-rec]"); if (b) { e.preventDefault(); e.stopPropagation(); toggleRec(b.dataset.rec); } }, true);
 
   // ------------------------------------------------------------ person sheet
   /* LinkedIn profile as bubbles (read-only). The raw text stays stored for Claude's drafts. */
@@ -456,7 +509,7 @@ const Networking = (() => {
       <div class="pmeta">Best channel: <b>${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</b>${p.st.lastContactAt ? ` · last contact ${fmt(p.st.lastContactAt)}` : ""}${p.introduced_by ? ` · referred by ${esc(p.introduced_by)}` : ""}</div>
       <div class="pbtns"><a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>
         <button class="btn mini" data-pact="replied">They replied</button><button class="btn mini" data-pact="logged">Log contact</button>
-        <button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
+        ${recBtn(p)}<button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
         ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
       <div id="pact-box"></div>
       ${profileView(p)}
