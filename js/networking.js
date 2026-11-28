@@ -9,7 +9,7 @@ const Networking = (() => {
         PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json";
   const PAGES = [["today", "Today"], ["requests", "Connection requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["thanks", "Thank-you & keep warm"], ["calls", "Calls"], ["advice", "Call advice"], ["network", "Network"],
-                 ["prompts", "Prompts"], ["stats", "Stats"]];
+                 ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
   const KIND = { first: "first_message", followup: "followup", reply: "reply", thanks: "thanks", keep_warm: "keep_warm" };
   const st = { base: null, ov: {}, inbox: null, prompts: null, profiles: null, offers: null, m: null, page: "today", q: "",
                open: null, netTab: "people", stageF: "", promptSel: "first_message", drafts: {} };
@@ -168,6 +168,34 @@ const Networking = (() => {
     const stale = mins > 180;
     return `<div class="device ${stale ? "stale" : ""}">${stale ? "⚠ " : ""}Mac synced ${ago}${stale ? " (Mac off or asleep? New replies may be missing)" : ""} · ${src}</div>`;
   }
+
+  /* Retrieve data: everyone active who still has no profile, most urgent first, with what People Data Labs will do for them. */
+  P.retrieve = () => {
+    const prof = st.profiles || {}, t = st.m.today;
+    const urgentSet = new Set([...t.replies, ...t.nudges, ...t.first, ...t.dormant, ...t.followups, ...t.keepWarm, ...st.m.P.filter(p => p.st.stage === "thanks")].map(p => p.id));
+    const all = st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !prof[p.id]?.text)
+      .sort((a, b) => (urgentSet.has(b.id) - urgentSet.has(a.id)) || CAPTURE_STAGES.indexOf(a.st.stage) - CAPTURE_STAGES.indexOf(b.st.stage));
+    const pdl = String(((st.inbox || {}).device || {}).sources?.profiles || ""), m = pdl.match(/(\d+) today, (\d+)\/(\d+)/);
+    const usedToday = m ? +m[1] : 0, usedMonth = m ? +m[2] : 0, perMonth = m ? +m[3] : 95, perDay = 30;
+    let rank = 0;
+    const plan = p => {
+      const tried = prof[p.id]?.tried || [];
+      if (!p.linkedin) return ["No LinkedIn URL", "bookmark"];
+      if (tried.includes("pdl")) return ["Not in People Data Labs", "bookmark"];
+      if (!/^ok/.test(pdl)) return ["People Data Labs not running", "bookmark"];
+      rank++;
+      if (usedMonth + rank > perMonth) return ["Beyond this month's free quota", "bookmark"];
+      const day = Math.ceil((rank + usedToday) / perDay) - 1;
+      return [day <= 0 ? "People Data Labs: today" : day === 1 ? "People Data Labs: tomorrow" : `People Data Labs: in ${day} days`, "auto"];
+    };
+    const rows = all.map(p => ({ p, urgent: urgentSet.has(p.id), plan: plan(p) }));
+    const you = rows.filter(r => r.plan[1] === "bookmark"), auto = rows.filter(r => r.plan[1] === "auto");
+    const row = r => prow(r.p, `${esc(r.p.st.label)}${r.urgent ? ` · <b>needed for today</b>` : ""} · <span class="${r.plan[1] === "auto" ? "muted" : "late"}">${esc(r.plan[0])}</span>`,
+      `<a class="btn mini ${r.plan[1] === "bookmark" ? "primary" : "ghost"}" href="${esc(profileUrl(r.p))}" target="li" rel="noopener">Open on LinkedIn ↗</a>`);
+    const head = `<div class="hint">Everyone you're working with who has no profile yet (${rows.length}). People Data Labs fetches ${perDay} a day on its own (${Math.max(0, perMonth - usedMonth)} left this month); the others need you: open their LinkedIn and click <b>→ MyApp</b>. Click a name to open the card.</div>`;
+    return head + card("Needs you (bookmark)", you.length, you.map(row).join("") || empty("Nobody: People Data Labs covers everyone left.")) +
+      card("People Data Labs will fetch them", auto.length, auto.map(row).join("") || empty("Nobody waiting."));
+  };
 
   P.today = () => {
     const t = st.m.today, c = st.m.counters, out = [];
@@ -593,7 +621,8 @@ const Networking = (() => {
     const n = { today: t.replies.length + t.callLog.length + t.copies.length + t.interviews.filter(x => !x.at).length,
                 requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length,
                 cold: t.first.length + t.followups.length + t.network.length, thanks: t.thanks.length + t.keepWarm.length,
-                calls: st.m.P.filter(p => p.st.stage === "call" || p.st.stage === "call_log").length };
+                calls: st.m.P.filter(p => p.st.stage === "call" || p.st.stage === "call_log").length,
+                retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
     Object.entries(n).forEach(([k, v]) => { const el = $("nb-" + k); if (el) el.textContent = v || ""; });
   }
   /* Profile capture queue: who still needs a LinkedIn profile, most urgent first (Claude drafts nothing without one).
