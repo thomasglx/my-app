@@ -646,6 +646,12 @@ const Networking = (() => {
     $("net-body").addEventListener("click", onClick);
     $("net-body").addEventListener("change", onChange);
     $("net-body").addEventListener("submit", onSubmit);
+    // capture from Safari while MyApp runs in its own window (Dock web app): re-read the profiles when you come back
+    window.addEventListener("focus", async () => {
+      if (!st.capOn || preview()) return;
+      try { const x = await GH.readJson(PROFILES); const before = Object.keys(st.profiles || {}).length; st.profiles = x || {};
+        const n = Object.keys(st.profiles).length - before; if (n > 0) { st.capDone = (st.capDone || 0) + n; render(); toast(`Profile saved (${n})`, true); } } catch {}
+    });
     $("net-body").addEventListener("click", e => { const b = e.target.closest("[data-cap]"); if (b) { e.stopPropagation(); onCapture(b); } }, true);
     $("net-body").addEventListener("input", e => { const ta = e.target.closest(".comp-text"); if (ta) { const box = ta.closest(".composer"), k = box.dataset.pid + ":" + box.dataset.kind; st.drafts[k] = { ...(st.drafts[k] || {}), text: ta.value }; } });
     $("person-wrap").addEventListener("click", e => {
