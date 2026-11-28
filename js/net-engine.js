@@ -68,6 +68,8 @@ const NetEngine = (() => {
           s.lastSent = e; s.lastContact = e; s.copied = null;
           if (e.kind === "first" || e.kind === "followup") s.out.push(e);
           if (e.kind === "thanks") s.thanked = e;
+          // the first message sent 1 to 14 days after the call is the thank-you (the LinkedIn archive doesn't say "thanks")
+          else if (e.kind !== "first" && e.kind !== "keep_warm" && s.callDone && !s.thanked && day(e.at) > day(s.callDone.at) && diff(day(s.callDone.at), day(e.at)) <= 14) s.thanked = e;
           if (e.kind === "keep_warm") s.keepWarm = e;
           break;
         case "message_received":
