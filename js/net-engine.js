@@ -82,6 +82,7 @@ const NetEngine = (() => {
           break;
         case "call_booked": s.callBooked = e; break;
         case "call_done": s.callDone = e; s.lastContact = e; s.callBooked = null; s.thanked = null; break;
+        case "note": if (e.kind === "recap") s.recap = e; break;
         case "closed": s.closed = e; break;
         case "reopened": s.closed = null; break;
         case "copied": s.copied = e; break;
@@ -106,7 +107,7 @@ const NetEngine = (() => {
     if (s.closed) return set("closed", "Closed", null, 99, s.closed.reason || "");
     // basis = the event a draft answers to: a new reply / acceptance / call gives a new draft
     const B = { reply: () => s.lastRecv && s.lastRecv.id, talking: () => s.lastSent && s.lastSent.id, first: () => (s.acc && s.acc.id) || "conn",
-                dormant: () => "dormant", followup: () => s.out[0] && s.out[0].id, thanks: () => s.callDone && s.callDone.id,
+                dormant: () => "dormant", followup: () => s.out[0] && s.out[0].id, thanks: () => s.callDone && s.recap && s.recap.at >= s.callDone.at.slice(0, 10) ? s.recap.id : null,  // no recap, no thank-you draft
                 keep_warm: () => s.lastContact && s.lastContact.id };
     const set0 = set;
     set = (stage, ...rest) => { set0(stage, ...rest); r.basis = B[stage] ? B[stage]() : null; return r; };
