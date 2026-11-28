@@ -79,3 +79,18 @@
 
   start();
 })();
+
+// New version published? Reload by itself (checked when the window comes back to the front, and every 5 min).
+(() => {
+  const mine = (document.querySelector('script[src*="app.js?v="]')?.getAttribute("src").match(/v=(\d+)/) || [])[1];
+  async function check() {
+    if (!mine || document.getElementById("recbar")) return;            // never during a call recording
+    try {
+      const html = await (await fetch("./?nocache=" + Date.now(), { cache: "no-store" })).text();
+      const live = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+      if (live && live !== mine) location.reload();
+    } catch {}
+  }
+  window.addEventListener("focus", check);
+  setInterval(check, 5 * 60 * 1000);
+})();
