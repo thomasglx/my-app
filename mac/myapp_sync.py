@@ -44,9 +44,12 @@ def secret(service):
     except Exception:
         return ""
     # the Keychain prints values containing invisible characters (e.g. from a paste) as hex: decode, then clean
+    # ...but a real key can also be made of 0-9a-f only (People Data Labs): decode only if the result is readable text
     if re.fullmatch(r"(?:[0-9a-f]{2})+", v) and len(v) > 20:
-        try: v = bytes.fromhex(v).decode("utf-8", "ignore")
-        except ValueError: pass
+        try:
+            d = re.sub(r"[\x00-\x1f\x7f]|\[20[01]~", "", bytes.fromhex(v).decode("ascii"))
+            if d and all(32 < ord(c) < 127 for c in d): v = d
+        except (ValueError, UnicodeDecodeError): pass
     return re.sub(r"[\x00-\x20\x7f]", "", v)
 
 
@@ -346,7 +349,7 @@ def enrich_profiles(state):
     key = secret("myapp-pdl")
     if not key: return "no key (optional)"
     now = datetime.now(); today = now.strftime("%Y-%m-%d"); month = today[:7]
-    if state.get("pdl_ver") != 2: state["pdl_ver"] = 2; state.pop("pdl_next", None)   # new version: try right away
+    if state.get("pdl_ver") != 3: state["pdl_ver"] = 3; state.pop("pdl_next", None)   # new version: try right away
     if state.get("pdl_next", "") > now.isoformat(): return state.get("pdl_status", "ok")
     state["pdl_next"] = (now + timedelta(minutes=30)).isoformat()       # look at the queue every 30 min
     used = state.setdefault("pdl_month", {}).get(month, 0)
