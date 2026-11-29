@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 2
+VERSION = 3
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -638,6 +638,27 @@ def fetch_recaps(state):
     return state["recap_status"]
 
 
+SHEET_DIR = os.environ.get("MYAPP_SHEETDIR", os.path.join(HOME, "Documents/SKEMA S3/Stage/Call Sheets"))
+
+
+def fetch_callsheets(state):
+    """Copy the call sheets written by Claude (state/callsheets/*.docx) to Documents/SKEMA S3/Stage/Call Sheets."""
+    if state.get("sheet_next", "") > iso(datetime.now(timezone.utc)): return state.get("sheet_status", "ok")
+    state["sheet_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=10))
+    files = gh("state/callsheets") or []
+    got = state.setdefault("callsheets", [])
+    os.makedirs(SHEET_DIR, exist_ok=True)
+    for f in files if isinstance(files, list) else []:
+        if not f["name"].endswith(".docx") or f["name"] in got: continue
+        dest = os.path.join(SHEET_DIR, f["name"])
+        if not os.path.exists(dest):
+            open(dest, "wb").write(gh_bytes(f["path"]))
+            notify("Call sheet ready", f"{f['name']} is in Call Sheets.")
+        got.append(f["name"])
+    state["sheet_status"] = f"ok ({len(got)} sheets)"
+    return state["sheet_status"]
+
+
 # ------------------------------------------------------------------ Apple Calendar + Contacts (through AppleScript, synced to the iPhone by iCloud)
 def osa(script):
     r = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=60)
@@ -790,6 +811,10 @@ def main():
         sources["recaps"] = fetch_recaps(state)
     except Exception as e:
         sources["recaps"] = "error: " + str(e)[:120]; log("recaps failed:", repr(e))
+    try:
+        sources["callsheets"] = fetch_callsheets(state)
+    except Exception as e:
+        sources["callsheets"] = "error: " + str(e)[:120]; log("callsheets failed:", repr(e))
     for u, v in (state.get("vm") or {}).items():   # a transcribed recording = the call happened
         if v.get("status") == "done" and v.get("person"):
             events.append({"id": eid("vm", u), "person": v["person"], "type": "call_done", "at": v["start"], "channel": "recording",

@@ -343,6 +343,21 @@ const Networking = (() => {
       `</div></div>`;
   };
 
+  const sheetOf = p => p.evs.filter(e => e.type === "note" && e.kind === "call_sheet").slice(-1)[0];
+  function sheetLine(p, at) {
+    const sh = sheetOf(p);
+    if (sh && (!sh.call_at || sh.call_at === (at || "").slice(0, 16) || sh.at >= p.st.s.callBooked.at))
+      return `<details class="tl-doc sheet"><summary>📄 Call sheet${sh.file ? ` <button class="btn mini ghost" data-sheet="${esc(sh.file)}">Word ↓</button>` : ""}</summary><div class="tl-t">${recapHtml(sh.text)}</div></details>`;
+    if (!at || NetEngine.diff(todayIso(), at.slice(0, 10)) > 4) return `<div class="muted small">Call sheet: written 4 days before the call.</div>`;
+    if (st.profiles && !(st.profiles[p.id]?.text || "").length) return `<div class="muted small">Call sheet: open their LinkedIn profile in Safari and scroll to the bottom first; the sheet follows at the next run.</div>`;
+    return `<div class="muted small">Call sheet: coming at the next run (8:00, 12:00, 16:00, 20:00).</div>`;
+  }
+  async function openSheet(name) {
+    try { const b = await GH.readBlob("state/callsheets/" + name); const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([b], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })); a.download = name; a.click(); }
+    catch { toast("Word file not available yet", false); }
+  }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-sheet]"); if (b) { e.preventDefault(); e.stopPropagation(); openSheet(b.dataset.sheet); } }, true);
   P.calls = () => {
     const all = st.m.P, T = todayIso();
     const up = all.filter(p => p.st.stage === "call").sort((a, b) => (a.st.s.callBooked.call_at || "9").localeCompare(b.st.s.callBooked.call_at || "9"));
@@ -354,6 +369,7 @@ const Networking = (() => {
       return `<div class="call-card"><div class="call-time">${esc(time(at))}</div>
         <div class="call-main"><div class="row-title">${pname(p)} <span class="muted">· ${esc(p.firm || p.title)}</span></div>
           <div class="row-sub">${p.phone ? esc(p.phone) + " · " : ""}best channel ${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</div>
+          ${sheetLine(p, at)}
           <div class="call-btns"><input type="datetime-local" class="dt" data-calldt="${esc(p.id)}" value="${esc((at || "").slice(0, 16))}">
             ${at ? `<button class="btn mini ghost" data-act="ics" data-pid="${esc(p.id)}">Calendar</button>` : ""}
             <button class="btn mini ghost" data-act="vcard" data-pid="${esc(p.id)}">iPhone contact</button>
