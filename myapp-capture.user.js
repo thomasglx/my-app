@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      8
+// @version      9
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -94,8 +94,9 @@
     const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 8 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v8: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
-      onload: r => { if (r.status === 401) GM.setValue("token", ""); } });
+      data: JSON.stringify({ message: "Ping v9: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
+      onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
   const said = new Set();
   const diag = (th, reason) => { if (said.has(th + reason)) return; said.add(th + reason); ping("debug_" + reason); };   // why nothing was saved (no name, no text)
@@ -122,9 +123,16 @@
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Conversation: " + (name || who), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
-      onload: r => { if (r.status === 401) GM.setValue("token", ""); } });
+      onload: r => { console.log("[MyApp] conversation", name || who, "→ GitHub", r.status, r.status >= 300 ? r.responseText.slice(0, 200) : ""); if (r.status === 401) GM.setValue("token", ""); },
+      onerror: e => console.log("[MyApp] conversation upload failed", e) });
   }
-  setInterval(() => { if (location.pathname.startsWith("/messaging/thread/")) captureThread(); }, 7000);
+  // Status is written to Safari's JavaScript console only (Develop → Show JavaScript Console), never on the page
+  const log = (...a) => console.log("[MyApp]", ...a);
+  setInterval(async () => {
+    if (!location.pathname.startsWith("/messaging/thread/")) return;
+    try { await captureThread(); }
+    catch (e) { log("conversation error", e); ping("debug_error_" + String(e && e.message || e).replace(/[^\w .:-]/g, "").slice(0, 60)); }
+  }, 7000);
 
   let pending = "";
   setInterval(() => {
