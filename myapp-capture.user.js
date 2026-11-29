@@ -172,13 +172,14 @@
       onload: r => { log("live", items.length, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => log("live upload failed", e) });
   }
-  window.addEventListener("message", e => {
-    if (e.source !== window || !e.data || typeof e.data !== "object" || !("myappLive" in e.data)) return;
+  document.addEventListener("myapp-live-x9", ev => {
+    let d; try { d = JSON.parse(ev.detail); } catch { return; }
+    const e = { data: d };
     if (e.data.myappLiveDebug) { log("live:", e.data.myappLiveDebug); if (!said.has(e.data.myappLiveDebug)) { said.add(e.data.myappLiveDebug); ping("debug_" + e.data.myappLiveDebug); } }
     (e.data.myappLive || []).forEach(it => addLive(it).catch(() => {}));
   });
-  window.postMessage({ myappReady: 1 }, location.origin);   // tells the live script it can hand over what it already saw
-  setTimeout(() => window.postMessage({ myappReady: 1 }, location.origin), 3000);
+  document.dispatchEvent(new CustomEvent("myapp-ready-x9"));   // tells the live script it can hand over what it already saw
+  setTimeout(() => document.dispatchEvent(new CustomEvent("myapp-ready-x9")), 3000);
   // Backup: the conversation list (left column of Messaging), read every 4 s. A new first line = a new message.
   let snips = null;
   setInterval(async () => {

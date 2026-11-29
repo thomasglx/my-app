@@ -6,7 +6,7 @@
 // @run-at       document-start
 // @grant        none
 // @noframes
-// @version      2
+// @version      3
 // @updateURL    https://thomasglx.github.io/my-app/myapp-live.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-live.user.js
 // ==/UserScript==
@@ -21,13 +21,11 @@
   const post = (items, dbg) => {
     const m = { myappLive: items || [], myappLiveDebug: dbg || "" };
     if (!ready) { if (early.length < 300) early.push(m); return; }
-    try { window.postMessage(m, location.origin); } catch {}
+    send(m);
   };
-  window.addEventListener("message", e => {
-    if (e.source === window && e.data && typeof e.data === "object" && e.data.myappReady && !ready) {
-      ready = true; early.forEach(m => { try { window.postMessage(m, location.origin); } catch {} }); early = [];
-    }
-  });
+  // private event names on the document (LinkedIn's own code never listens to them); text only
+  const send = m => { try { document.dispatchEvent(new CustomEvent("myapp-live-x9", { detail: JSON.stringify(m) })); } catch {} };
+  document.addEventListener("myapp-ready-x9", () => { if (ready) return; ready = true; early.forEach(send); early = []; });
   const said = new Set();
   const debug = d => { if (!said.has(d)) { said.add(d); post([], d); } };
   debug("live_loaded");
