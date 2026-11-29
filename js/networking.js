@@ -38,6 +38,7 @@ const Networking = (() => {
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
+    st.lastOv = clone(st.ov);
     model();
   }
   function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads); return st.m; }
@@ -46,8 +47,82 @@ const Networking = (() => {
   let chain = Promise.resolve();
   function save(path, mutate, label, rollback) {
     if (preview()) return;
+    if (path === OVR && !/^undo/.test(label || "")) remember(label);
     chain = chain.then(() => GH.updateJson(path, mutate, "MyApp: " + label)).catch(e => { if (rollback) rollback(); render(); toast("Not saved: " + e.message); });
   }
+
+  /* ---- Undo (⌘Z or the Undo button): every change to your networking data can be reversed, last first.
+     Each change is stored as its exact opposite, so undoing never erases what the Mac or Claude added meanwhile. */
+  const clone = o => JSON.parse(JSON.stringify(o || {}));
+  const undoStack = [];
+  st.lastOv = null;
+  function diffOv(prev, cur) {
+    const inv = [];
+    new Set([...Object.keys(prev), ...Object.keys(cur)]).forEach(k => {
+      const a = prev[k], b = cur[k];
+      if (JSON.stringify(a) === JSON.stringify(b)) return;
+      if (Array.isArray(a) || Array.isArray(b)) {
+        const A = a || [], B = b || [], idOf = x => (x && typeof x === "object") ? x.id : JSON.stringify(x);
+        const ia = new Set(A.map(idOf)), ib = new Set(B.map(idOf));
+        inv.push({ k, type: "list", added: B.filter(x => !ia.has(idOf(x))).map(idOf), removed: A.filter(x => !ib.has(idOf(x))) });
+      } else if (a && b && typeof a === "object" && typeof b === "object") {
+        const sub = {};
+        new Set([...Object.keys(a), ...Object.keys(b)]).forEach(j => { if (JSON.stringify(a[j]) !== JSON.stringify(b[j])) sub[j] = a[j] === undefined ? { del: true } : { val: a[j] }; });
+        inv.push({ k, type: "map", sub });
+      } else inv.push({ k, type: "val", val: a });
+    });
+    return inv;
+  }
+  function applyInv(d, inv) {
+    d = { ...d };
+    inv.forEach(x => {
+      if (x.type === "list") {
+        const idOf = v => (v && typeof v === "object") ? v.id : JSON.stringify(v), gone = new Set(x.added);
+        const keep = (d[x.k] || []).filter(v => !gone.has(idOf(v))), have = new Set(keep.map(idOf));
+        d[x.k] = [...keep, ...x.removed.filter(v => !have.has(idOf(v)))];
+      } else if (x.type === "map") {
+        const m = { ...(d[x.k] || {}) };
+        Object.entries(x.sub).forEach(([j, v]) => { if (v.del) delete m[j]; else m[j] = v.val; });
+        d[x.k] = m;
+      } else if (x.val === undefined) delete d[x.k]; else d[x.k] = x.val;
+    });
+    return d;
+  }
+  function remember(label) {
+    if (!st.lastOv) { st.lastOv = clone(st.ov); return; }
+    const inv = diffOv(st.lastOv, st.ov);
+    st.lastOv = clone(st.ov);
+    if (!inv.length) return;
+    undoStack.push({ inv, label: label || "last change", at: Date.now() });
+    if (undoStack.length > 30) undoStack.shift();
+    showUndo(label);
+  }
+  function showUndo(label) {
+    let b = document.getElementById("undo-bar");
+    if (!b) {
+      b = document.createElement("div"); b.id = "undo-bar";
+      b.style.cssText = "position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:9999;background:#22313f;color:#fff;border-radius:12px;padding:9px 12px 9px 16px;display:flex;gap:14px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:14px";
+      document.body.appendChild(b);
+      b.addEventListener("click", e => { if (e.target.closest("[data-undo]")) undo(); });
+    }
+    b.innerHTML = `<span>${esc(String(label || "Change saved").replace(/^MyApp: /, ""))}</span><button data-undo class="btn mini" style="background:#fff;color:#22313f">Undo ⌘Z</button>`;
+    b.hidden = false; clearTimeout(showUndo.t); showUndo.t = setTimeout(() => (b.hidden = true), 8000);
+  }
+  function undo() {
+    const u = undoStack.pop();
+    if (!u) return toast("Nothing to undo", false);
+    st.ov = applyInv(st.ov, u.inv); st.lastOv = clone(st.ov); model(); render();
+    if (!$("person-wrap").hidden && $("person").dataset.pid) openPerson($("person").dataset.pid);
+    const b = document.getElementById("undo-bar"); if (b) b.hidden = true;
+    toast("Undone: " + u.label, true);
+    save(OVR, d => applyInv(d, u.inv), "undo " + u.label);
+  }
+  document.addEventListener("keydown", e => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+    if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;   // ⌘Z inside a text box stays a text undo
+    if (!location.hash.startsWith("#networking")) return;
+    e.preventDefault(); undo();
+  });
   function addEvents(list, label) {
     st.ov.events = [...(st.ov.events || []), ...list]; model(); render();
     save(OVR, d => ({ ...d, events: [...(d.events || []), ...list] }), label,
