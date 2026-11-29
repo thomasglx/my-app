@@ -6,10 +6,10 @@
    - state/networking_profiles.json    LinkedIn profile text pasted per person */
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
-        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json";
+        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json";
   const PAGES = [["today", "Today"], ["requests", "Connection requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "Network"],
-                 ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
+                 ["interview", "Interview questions"], ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
   const KIND = { first: "first_message", followup: "followup", reply: "reply", thanks: "thanks", keep_warm: "keep_warm" };
   const st = { base: null, ov: {}, inbox: null, prompts: null, profiles: null, offers: null, m: null, page: "today", q: "",
                open: null, netTab: "people", stageF: "", promptSel: "first_message", drafts: {} };
@@ -31,12 +31,12 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {} }); return model(); }
+    if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {} }); return model(); }
     st.loadedAt = Date.now();
-    const [base, ov, prompts, offers, inbox, aid, prof] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null)]);
+    const [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
-    Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {} });
+    Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
     model();
   }
   function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox); return st.m; }
@@ -361,21 +361,37 @@ const Networking = (() => {
     return out;
   }
 
+  /* Call advice: the database rebuilt by Claude from all recaps (one concrete action each, merged, scored), by category,
+     sorted by impact then ease. ✕ removes one for good; Send to TO DO when you decide to act on it. */
+  const CATS = ["Analyse & recherche", "Compétences & outils", "Pitch & entretiens", "Candidatures & timing", "Networking", "Carrière & choix de poste", "Formations & lectures", "Marchés & secteurs"];
+  const EASE = { today: ["Today", 0], week: ["This week", 1], long: ["Long term", 2] }, IMP = { 3: "High impact", 2: "Medium", 1: "Low" };
+  const srcLinks = a => (a.sources || []).map(x => `<a class="pname" data-recapof="${esc(x.person)}">${esc(x.name || "")}</a>`).join(", ");
   P.advice = () => {
-    const done = st.ov.advice_todo || {};
-    const auto = adviceFromRecaps(), manual = (st.ov.advice || []).map(a => ({ ...a, manual: true }));
-    const all = [...auto, ...manual].sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    const ORDER = ["Carrière", "Candidature", "Compétences", "Technique", "Pitch", "Networking", "Organisation", "Advice", "Other"];
-    const themes = {}; all.forEach(a => (themes[a.theme || "Other"] = themes[a.theme || "Other"] || []).push(a));
-    const keys = Object.keys(themes).sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
-    const row = a => `<div class="row"><div class="row-main ${a.pid ? "click" : ""}" ${a.pid ? `data-recapof="${esc(a.pid)}"` : ""}><div class="row-title">${esc(a.text)}</div>
-        <div class="row-sub">${esc(a.from || "")}${a.firm ? " · " + esc(a.firm) : ""} · ${fmt(a.at)}</div></div>
-        <div class="row-side"><button class="btn mini ${(a.manual ? a.to_todo : done[a.id]) ? "" : "ghost"}" data-advice="${esc(a.id)}" data-auto="${a.manual ? "" : 1}">${(a.manual ? a.to_todo : done[a.id]) ? "In TO DO ✓" : "Send to TO DO"}</button></div></div>`;
-    return `<div class="page-intro">${auto.length} pieces of advice from ${new Set(auto.map(a => a.pid)).size} call recaps, by theme. Click one to open the call's recap. Kept apart from your tasks: send one to your TO DO only when you decide to act on it.</div>
-      <div class="seg wrap">${keys.map(k => `<a class="seg-b" href="#adv-${esc(k)}">${esc(k)} <span>${themes[k].length}</span></a>`).join("")}</div>` +
-      keys.map(k => `<div id="adv-${esc(k)}">` + card(esc(k), themes[k].length, themes[k].map(row).join("")) + `</div>`).join("") +
-      card("Add advice by hand", null, `<form class="addp" id="advice-form"><div class="addp-row"><input name="text" placeholder="The advice, in a few words" required><input name="from" placeholder="From (person)"><input name="theme" placeholder="Theme (Carrière, Technique…)"></div><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Add</button></div></form>`);
+    const db = st.advice, hidden = st.ov.advice_hidden || {}, todo = st.ov.advice_todo || {};
+    if (!db || !(db.advice || []).length) return `<div class="page-intro">The advice database is being built from your ${st.m.P.filter(p => recapsOf(p).length).length} call recaps. It appears after the next run (8:00, 12:00, 16:00, 20:00).</div>`;
+    const list = db.advice.filter(a => !hidden[a.id]).sort((a, b) => b.impact - a.impact || EASE[a.ease][1] - EASE[b.ease][1] || (b.sources || []).length - (a.sources || []).length);
+    const cats = st.advCat ? [st.advCat] : CATS;
+    const row = a => `<div class="row adv"><div class="row-main"><div class="row-title">${esc(a.text)}</div>
+        <div class="row-sub"><span class="imp imp-${a.impact}">${IMP[a.impact]}</span><span class="ease">${EASE[a.ease][0]}</span>${(a.sources || []).length > 1 ? `<span class="rep">said by ${a.sources.length}</span>` : ""} ${srcLinks(a)}</div>
+        ${a.why ? `<div class="row-sub small muted">${esc(a.why)}</div>` : ""}</div>
+        <div class="row-side"><button class="btn mini ${todo[a.id] ? "" : "ghost"}" data-advice="${esc(a.id)}" data-auto="1">${todo[a.id] ? "In TO DO ✓" : "Send to TO DO"}</button><button class="btn mini ghost" data-advhide="${esc(a.id)}" title="Remove this advice">✕</button></div></div>`;
+    return `<div class="page-intro">${list.length} pieces of advice from your call recaps, sorted by impact, then how fast you can apply them. Updated after each new recap (${fmtT(db.at)}).</div>
+      <div class="seg wrap"><button class="seg-b ${!st.advCat ? "on" : ""}" data-advcat="">All <span>${list.length}</span></button>${CATS.map(c => `<button class="seg-b ${st.advCat === c ? "on" : ""}" data-advcat="${esc(c)}">${esc(c)} <span>${list.filter(a => a.category === c).length}</span></button>`).join("")}</div>` +
+      cats.map(c => { const it = list.filter(a => a.category === c); return it.length ? card(esc(c), it.length, more("adv-" + c, it.map(row), st.advCat ? 99 : 5)) : ""; }).join("");
   };
+  /* Interview questions database, by role (from the recaps): your prep material */
+  const ROLES = ["Sell-side ER", "Buy-side analyst", "Assistant PM", "PM", "PE", "Private debt", "Credit analyst", "M&A", "ECM", "DCM", "TS", "Private banking", "General"];
+  P.interview = () => {
+    const qs = ((st.advice || {}).interview || []).filter(q => !(st.ov.iv_hidden || {})[q.id]);
+    if (!qs.length) return `<div class="page-intro">The interview-question database is being built from your call recaps. It appears after the next run.</div>`;
+    const roles = ROLES.filter(r => qs.some(q => q.role === r)), sel = st.ivRole && roles.includes(st.ivRole) ? [st.ivRole] : roles;
+    return `<div class="page-intro">Every interview question, test or case people told you about, by role, with what the interviewer looks for. ${qs.length} so far.</div>
+      <div class="seg wrap"><button class="seg-b ${!st.ivRole ? "on" : ""}" data-ivrole="">All <span>${qs.length}</span></button>${roles.map(r => `<button class="seg-b ${st.ivRole === r ? "on" : ""}" data-ivrole="${esc(r)}">${esc(r)} <span>${qs.filter(q => q.role === r).length}</span></button>`).join("")}</div>` +
+      sel.map(r => card(esc(r), qs.filter(q => q.role === r).length, qs.filter(q => q.role === r).map(q => `<div class="row"><div class="row-main"><div class="row-title">${esc(q.question)}</div>
+        ${q.tip ? `<div class="row-sub">💡 ${esc(q.tip)}</div>` : ""}<div class="row-sub small">${srcLinks(q)}</div></div>
+        <div class="row-side"><button class="btn mini ghost" data-ivhide="${esc(q.id)}" title="Remove">✕</button></div></div>`).join(""))).join("");
+  };
+
   P.network = () => {
     const q = st.q.toLowerCase();
     if (st.netTab === "connections") {
@@ -758,6 +774,12 @@ const Networking = (() => {
     const sg = t.closest("[data-stage]"); if (sg) { st.stageF = sg.dataset.stage; return render(); }
     const pr = t.closest("[data-prompt]"); if (pr) { st.promptSel = pr.dataset.prompt; return render(); }
     const rs = t.closest("[data-restore]"); if (rs) { const cur = st.prompts.prompts.find(p => p.id === st.promptSel); $("prompt-text").value = cur.versions[+rs.dataset.restore].text; return toast("Loaded. Press Save to make it the current version.", true); }
+    const ac = t.closest("[data-advcat]"); if (ac) { st.advCat = ac.dataset.advcat; return render(); }
+    const ir = t.closest("[data-ivrole]"); if (ir) { st.ivRole = ir.dataset.ivrole; return render(); }
+    for (const [attr, key] of [["advhide", "advice_hidden"], ["ivhide", "iv_hidden"]]) {
+      const h = t.closest(`[data-${attr}]`);
+      if (h) { const cur = { ...(st.ov[key] || {}), [h.dataset[attr]]: nowIso() }; st.ov[key] = cur; render(); return save(OVR, d => ({ ...d, [key]: { ...(d[key] || {}), ...cur } }), "removed"); }
+    }
     const mo = t.closest("[data-more]"); if (mo) { st.more = { ...(st.more || {}), [mo.dataset.more]: !(st.more || {})[mo.dataset.more] }; return render(); }
     const pm = t.closest("[data-promise]");
     if (pm) { const cur = { ...(st.ov.promises_done || {}), [pm.dataset.promise]: nowIso() }; st.ov.promises_done = cur; render(); return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "promise done"); }

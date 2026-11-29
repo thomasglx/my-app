@@ -541,3 +541,6 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 .rec-big span { width: 18px; height: 18px; border-radius: 50%; background: #C0392B; }
 .rec-big.on { background: #C0392B; color: #fff; } .rec-big.on span { border-radius: 3px; background: #fff; animation: recblink 1s infinite; }
 .rec-big:disabled { opacity: .35; cursor: default; }
+.imp, .ease, .rep { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; margin-right: 6px; }
+.imp-3 { background: #F6DDD8; color: #A3342A; } .imp-2 { background: #F2E8D6; color: #8A6A3B; } .imp-1 { background: var(--limestone); color: var(--muted); }
+.ease { background: #E1EAE4; color: #3E6B50; } .rep { background: #E1E9F2; color: #2D5B85; }
