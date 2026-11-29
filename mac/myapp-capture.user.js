@@ -7,7 +7,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      14
+// @version      15
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -17,6 +17,15 @@
 
   const slug = u => (u.match(/\/in\/([^/?#]+)/) || [])[1];
   const b64 = s => btoa(unescape(encodeURIComponent(s)));
+  // saving to GitHub: when two saves happen at the same moment GitHub refuses one (409): try it again a moment later
+  const gmPut = opts => {
+    let n = 0;
+    const go = () => GM.xmlHttpRequest({ ...opts, onload: r => {
+      if (r.status === 409 && n++ < 5) return setTimeout(go, 700 + Math.random() * 1800);
+      if (opts.onload) opts.onload(r);
+    } });
+    go();
+  };
 
   // Nothing is ever added to the LinkedIn page (no message, no element): the result shows in MyApp → Retrieve data.
   const toast = () => {};
@@ -45,7 +54,7 @@
     const t = await token(); if (!t) return;
     const body = JSON.stringify({ u: url, n: name, t: text, at: new Date().toISOString(), kind: "profile" });
     const path = `state/captures/${Date.now()}-${s.replace(/[^a-z0-9-]/gi, "").slice(0, 60)}.json`;
-    GM.xmlHttpRequest({
+    gmPut({
       method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/${path}`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Capture: " + name, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -95,10 +104,10 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 14 });
-    GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 15 });
+    gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v14: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v15: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -124,7 +133,7 @@
     seenLen[th] = text.length; GM.setValue("threadLen", JSON.stringify(seenLen));
     const t = await token(); if (!t) return;
     const body = JSON.stringify({ u: link.split("?")[0], n: name || who, t: text, thread: threadUrl, at: new Date().toISOString(), kind: "thread" });
-    GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
+    gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Conversation: " + (name || who), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] conversation", name || who, "→ GitHub", r.status, r.status >= 300 ? r.responseText.slice(0, 200) : ""); if (r.status === 401) GM.setValue("token", ""); },
@@ -186,8 +195,8 @@
     if (!items.length) return;
     items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 14 });
-    GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 15 });
+    gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { log("live", items.length, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
@@ -205,7 +214,7 @@
   // every LinkedIn page. Read every 4 s: name, date, first line. A new first line = a new message.
   let snips = null, listDiag = "";
   const DATE = /^(\d{1,2}[:h]\d{2}\s?([AP]M)?|[A-Z][a-zé]{2,4}\.? \d{1,2}|\d{1,2} [a-zé]{3,5}\.?|Today|Yesterday|Aujourd.hui|Hier|Mon|Tue|Wed|Thu|Fri|Sat|Sun|lun\.?|mar\.?|mer\.?|jeu\.?|ven\.?|sam\.?|dim\.?|\d+\s?(m|h|d|w|min|j|sem)\.?|now|maintenant)$/i;
-  const NOISE = /^(Status is|Active now|Mobile$|•$|Sponsored|Sponsorisé|InMail|Unread|Non lu|\d+$|Open the options|Mark as|Star)/i;
+  const NOISE = /^(Status is|Active now|Active conversation|Conversation active|Press return|Appuyez sur|Mobile$|•$|\.$|Sponsored|Sponsorisé|InMail|Unread|Non lu|\d+$|Open the options|Mark as|Star)/i;
   function cards() {
     const set = new Set(document.querySelectorAll(".msg-conversation-listitem, .msg-conversations-container__convo-item, .msg-overlay-list-bubble__convo-item, [class*='msg-conversation-card'], [class*='convo-item']"));
     document.querySelectorAll('a[href*="/messaging/thread/"]').forEach(a => { const li = a.closest("li"); if (li) set.add(li); });
@@ -219,12 +228,12 @@
     const lines = L.filter(l => !NOISE.test(l));
     const full = lines[0], di = lines.findIndex((l, i) => i > 0 && DATE.test(l));
     const rest = (di > 0 ? lines.slice(di + 1) : lines.slice(1)).filter(l => !DATE.test(l));
-    const sn = rest.join(" ").replace(/\s+/g, " ").trim();
+    const sn = rest.join(" ").replace(/\s+/g, " ").replace(/\s*\.?\s*(Active conversation|Press return to go to conversation details|Conversation active)\.?/gi, "").trim();
     const a = r.querySelector('a[href*="/messaging/thread/"]');
     return { full, sn, unread, th: a ? a.href.split("?")[0] : "" };
   }
   setInterval(async () => {
-    if (!snips) snips = JSON.parse(await GM.getValue("snips", "{}") || "{}");
+    if (!snips) snips = JSON.parse(await GM.getValue("snips2", "{}") || "{}");
     const list = cards();
     let changed = false, parsed = 0;
     list.forEach(r => {
@@ -240,7 +249,7 @@
       const it = { id: "snip-" + key.replace(/\W/g, "").slice(-30) + "-" + t.slice(0, 20).replace(/\W/g, ""), n: m ? ME : name, t, at: new Date().toISOString(), thread: c.th, parts: m ? [{ n: name }] : [] };
       addLive(it, true).catch(() => {});
     });
-    if (changed) GM.setValue("snips", JSON.stringify(snips));
+    if (changed) GM.setValue("snips2", JSON.stringify(snips));
     // one line per page type in the Mac log, so a change in LinkedIn's page can be spotted and fixed
     const d = `list_${location.pathname.startsWith("/messaging") ? "msg" : "page"}_${list.length ? (parsed ? "ok" : "unparsed") : "none"}`;
     if (d !== listDiag && (list.length || location.pathname.startsWith("/messaging"))) { listDiag = d; log(d, list.length, parsed); if (!said.has(d)) { said.add(d); ping("debug_" + d + "_" + list.length + "_" + parsed); } }

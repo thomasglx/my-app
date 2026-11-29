@@ -131,7 +131,7 @@ const NetEngine = (() => {
     Object.entries(threads || {}).forEach(([pid, th]) => {
       if (!people.has(pid)) return;
       const mine = events.filter(e => e.person === pid && ["message_sent", "message_received"].includes(e.type));
-      const known = new Set(mine.map(e => norm(e.text)).filter(Boolean));
+      const known = new Set(mine.filter(e => !e.partial).map(e => norm(e.text)).filter(Boolean));   // a first-line preview never hides the full message
       parseThread(th.text, th.at).forEach(m => {
         if (known.has(norm(m.text))) return;
         const id = "th-" + pid + "-" + m.at.slice(0, 16) + "-" + norm(m.text).replace(/[^a-z0-9]/g, "").slice(0, 12);
@@ -146,10 +146,12 @@ const NetEngine = (() => {
     const msgs = events.filter(e => ["message_sent", "message_received"].includes(e.type) && !hidden.has(e.id));
     const texts = new Map(), add = (k, t) => { if (!texts.has(k)) texts.set(k, []); texts.get(k).push(t); };
     msgs.filter(e => e.text && !e.partial).forEach(e => add(e.person + "|" + e.type + (e.live ? "|live" : ""), norm(e.text)));
+    msgs.filter(e => e.live && e.partial).forEach(e => { e.text = String(e.text || "").replace(/\s*\.?\s*(Active conversation|Press return to go to conversation details|Conversation active)\.?/gi, "").trim(); });
     msgs.filter(e => e.live).forEach(e => {
       const k = e.person + "|" + e.type, t = norm(String(e.text).replace(/…$/, ""));
       if (!e.partial && (texts.get(k) || []).includes(t)) hidden.add(e.id);
-      if (e.partial && [...(texts.get(k) || []), ...(texts.get(k + "|live") || [])].some(x => x.startsWith(t.slice(0, 25)))) hidden.add(e.id);
+      const p25 = t.slice(0, 25);
+      if (e.partial && [...(texts.get(k) || []), ...(texts.get(k + "|live") || [])].some(x => x.startsWith(p25) || (x.length >= 4 && p25.startsWith(x.slice(0, 25))))) hidden.add(e.id);
       if (e.type === "message_received") msgs.filter(d => d.person === e.person && d.digest && !d.text && day(d.at) === day(e.at)).forEach(d => hidden.add(d.id));
     });
     for (let i = events.length - 1; i >= 0; i--) if (hidden.has(events[i].id)) events.splice(i, 1);
