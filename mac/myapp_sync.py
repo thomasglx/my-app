@@ -716,6 +716,37 @@ end tell"""
     return f"ok ({n} added)" if n else "ok"
 
 
+def process_captures(state, people):
+    """Profiles saved by the Safari script (state/captures/*.json): put each on the right person's card, then delete the file.
+       Profiles of people you don't track are just deleted (nothing kept)."""
+    files = gh("state/captures") or []
+    if not isinstance(files, list) or not files: return "ok"
+    by_slug = {slug(p.get("linkedin")): p["id"] for p in people if slug(p.get("linkedin"))}
+    by_name = {key(p["name"]): p["id"] for p in people if key(p["name"])}
+    cur = gh("state/networking_profiles.json") or {}
+    profiles = json.loads(base64.b64decode(cur["content"]).decode()) if cur.get("content") else {}
+    saved = 0
+    for f in files:
+        try:
+            c = json.loads(gh_bytes(f["path"]).decode("utf-8"))
+        except Exception:
+            c = {}
+        pid = by_slug.get(slug(c.get("u", ""))) or by_name.get(key(c.get("n", "")))
+        if pid and c.get("t"):
+            profiles[pid] = {"text": c["t"][:15000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",
+                             "tried": (profiles.get(pid) or {}).get("tried", [])}
+            saved += 1
+        if not DRY:
+            gh(f["path"], "DELETE", {"message": "Capture filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+    if saved and not DRY:
+        body = {"message": f"Profiles: {saved} captured in Safari", "content": base64.b64encode(json.dumps(profiles, ensure_ascii=False, indent=1).encode()).decode(),
+                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+        if cur.get("sha"): body["sha"] = cur["sha"]
+        gh("state/networking_profiles.json", "PUT", body)
+    state["captured_total"] = state.get("captured_total", 0) + saved
+    return f"ok ({saved} filed, {state['captured_total']} in total)"
+
+
 def notify(title, text):
     if DRY: log("notify:", title, "|", text); return
     t = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')[:180]
@@ -768,6 +799,10 @@ def main():
         except Exception as e: sources["calendar"] = "error: " + str(e)[:120]
         try: sources["contacts_sync"] = sync_contacts(state, people, contacts)
         except Exception as e: sources["contacts_sync"] = "error: " + str(e)[:120]
+    try:
+        sources["captures"] = process_captures(state, people)
+    except Exception as e:
+        sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     try:
         sources["profiles"] = enrich_profiles(state)
     except Exception as e:

@@ -546,3 +546,5 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 .ease { background: #E1EAE4; color: #3E6B50; } .rep { background: #E1E9F2; color: #2D5B85; }
 .qhist { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 10px; }
 .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; color: var(--fg); }
+.tour { display: flex; justify-content: space-between; align-items: center; gap: 14px; font-size: 13.5px; }
+.tour.on { color: var(--fg); }

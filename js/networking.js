@@ -204,6 +204,47 @@ const Networking = (() => {
   const line = () => { const c = st.m.counters, S = st.m.S;
     return `<div class="limits-line">Cold messages <b>${c.sentToday}/${S.messagesDayMax}</b> today · Requests <b>${c.reqToday}/${S.requestsDayMax}</b> today, <b>${c.req7d}/${S.requests7dMax}</b> over 7 days</div>`; };
 
+  /* Assisted tour: opens the next profile without a profile yet in your LinkedIn window, every 30-90 s (random), max 40 a day.
+     The Safari script saves each page; your Mac files it on the card. You can stop at any time; it stops by itself if you close the LinkedIn window. */
+  const TOUR_MAX = 40;
+  const tourCount = () => { try { const x = JSON.parse(localStorage.getItem("myapp.tour") || "{}"); return x.day === todayIso() ? x.n : 0; } catch { return 0; } };
+  const tourBump = () => { try { localStorage.setItem("myapp.tour", JSON.stringify({ day: todayIso(), n: tourCount() + 1 })); } catch {} };
+  function tourQueue() {
+    const prof = st.profiles || {}, seen = st.tourSeen || (st.tourSeen = new Set());
+    const { q } = captureQueue();
+    return q.filter(p => p.linkedin && !seen.has(p.id) && !prof[p.id]?.text);
+  }
+  function tourStep() {
+    const t = st.tour; if (!t) return;
+    if (!t.win || t.win.closed) return tourStop("LinkedIn window closed: tour stopped.");
+    if (tourCount() >= TOUR_MAX) return tourStop(`Daily limit reached (${TOUR_MAX} profiles). Back tomorrow.`);
+    const next = tourQueue()[0]; if (!next) return tourStop("Every profile is done.");
+    st.tourSeen.add(next.id); tourBump();
+    try { t.win.location.href = next.linkedin; } catch { return tourStop("Couldn't open the next profile."); }
+    t.cur = next; t.count++;
+    const wait = 30000 + Math.random() * 60000;
+    t.nextAt = Date.now() + wait; t.timer = setTimeout(tourStep, wait);
+    render();
+  }
+  function tourStart() {
+    if (tourCount() >= TOUR_MAX) return toast(`Daily limit reached (${TOUR_MAX}).`, false);
+    const first = tourQueue()[0]; if (!first) return toast("Every profile is done.", true);
+    const win = window.open(first.linkedin, "li");                    // your click opens the window; the tour then moves it along
+    if (!win) return toast("Safari blocked the window: allow pop-ups for MyApp.", false);
+    st.tour = { win, count: 0 }; st.tourSeen = st.tourSeen || new Set(); st.tourSeen.add(first.id); tourBump();
+    st.tour.cur = first; st.tour.count = 1;
+    const wait = 30000 + Math.random() * 60000; st.tour.nextAt = Date.now() + wait; st.tour.timer = setTimeout(tourStep, wait);
+    st.tour.tick = setInterval(() => { const el = $("tour-next"); if (el && st.tour) el.textContent = Math.max(0, Math.round((st.tour.nextAt - Date.now()) / 1000)) + " s"; }, 1000);
+    render();
+  }
+  function tourStop(msg) { if (!st.tour) return; clearTimeout(st.tour.timer); clearInterval(st.tour.tick); st.tour = null; render(); if (msg) toast(msg, true); }
+  const tourCard = () => {
+    const n = tourQueue().length, done = tourCount();
+    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${st.tour.count} opened this tour · ${done}/${TOUR_MAX} today<br><span class="muted small">Now: ${esc(st.tour.cur ? st.tour.cur.name : "")} · next profile in <b id="tour-next">…</b></span></div><button class="btn mini" data-tour="stop">Stop</button></div>`);
+    return card("Assisted tour", null, `<div class="tour"><div>Opens the next profile in your LinkedIn window every 30–90 s (random), ${TOUR_MAX} a day at most. The Safari script saves each one; your Mac files it within 2 minutes.<br><span class="muted small">${n} profiles to go · ${done}/${TOUR_MAX} today. Needs the "MyApp – capture" script in Safari (Userscripts app).</span></div>
+      <button class="btn mini primary" data-tour="start" ${done >= TOUR_MAX || !n ? "disabled" : ""}>Start the tour</button></div>`);
+  };
+
   P.retrieve = () => {
     const prof = st.profiles || {}, t = st.m.today;
     const urgentSet = new Set([...t.replies, ...t.nudges, ...t.first, ...t.dormant, ...t.followups, ...t.keepWarm, ...st.m.P.filter(p => p.st.stage === "thanks")].map(p => p.id));
@@ -227,7 +268,7 @@ const Networking = (() => {
     const row = r => prow(r.p, `${esc(r.p.st.label)}${r.urgent ? ` · <b>needed for today</b>` : ""} · <span class="${r.plan[1] === "auto" ? "muted" : "late"}">${esc(r.plan[0])}</span>`,
       `<a class="btn mini ${r.plan[1] === "bookmark" ? "primary" : "ghost"}" href="${esc(profileUrl(r.p))}" target="li" rel="noopener">Open on LinkedIn ↗</a>`);
     const head = `<div class="hint">Everyone you're working with who has no profile yet (${rows.length}). People Data Labs fetches ${perDay} a day on its own (${Math.max(0, perMonth - usedMonth)} left this month); the others need you: open their LinkedIn and click <b>→ MyApp</b>. Click a name to open the card.</div>`;
-    return head + card("Needs you (bookmark)", you.length, you.map(row).join("") || empty("Nobody: People Data Labs covers everyone left.")) +
+    return head + tourCard() + card("Needs you (bookmark)", you.length, you.map(row).join("") || empty("Nobody: People Data Labs covers everyone left.")) +
       card("People Data Labs will fetch them", auto.length, auto.map(row).join("") || empty("Nobody waiting."));
   };
 
@@ -775,6 +816,7 @@ const Networking = (() => {
     const sg = t.closest("[data-stage]"); if (sg) { st.stageF = sg.dataset.stage; return render(); }
     const pr = t.closest("[data-prompt]"); if (pr) { st.promptSel = pr.dataset.prompt; return render(); }
     const rs = t.closest("[data-restore]"); if (rs) { const cur = st.prompts.prompts.find(p => p.id === st.promptSel); $("prompt-text").value = cur.versions[+rs.dataset.restore].text; return toast("Loaded. Press Save to make it the current version.", true); }
+    const tb = t.closest("[data-tour]"); if (tb) return tb.dataset.tour === "start" ? tourStart() : tourStop("Tour stopped.");
     const qh = t.closest("[data-q]"); if (qh) { st.q = qh.dataset.q; $("net-search").value = st.q; return render(); }
     const ac = t.closest("[data-advcat]"); if (ac) { st.advCat = ac.dataset.advcat; return render(); }
     const ir = t.closest("[data-ivrole]"); if (ir) { st.ivRole = ir.dataset.ivrole; return render(); }
@@ -903,7 +945,7 @@ const Networking = (() => {
     $("net-fresh").textContent = `Networking · ${li ? "LinkedIn messages up to " + fmtT(li.messages_until) : "data " + fmtT(st.base.generated_at)}`;
     $("net-search").hidden = page !== "network";
     const y = window.scrollY;
-    try { $("net-body").innerHTML = (page === "today" || st.capOn ? captureBar() : "") + (P[page] || P.today)(); }
+    try { $("net-body").innerHTML = (page === "retrieve" || st.capOn ? captureBar() : "") + (P[page] || P.today)(); }
     catch (e) { console.error(e); $("net-body").innerHTML = `<div class="empty error">This page hit a bug: ${esc(e.message)}. The other pages still work. Send me a screenshot.</div>`; }
     window.scrollTo(0, y);
     badges();
