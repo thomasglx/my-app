@@ -203,13 +203,14 @@ const NetEngine = (() => {
     if (li === 1 && diff(s.out[0].at, today) > S.followupDays + 21) return set("third", "3rd outreach (e-mail, on hold)", null, 50, `No reply since ${sd(s.out[0].at)}`);
     if (li === 1) return set("followup", "Follow-up", addDays(s.out[0].at, S.followupDays), 4, `First message ${sd(s.out[0].at)}`);
     if (s.acc && diff(s.acc.at, today) > 30) return set("dormant", "Connected, never messaged", null, 45, `Connected ${sd(s.acc.at)}`);
-    if (s.acc || (!s.req && p.origin !== "excel") || (!s.req && s.lastContact))
+    if (s.acc || (!s.req && p.origin !== "excel" && !p.introduced_by) || (!s.req && s.lastContact))
       return set("first", "First message", s.acc ? addDays(s.acc.at, 1) : today, 3, s.acc ? `Accepted ${sd(s.acc.at)}` : "Already connected");
     if (s.req && !s.withdrawn) {
       const age = diff(s.req.at, today);
       if (age >= S.withdrawDays) return set("withdraw", "Not accepted: withdraw?", today, 20, `Sent ${sd(s.req.at)} · ${age} days`);
       return set("pending", "Waiting for acceptance", null, 30, `Sent ${sd(s.req.at)} · day ${age}`);
     }
+    if (s.withdrawn && p.introduced_by && s.withdrawn.at < (p.introduced_at || "9")) return set("to_contact", "Referred: send a new request", null, 3, "An older request was withdrawn");
     if (s.withdrawn) return set("withdrawn", "Withdrawn", addDays(s.withdrawn.at, 21), 60, "Can be invited again after 3 weeks");
     return set("to_contact", p.introduced_by ? "Referred: send a request" : "To contact", null, p.introduced_by ? 3 : 40);
   }
