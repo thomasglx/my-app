@@ -313,7 +313,7 @@ const Networking = (() => {
       `</div><div class="net-col">` +
       card("Referred in calls", t.referred.length, t.referred.map(p => prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button>`)).join("") || empty("None.")) +
       card("Sync with LinkedIn", null, `<form id="sent-sync" class="addp"><div class="addp-hint">LinkedIn → My Network → Manage → <b>Sent</b>: select the whole page (Cmd+A), copy, paste here. Anyone missing from that page is marked withdrawn; anyone new is added.</div>
-        <textarea name="text" rows="3" placeholder="Paste the Sent invitations page"></textarea><div class="comp-btns"><span class="muted small">${st.ov.sent_sync_at ? "Last sync " + fmtT(st.ov.sent_sync_at) : "Never synced"}</span><span class="grow"></span><button class="btn mini primary">Sync</button></div></form>`) +
+        <textarea name="text" rows="3" placeholder="Paste the Sent invitations page"></textarea><div class="comp-btns"><span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (st.ov.sent_sync_at ? "Last sync " + fmtT(st.ov.sent_sync_at) : "Never synced")}</span><span class="grow"></span><button class="btn mini primary">Sync</button></div></form>`) +
       card("Withdraw (3+ weeks)", st.m.P.filter(p => p.st.stage === "withdraw").length, st.m.P.filter(p => p.st.stage === "withdraw").map(p => prow(p, esc(p.st.info), `<button class="btn mini" data-act="withdrawn" data-pid="${esc(p.id)}">Withdrawn ✓</button>`)).join("") || empty("None.")) +
       `</div></div>`;
   };
@@ -871,7 +871,7 @@ const Networking = (() => {
       if (NetEngine.PERSONAL.includes(x.reason)) patchPerson(pid, { relationship: x.reason, relationship_note: x.text || "" }, "relationship " + p.name);
       return addEvents([ev(pid, "skipped", { task: f.dataset.skiptask, reason: label, text: x.text || "" })], "no need: " + p.name);
     }
-    if (f.classList.contains("addp") && f.id !== "advice-form") return onAddRequests(f);
+    if (f.classList.contains("addp") && !["advice-form", "sent-sync", "hooks-form"].includes(f.id)) return onAddRequests(f);
     if (f.id === "advice-form") {
       const x = Object.fromEntries(new FormData(f).entries()), a = { id: uid(), text: x.text, from: x.from, theme: x.theme, at: nowIso(), to_todo: false };
       st.ov.advice = [...(st.ov.advice || []), a]; render(); return save(OVR, d => ({ ...d, advice: [...(d.advice || []), a] }), "advice");
@@ -882,7 +882,8 @@ const Networking = (() => {
       const w = r.events.filter(e => e.type === "withdrawn").length, a = r.events.filter(e => e.type === "request_sent").length;
       const pn = Object.fromEntries(r.people.map(p => [p.id, p])), at = nowIso();
       st.ov.people_new = { ...(st.ov.people_new || {}), ...pn }; st.ov.events = [...(st.ov.events || []), ...r.events]; st.ov.sent_sync_at = at; model(); render();
-      toast(`${r.list.length} pending on LinkedIn · ${w} marked withdrawn · ${a} added`, true);
+      st.syncResult = `✓ Synced ${fmtT(at)}: ${r.list.length} still pending on LinkedIn · ${w} marked withdrawn · ${a} added`;
+      toast(`${r.list.length} pending on LinkedIn · ${w} marked withdrawn · ${a} added`, true); render();
       return save(OVR, d => ({ ...d, people_new: { ...(d.people_new || {}), ...pn }, events: [...(d.events || []), ...r.events], sent_sync_at: at }), "sync sent invitations");
     }
     if (f.id === "hooks-form") {
