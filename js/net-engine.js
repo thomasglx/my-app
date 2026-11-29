@@ -245,10 +245,10 @@ const NetEngine = (() => {
   function parseSent(text) {
     const L = String(text || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean), out = [];
     L.forEach((l, i) => {
-      const m = l.match(/^Sent (\d+|an?|one) (hour|day|week|month)s? ago$/i) || (/^Sent (today|yesterday)$/i.test(l) ? [l, l.split(" ")[1], "day"] : null);
+      const m = l.match(/^Sent (\d+|an?|one) (second|minute|hour|day|week|month)s? ago$/i) || (/^Sent (today|yesterday)$/i.test(l) ? [l, l.split(" ")[1], "day"] : null);
       if (!m || i < 2) return;
       const n = /^(an?|one|today)$/i.test(m[1]) ? (/today/i.test(m[1]) ? 0 : 1) : /yesterday/i.test(m[1]) ? 1 : +m[1];
-      const days = { hour: 0, day: 1, week: 7, month: 30 }[m[2].toLowerCase()] * n;
+      const days = { second: 0, minute: 0, hour: 0, day: 1, week: 7, month: 30 }[m[2].toLowerCase()] * n;
       const name = L[i - 2] === "Withdraw" ? L[i - 1] : L[i - 2], headline = L[i - 2] === "Withdraw" ? "" : L[i - 1];
       out.push({ name: cleanName(name), headline, days });
     });
