@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 10
+VERSION = 11
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -123,7 +123,7 @@ def load_people(state):
         thread_phones(list(people.values()))
     except Exception as e:
         log("thread phones failed:", repr(e))
-    slim = [{"id": p["id"], "name": p.get("name", ""), "phone": p.get("phone", ""), "linkedin": p.get("linkedin", ""), "firm": p.get("firm", ""), "title": p.get("title", "")}
+    slim = [{"id": p["id"], "name": p.get("name", ""), "email": (p.get("email") or "").strip().lower(), "phone": p.get("phone", ""), "linkedin": p.get("linkedin", ""), "firm": p.get("firm", ""), "title": p.get("title", "")}
             for p in people.values() if p.get("relationship") not in ("friend", "family")]
     os.makedirs(DIR, exist_ok=True)
     json.dump(slim, open(cache, "w"))
@@ -132,8 +132,9 @@ def load_people(state):
 
 class Matcher:
     def __init__(self, people, contacts):
-        self.by_name, self.by_phone, self.by_slug = {}, {}, {}
+        self.by_name, self.by_phone, self.by_slug, self.by_email = {}, {}, {}, {}
         for p in people:
+            if p.get("email"): self.by_email[p["email"].lower()] = p["id"]
             if key(p["name"]): self.by_name.setdefault(key(p["name"]), p["id"])
             if phone_key(p["phone"]): self.by_phone[phone_key(p["phone"])] = p["id"]
             if slug(p["linkedin"]): self.by_slug[slug(p["linkedin"])] = p["id"]
@@ -274,6 +275,112 @@ def parse_linkedin_mail(raw, m):
         if pid: evs.append({"id": eid("acc", mid), "person": pid, "type": "accepted", "at": iso(at), "channel": "linkedin"})
         else: unmatched.append({"channel": "linkedin-accept", "who": (name or first)[:40], "at": iso(at)})
     return evs, unmatched
+
+
+# ------------------------------------------------------------------ e-mails with the people you track (Gmail by IMAP, Outlook through Apple Mail)
+def mail_body(msg):
+    """Plain text of an e-mail, without the quoted previous messages."""
+    plain, html = mail_text(msg)
+    t = plain or re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style).*?</\1>", "", html))
+    out = []
+    for line in t.replace("\r", "").split("\n"):
+        l = line.strip()
+        if l.startswith(">") or re.match(r"^(Le .{5,80} a [ée]crit|On .{5,80} wrote|De ?: |From: |-----Original|________________)", l): break
+        out.append(line.rstrip())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()[:4000]
+
+
+def addr(h):
+    m_ = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", str(h or ""))
+    return m_.group(0).lower() if m_ else ""
+
+
+def mail_event(raw, m, source):
+    msg = email.message_from_bytes(raw)
+    frm, tos = addr(msg["From"]), [addr(x) for x in re.split(r"[,;]", " ".join(str(msg[h] or "") for h in ("To", "Cc")))]
+    try:
+        at = parsedate_to_datetime(msg["Date"]).astimezone(timezone.utc)
+    except Exception:
+        return None
+    mid = (msg["Message-ID"] or "").strip() or (frm + iso(at))
+    subj = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["Subject"] or ""))
+    pid = m.by_email.get(frm)
+    if pid: typ = "message_received"
+    else:
+        pid = next((m.by_email[t] for t in tos if t in m.by_email), None); typ = "message_sent"
+    if not pid: return None
+    return {"id": eid("em", mid), "person": pid, "type": typ, "at": iso(at), "channel": "email", "subject": subj[:200], "text": mail_body(msg), "source": source,
+            **({"kind": "reply"} if typ == "message_sent" else {})}
+
+
+def read_gmail_people(m, since, state):
+    """E-mails to or from the people you track, in Gmail (every 3 min; only new ones downloaded)."""
+    emails = sorted(m.by_email)[:200]
+    if not emails: return [], []
+    cache = state.setdefault("gm_people", {"uids": [], "events": []})
+    if cache.get("next", "") > iso(datetime.now(timezone.utc)): return cache["events"], []
+    cache["next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=3))
+    pw, user = secret("myapp-gmail"), os.environ.get("MYAPP_GMAIL_USER") or secret("myapp-gmail-user")
+    if not pw or not user: raise RuntimeError("Gmail address or app password missing in the Keychain")
+    seen = set(cache["uids"])
+    imap = imaplib.IMAP4_SSL("imap.gmail.com"); imap.login(user, pw)
+    typ, boxes = imap.list()
+    allbox = next((re.search(r'"([^"]+)"$|(\S+)$', b.decode()).group(1) or "" for b in boxes or [] if b and b"\\All" in b), None)
+    imap.select(f'"{allbox}"' if allbox else "INBOX", readonly=True)
+    day = (since if seen else datetime.now(timezone.utc) - timedelta(days=30)).strftime("%d-%b-%Y")
+    for a in emails:
+        typ, data = imap.uid("search", None, f'(OR FROM "{a}" TO "{a}") SINCE {day}')
+        for uid in (data[0].split() if data and data[0] else []):
+            u = uid.decode()
+            if u in seen: continue
+            typ, d = imap.uid("fetch", uid, "(BODY.PEEK[])")
+            if d and isinstance(d[0], tuple):
+                e = mail_event(d[0][1], m, "gmail")
+                if e: cache["events"].append(e)
+            seen.add(u)
+    imap.logout()
+    cache["uids"] = list(seen)[-5000:]
+    cutoff = iso(datetime.now(timezone.utc) - timedelta(days=120))
+    cache["events"] = [e for e in cache["events"] if e["at"] >= cutoff]
+    return cache["events"], []
+
+
+def read_apple_mail(m, since, state):
+    """E-mails to or from the people you track in Apple Mail (where your Outlook / school account is added).
+       Reads Mail's own index on the Mac; nothing is sent anywhere except those e-mails, filed on the person's card."""
+    idx = sorted(glob.glob(os.path.join(HOME, "Library/Mail/V*/MailData/Envelope Index")))
+    if not idx: return "no Apple Mail account", []
+    if not m.by_email: return [], []
+    cache = state.setdefault("am_people", {"rows": [], "events": []})
+    if cache.get("next", "") > iso(datetime.now(timezone.utc)): return cache["events"], []
+    cache["next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=3))
+    c = ro(idx[-1])
+    since_ts = int(((since if cache["rows"] else datetime.now(timezone.utc) - timedelta(days=30)) - timedelta(hours=1)).timestamp())
+    rows = c.execute("""SELECT m.ROWID, a.address FROM messages m JOIN addresses a ON m.sender = a.ROWID WHERE m.date_received > ?""", (since_ts,)).fetchall()
+    rec = {}
+    for mid, ad in c.execute("""SELECT r.message, a.address FROM recipients r JOIN addresses a ON r.address = a.ROWID
+                                WHERE r.message IN (SELECT ROWID FROM messages WHERE date_received > ?)""", (since_ts,)).fetchall():
+        rec.setdefault(mid, []).append((ad or "").lower())
+    c.close()
+    want = [rid for rid, ad in rows if (ad or "").lower() in m.by_email or any(x in m.by_email for x in rec.get(rid, []))]
+    done = set(cache["rows"])
+    want = [r for r in want if r not in done]
+    if want:
+        files = {}
+        for path in glob.glob(os.path.join(HOME, "Library/Mail/V*/**/Messages/*.emlx"), recursive=True):
+            files[os.path.basename(path).split(".")[0]] = path
+        for rid in want:
+            path = files.get(str(rid))
+            if not path: continue
+            raw = open(path, "rb").read()
+            nl = raw.find(b"\n")
+            e = mail_event(raw[nl + 1:] if nl > 0 and raw[:nl].strip().isdigit() else raw, m, "apple-mail")
+            if e: cache["events"].append(e)
+            done.add(rid)
+    cache["rows"] = list(done)[-5000:]
+    cutoff = iso(datetime.now(timezone.utc) - timedelta(days=120))
+    cache["events"] = [e for e in cache["events"] if e["at"] >= cutoff]
+    return cache["events"], []
 
 
 def read_linkedin_mail(m, since, state):
@@ -908,11 +1015,13 @@ def main():
         contacts = {}; sources["contacts"] = "error: " + str(e)[:120]
     m = Matcher(people, contacts)
     for name, fn in (("linkedin", lambda m, since: read_linkedin_mail(m, since, state)), ("sms", read_messages),
-                     ("whatsapp", read_whatsapp), ("calls", read_calls)):
+                     ("whatsapp", read_whatsapp), ("calls", read_calls),
+                     ("gmail", lambda m, since: read_gmail_people(m, since, state)), ("outlook", lambda m, since: read_apple_mail(m, since, state))):
         try:
             r = fn(m, since)
             ev, un = r if isinstance(r, tuple) else (r, [])
-            events += ev; unmatched += un; sources[name] = "ok"
+            if isinstance(ev, str): sources[name] = ev; continue
+            events += ev; unmatched += un; sources[name] = "ok" if name not in ("gmail", "outlook") else f"ok ({len(ev)} e-mails)"
         except Exception as e:
             sources[name] = "error: " + str(e)[:160]
             log(name, "failed:", e)
