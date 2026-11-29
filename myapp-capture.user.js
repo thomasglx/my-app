@@ -7,7 +7,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      11
+// @version      12
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -95,10 +95,10 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 11 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 12 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v11: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v12: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -165,7 +165,7 @@
     if (!items.length) return;
     items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 11 });
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 12 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -173,10 +173,12 @@
       onerror: e => log("live upload failed", e) });
   }
   window.addEventListener("message", e => {
-    if (e.source !== window || !e.data || !("myappLive" in e.data)) return;
+    if (e.source !== window || !e.data || typeof e.data !== "object" || !("myappLive" in e.data)) return;
     if (e.data.myappLiveDebug) { log("live:", e.data.myappLiveDebug); if (!said.has(e.data.myappLiveDebug)) { said.add(e.data.myappLiveDebug); ping("debug_" + e.data.myappLiveDebug); } }
     (e.data.myappLive || []).forEach(it => addLive(it).catch(() => {}));
   });
+  window.postMessage({ myappReady: 1 }, location.origin);   // tells the live script it can hand over what it already saw
+  setTimeout(() => window.postMessage({ myappReady: 1 }, location.origin), 3000);
   // Backup: the conversation list (left column of Messaging), read every 4 s. A new first line = a new message.
   let snips = null;
   setInterval(async () => {

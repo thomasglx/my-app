@@ -6,7 +6,7 @@
 // @run-at       document-start
 // @grant        none
 // @noframes
-// @version      1
+// @version      2
 // @updateURL    https://thomasglx.github.io/my-app/myapp-live.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-live.user.js
 // ==/UserScript==
@@ -16,9 +16,21 @@
      no extra request, no second session, nothing changed on the page. Each message is handed to the other MyApp script
      (window message), which decides whether it concerns someone in MyApp and saves it. */
   const RT = /\/realtime\//, MSG = /messag|messenger/i;
-  const post = (items, dbg) => { try { window.postMessage({ myappLive: items || [], myappLiveDebug: dbg || "" }, location.origin); } catch {} };
+  // The other MyApp script starts after the page has loaded: keep what arrives before, hand it over when it says "ready"
+  let ready = false, early = [];
+  const post = (items, dbg) => {
+    const m = { myappLive: items || [], myappLiveDebug: dbg || "" };
+    if (!ready) { if (early.length < 300) early.push(m); return; }
+    try { window.postMessage(m, location.origin); } catch {}
+  };
+  window.addEventListener("message", e => {
+    if (e.source === window && e.data && typeof e.data === "object" && e.data.myappReady && !ready) {
+      ready = true; early.forEach(m => { try { window.postMessage(m, location.origin); } catch {} }); early = [];
+    }
+  });
   const said = new Set();
   const debug = d => { if (!said.has(d)) { said.add(d); post([], d); } };
+  debug("live_loaded");
 
   const txt = v => typeof v === "string" ? v : v && typeof v.text === "string" ? v.text : "";
   const slugOf = u => ((String(u || "").match(/\/in\/([^/?#"]+)/) || [])[1] || "");
