@@ -392,7 +392,7 @@ const Networking = (() => {
   };
 
   P.today = () => {
-    const t = st.m.today, out = [deviceBar(), line()];
+    const t = st.m.today, out = [deviceBar(), counters()];
     const rep = [...t.copies.map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
@@ -1273,5 +1273,14 @@ const Networking = (() => {
     toast(`Profile saved for ${p.name}. Claude will use it at the next run.`, true);
   }
   const signature = () => st.base ? `${(st.inbox && st.inbox.device || {}).last_run}|${st.base.generated_at}|${(st.base.linkedin_import || {}).at}|${st.base.events.length}|${(st.ov.events || []).length}|${JSON.stringify(st.ov).length}|${JSON.stringify(st.threads || {}).length}` : "";
+  (() => {
+    const t = $("nav-more-t"), box = $("nav-more"), c = $("nav-more-c"); if (!t) return;
+    const set = open => { box.hidden = !open; c.textContent = open ? "▾" : "▸"; try { localStorage.setItem("navMore", open ? "1" : ""); } catch {} };
+    let saved = ""; try { saved = localStorage.getItem("navMore") || ""; } catch {}
+    set(!!saved);
+    t.addEventListener("click", () => set(box.hidden));
+    const sync = () => { const pg = (location.hash.split("/")[1] || ""); if (box.querySelector(`[data-page="${pg}"]`)) set(true); };
+    window.addEventListener("hashchange", sync); sync();
+  })();
   return { show, render, load, refresh, PAGES, signature, capture };
 })();
