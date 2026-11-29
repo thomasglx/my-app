@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      4
+// @version      5
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -79,10 +79,11 @@
     const c = JSON.parse(await GM.getValue("tracked", "{}") || "{}");
     if (c.at && Date.now() - c.at < 12 * 3600e3) return (tracked = c);
     const t = await token(); if (!t) return null;
-    const raw = await new Promise(res => GM.xmlHttpRequest({ method: "GET", url: `https://api.github.com/repos/${REPO}/contents/export/networking.json`,
+    const get = f => new Promise(res => GM.xmlHttpRequest({ method: "GET", url: `https://api.github.com/repos/${REPO}/contents/${f}`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github.raw" }, onload: r => res(r.status === 200 ? r.responseText : ""), onerror: () => res("") }));
-    if (!raw) return null;
-    const ppl = JSON.parse(raw).people || [];
+    const raw = await get("export/networking.json"); if (!raw) return null;
+    let added = []; try { added = Object.values(JSON.parse(await get("state/networking_overrides.json") || "{}").people_new || {}); } catch (e) {}
+    const ppl = [...(JSON.parse(raw).people || []), ...added];
     tracked = { at: Date.now(), names: ppl.map(p => nk(p.name)).filter(Boolean), slugs: ppl.map(p => slug(p.linkedin || "")).filter(Boolean) };
     GM.setValue("tracked", JSON.stringify(tracked));
     return tracked;
@@ -90,21 +91,23 @@
   let lastThread = "", lastThreadLen = 0;
   async function captureThread() {
     const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1]; if (!th) return;
-    const pane = document.querySelector(".msg-convo-wrapper, .msg-thread, .scaffold-layout__detail"); if (!pane) return;
+    const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main"); if (!pane) return;
     const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
     const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile");
     const name = (head && head.innerText || "").split("\n")[0].trim();
     const text = (pane.innerText || "").slice(-20000);
     if (text.length < 80 || (th === lastThread && text.length < lastThreadLen + 40)) return;
     const tp = await trackedPeople(); if (!tp) return;
-    const sl = slug(link);
-    if (!(sl && tp.slugs.includes(sl)) && !(name && tp.names.includes(nk(name)))) return;   // not someone you network with: nothing leaves Safari
+    // Who is it? LinkedIn's messaging links often use internal ids, so also look for a tracked name at the top of the pane
+    const sl = slug(link), top = " " + nk(text.slice(0, 600)) + " ";
+    const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
+    if (!who) return;   // not someone you network with: nothing leaves Safari
     lastThread = th; lastThreadLen = text.length;
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ u: link.split("?")[0], n: name, t: text, thread: location.href.split("?")[0], at: new Date().toISOString(), kind: "thread" });
+    const body = JSON.stringify({ u: link.split("?")[0], n: name || who, t: text, thread: location.href.split("?")[0], at: new Date().toISOString(), kind: "thread" });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Conversation: " + name, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Conversation: " + (name || who), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { if (r.status === 401) GM.setValue("token", ""); } });
   }
   setInterval(() => { if (location.pathname.startsWith("/messaging/thread/")) captureThread(); }, 7000);
