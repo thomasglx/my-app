@@ -718,12 +718,12 @@ const Networking = (() => {
     const rs = recapsOf(p);
     if (!rs.length) return p.st.s.callDone ? `<div class="psec" id="p-recaps">Call recaps</div><div class="pb-empty">No recap yet for the call of ${fmt(p.st.s.callDone.at)}. Record your next call with <b>● Record call</b>, or add one with Note → "This is a call recap".</div>` : "";
     return `<div class="psec" id="p-recaps">Call recaps <span class="psrc">${rs.length}</span></div>` + rs.map((r, i) => {
-      const keys = recapKeys(r.text).slice(0, 4), sub = (r.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "");
+      const keys = recapKeys(r.text).slice(0, 5), sub = (r.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "");
       return `<div class="rc-card">
         <div class="rc-top"><b>${esc(sub.split("·").slice(1, 2).join("").trim() || fmt(r.at))}</b><span class="muted small">${esc(sub.split("·").slice(2).join(" · ").trim())}</span></div>
-        ${keys.length ? `<div class="rc-keybox"><div class="rc-keyt">Key points</div><ul class="rc-keys">${keys.slice(0, 3).map(k => `<li>${esc(short(k))}</li>`).join("")}</ul></div>` : ""}
-        ${r.file ? `<div class="rc-pdfwrap" data-pdfview="${esc(r.file)}"><div class="muted small">Loading the PDF…</div></div>`
-          : `<details><summary>Read the recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>`}</div>`;
+        <div class="rc-row">${keys.length ? `<div class="rc-keybox"><div class="rc-keyt">Key points</div><ul class="rc-keys">${keys.map(k => `<li>${esc(short(k))}</li>`).join("")}</ul></div>` : `<div class="grow"></div>`}
+        ${r.file ? `<button class="rc-doc" data-pdfprev="${esc(r.file)}" title="Open the recap"><span class="rc-doc-ico">📄</span><span>Call recap</span><span class="muted small">${esc(fmt(r.at))}</span></button>`
+          : `<details><summary>Read the recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>`}</div></div>`;
     }).join("");
   }
   /* the recap PDF itself, shown in the card (cached per session) */
@@ -893,6 +893,61 @@ const Networking = (() => {
       ${chipSec("LANGUAGES", "Languages", true)}${chipSec("SKILLS", "Skills")}
       ${paste}`;
   }
+  /* ---- contact card helpers */
+  function contactStrip(p) {
+    const ph = intl(p.phone), best = p.st.bestChannel, star = c => best === c ? ' <span class="pbest" title="Preferred channel">★</span>' : "";
+    const fromMsg = v => { const a = suggs().find(x => x.pid === p.id && x.value === v); return a ? ` <button class="pmini" data-sugg-no="${esc(a.id)}" title="Taken from their message of ${esc(fmtT(a.at))}. Wrong? Remove it">✕</button>` : ""; };
+    const items = [
+      p.phone ? `<a class="pc" href="tel:${esc(ph)}">📞 <b>${esc(p.phone)}</b></a>${fromMsg(p.phone)}${star("sms") || star("imessage")}` : `<span class="pc muted">📞 no number</span>`,
+      ph ? `<a class="pc" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}">💬 WhatsApp</a>${star("whatsapp")}` : "",
+      p.email ? `<a class="pc" href="mailto:${esc(p.email)}">✉️ ${esc(p.email)}</a>${fromMsg(p.email)}${star("email")}` : "",
+      `<a class="pc" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">in LinkedIn ↗</a>${star("linkedin")}`];
+    return `<div class="pcontact">${items.filter(Boolean).join("")}</div>`;
+  }
+  // one main button, depending on where you are with this person
+  function mainAction(p) {
+    const go = (kind, label) => `<button class="btn mini primary" data-gowrite="${esc(p.id)}:${kind}">${label}</button>`;
+    const stg = p.st.stage;
+    if (stg === "reply") return go("reply", "Reply");
+    if (stg === "thanks") return go("thanks", "Write thank-you");
+    if (stg === "followup") return go("followup", "Write follow-up");
+    if (["first", "dormant"].includes(stg)) return go("first", "Write first message");
+    if (stg === "keep_warm") return go("keep_warm", "Write a message");
+    if (stg === "call_log") return `<button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Call done ✓</button>`;
+    if (stg === "call") { const at = p.st.s.callBooked.call_at || ""; return NetEngine.day(at) === todayIso() ? recBtn(p) : `<span class="muted small">Call ${esc(fmtT(at))}</span>`; }
+    if (["to_contact", "withdrawn"].includes(stg)) return `<a class="btn mini primary" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Open profile to connect ↗</a>`;
+    return `<button class="btn mini" data-pact="book">Book a call</button>`;
+  }
+  // every message with this person, all apps together, like a chat (newest at the bottom)
+  function convSection(p) {
+    const msgs = p.evs.filter(e => ["message_sent", "message_received"].includes(e.type)).slice().sort((a, b) => a.at.localeCompare(b.at));
+    if (!msgs.length) return "";
+    const th = (st.threads || {})[p.id];
+    const bub = e => `<div class="bub ${e.type === "message_sent" ? "me" : "them"}"><div class="bub-meta">${chan(e.channel)} ${esc(fmtT(e.at))}</div>${e.text ? `<div class="bub-t">${esc(e.text)}</div>` : `<div class="bub-t muted">${e.digest ? "LinkedIn notice: open the conversation once to load the text" : "(no text)"}</div>`}</div>`;
+    const older = msgs.slice(0, -10), last = msgs.slice(-10);
+    return `<div class="psec">Conversation <span class="psrc">${msgs.length} messages</span>${th && th.thread ? ` <a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">open on LinkedIn ↗</a>` : ""}</div>
+      <div class="chat">${older.length ? `<details class="chat-older"><summary>${older.length} older messages</summary>${older.map(bub).join("")}</details>` : ""}${last.map(bub).join("")}</div>`;
+  }
+  // call recap PDF in a preview over MyApp (✕ or Esc to close)
+  async function previewPdf(name) {
+    let o = document.getElementById("pdf-over");
+    if (!o) { o = document.createElement("div"); o.id = "pdf-over"; document.body.appendChild(o);
+      o.addEventListener("click", e => { if (e.target === o || e.target.closest("[data-pdfclose]")) o.hidden = true; });
+      document.addEventListener("keydown", e => { if (e.key === "Escape") o.hidden = true; }); }
+    o.innerHTML = `<div class="pdf-box"><div class="pdf-bar"><b>${esc(name)}</b><button class="btn mini" data-pdfclose>✕ Close</button></div><div class="muted small" style="padding:20px">Loading…</div></div>`;
+    o.hidden = false;
+    try { const u = await pdfUrl(name); o.querySelector(".pdf-box").innerHTML = `<div class="pdf-bar"><b>${esc(name)}</b><button class="btn mini" data-pdfclose>✕ Close</button></div><iframe src="${u}#view=FitH&toolbar=0" title="${esc(name)}"></iframe>`; }
+    catch { o.querySelector(".pdf-box").innerHTML = `<div class="pdf-bar"><b>${esc(name)}</b><button class="btn mini" data-pdfclose>✕ Close</button></div><div style="padding:20px">PDF not available yet.</div>`; }
+  }
+  document.addEventListener("click", e => {
+    const pv = e.target.closest("[data-pdfprev]"); if (pv) { e.preventDefault(); e.stopPropagation(); return previewPdf(pv.dataset.pdfprev); }
+    const g = e.target.closest("[data-gowrite]"); if (!g) return;
+    e.preventDefault(); e.stopPropagation();
+    const [pid, kind] = g.dataset.gowrite.split(":");
+    $("person-wrap").hidden = true; st.open = pid + ":" + kind;
+    if (!location.hash.startsWith("#networking/today")) location.hash = "#networking/today"; else render();
+    setTimeout(() => document.querySelector(".composer")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+  }, true);
   function openPerson(id) {
     const p = person(id); if (!p) return;
     const T = todayIso();
@@ -904,20 +959,19 @@ const Networking = (() => {
         ? `<details class="tl-doc"><summary>${e.kind === "recap" ? "Call recap" : e.kind === "call_sheet" ? "Call sheet" : "Full text"}${e.file ? ` · ${esc(e.file)}` : ""}</summary><div class="tl-t">${recapHtml(e.text)}</div></details>`
         : `<div class="tl-t">${esc(e.text)}</div>`) : ""}</div>${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>`).join("");
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
-      <div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title)}${p.firm ? " · " + esc(p.firm) : ""}</div>
-      <div class="pstage">${esc(p.st.label)}${p.st.due ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${p.st.paused ? " · paused" : ""}</div>
-      ${contactLine(p)}
-      <div class="pmeta">Best channel: <b>${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</b>${p.st.lastContactAt ? ` · last contact ${fmt(p.st.lastContactAt)}` : ""}${p.introduced_by ? ` · referred by ${esc(p.introduced_by)}` : ""}</div>
-      <div class="pbtns"><a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>
-        <button class="btn mini" data-pact="replied">They replied</button><button class="btn mini" data-pact="logged">Log contact</button>
-        ${recBtn(p)}<button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
-        ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
+      <div class="phead"><div><div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title)}${p.firm ? " · " + esc(p.firm) : ""}</div></div>
+        <div class="pmain">${mainAction(p)}<details class="pmenu"><summary class="btn mini ghost" title="More actions">⋯</summary><div class="pmenu-list">
+          <button data-pact="book">Book a call</button><button data-pact="note">Add a note or recap</button>
+          <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
+          ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
+      <div class="pstage">${esc(p.st.label)}${p.st.due ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${p.st.paused ? " · paused" : ""}${p.introduced_by ? ` · referred by ${esc(p.introduced_by)}` : ""}${p.st.lastContactAt ? ` · last contact ${fmt(p.st.lastContactAt)}` : ""}</div>
+      ${contactStrip(p)}
       <div id="pact-box"></div>
+      ${convSection(p)}
       ${recapSection(p)}
-      ${threadSection(p)}
-      ${profileView(p)}
-      <div class="psec">History</div><div class="timeline">${tl || empty("Nothing yet.")}</div>
-      ${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}
+      <details class="pfold"><summary class="psec">Profile</summary>${profileView(p)}</details>
+      <details class="pfold"><summary class="psec">History <span class="psrc">${p.evs.length}</span></summary><div class="timeline">${tl || empty("Nothing yet.")}</div>
+      ${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}</details>
       <details class="pdetails"><summary>✎ Edit details</summary><div class="pform">${field("firm", "Firm")}${field("title", "Title")}${field("linkedin", "LinkedIn URL", "https://www.linkedin.com/in/…")}${field("email", "E-mail")}${field("phone", "Phone")}${field("alumni", "Shared school")}
         <label class="pf-edit"><span>Seniority</span><select data-field="seniority">${["", "senior", "junior", "student"].map(s => `<option ${p.seniority === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
         <label class="pf-edit"><span>Relationship</span><select data-field="relationship">${["", "friend", "classmate", "family", "not relevant"].map(s => `<option ${(p.relationship || "") === s ? "selected" : ""} value="${s}">${s || "networking contact"}</option>`).join("")}</select></label>

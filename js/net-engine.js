@@ -392,7 +392,8 @@ const NetEngine = (() => {
     const out = [], seen = new Set(Object.keys(done || {}));
     const lo = addDays(today, -21);
     model.P.forEach(p => {
-      const msgs = p.evs.filter(e => ["message_received", "message_sent"].includes(e.type) && e.text && day(e.at) >= lo);
+      // numbers and e-mails: the whole history; call times and referrals: the last 3 weeks only
+      const msgs = p.evs.filter(e => ["message_received", "message_sent"].includes(e.type) && e.text);
       const booked = new Set(p.evs.filter(e => e.type === "call_booked" && e.call_at).map(e => e.call_at.slice(0, 16)));
       const lastBook = p.evs.filter(e => e.type === "call_booked").pop(), callDone = p.st.s.callDone;
       const add = (kind, value, label, e, extra = {}) => {
@@ -411,7 +412,7 @@ const NetEngine = (() => {
             else add("note", ml, `Noted the e-mail they shared: ${ml}`, e);
           });
           const plain = deacc(e.text);
-          if (REFER.test(plain)) {
+          if (day(e.at) >= lo && REFER.test(plain)) {
             const names = e.text.match(/\b[A-ZÀ-Ý][a-zà-ÿ'’]+(?:[ -](?:de |du |des |van |von |le |la )?[A-ZÀ-Ý][a-zà-ÿ'’]+){1,2}\b/g) || [];
             names.forEach(n => {
               const parts = n.split(/[ -]/);
@@ -422,6 +423,7 @@ const NetEngine = (() => {
             });
           }
         }
+        if (day(e.at) < lo) return;
         if (mine && !msgs.some(r => r.type === "message_received" && r.at > e.at)) return;   // his own proposal, not answered yet
         findWhen(e.text, e.at).forEach(w => {
           if (w.slice(0, 10) < today || booked.has(w) || (callDone && callDone.at >= e.at)) return;
