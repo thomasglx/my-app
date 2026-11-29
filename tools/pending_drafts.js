@@ -12,7 +12,7 @@ const base = rd("export/networking.json"), ov = rd("state/networking_overrides.j
 const inbox = rd("state/networking_inbox_mac.json", null), drafts = rd("state/networking_drafts.json", { drafts: {} }).drafts || {};
 const profiles = rd("state/networking_profiles.json"), threads = rd("state/networking_threads.json");
 const prompts = rd("state/networking_prompts.json", { prompts: [] }).prompts;
-const m = NetEngine.build(base, ov, offers, today, inbox);
+const m = NetEngine.build(base, ov, offers, today, inbox, threads);
 const t = m.today;
 const PROMPT = { reply: "reply", first: "first_message", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
 

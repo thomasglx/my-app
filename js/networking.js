@@ -34,13 +34,13 @@ const Networking = (() => {
     if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {} }); return model(); }
     st.loadedAt = Date.now();
     const [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
-    GH.readJson(THREADS).then(x => { st.threads = x || {}; }).catch(() => { st.threads = {}; });
+    st.threads = await GH.readJson(THREADS).catch(() => null) || {};
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
     model();
   }
-  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox); return st.m; }
+  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads); return st.m; }
 
   /* Writes are queued so two quick clicks never overwrite each other. */
   let chain = Promise.resolve();
@@ -1076,6 +1076,6 @@ const Networking = (() => {
     render(); openPerson(p.id);
     toast(`Profile saved for ${p.name}. Claude will use it at the next run.`, true);
   }
-  const signature = () => st.base ? `${(st.inbox && st.inbox.device || {}).last_run}|${st.base.generated_at}|${(st.base.linkedin_import || {}).at}|${st.base.events.length}|${(st.ov.events || []).length}|${JSON.stringify(st.ov).length}` : "";
+  const signature = () => st.base ? `${(st.inbox && st.inbox.device || {}).last_run}|${st.base.generated_at}|${(st.base.linkedin_import || {}).at}|${st.base.events.length}|${(st.ov.events || []).length}|${JSON.stringify(st.ov).length}|${JSON.stringify(st.threads || {}).length}` : "";
   return { show, render, load, refresh, PAGES, signature, capture };
 })();

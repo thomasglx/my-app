@@ -38,7 +38,46 @@ const NetEngine = (() => {
   const isStudent = t => /\b(intern|stagiaire|stage|student|étudiant|etudiant|alternant|apprenti|trainee)\b/i.test(t || "");
 
   /* -------------------------------------------------------------- merge */
-  function merge(base, ov, inbox) {
+  /* Page text of a LinkedIn conversation → [{type, at, text}]. LinkedIn writes "X sent the following message(s) at 8:51 AM"
+     before each block, and day headers (TODAY, YESTERDAY, THURSDAY, NOV 25, NOV 25, 2025) between days. */
+  function parseThread(text, capturedAt, me = "Thomas Galoux") {
+    const L = String(text || "").split(/\r?\n/), out = [];
+    const cap = new Date(capturedAt || Date.now());
+    const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    const WD = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    let dayD = null, cur = null;
+    const dayOf = h => {
+      const t = h.trim().toLowerCase(), d = new Date(cap);
+      if (t === "today") return d;
+      if (t === "yesterday") { d.setDate(d.getDate() - 1); return d; }
+      if (WD.includes(t)) { const k = (d.getDay() - WD.indexOf(t) + 7) % 7 || 7; d.setDate(d.getDate() - k); return d; }
+      const m = t.match(/^([a-z]{3})[a-z]* (\d{1,2})(?:, (\d{4}))?$/); if (!m || !(m[1] in MON)) return null;
+      const y = m[3] ? +m[3] : (MON[m[1]] > cap.getMonth() ? cap.getFullYear() - 1 : cap.getFullYear());
+      return new Date(y, MON[m[1]], +m[2], 12);
+    };
+    const flush = () => { if (cur) { const t = cur.lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(); if (t) out.push({ type: cur.type, at: cur.at, text: t }); } cur = null; };
+    const STOP = /^(React with|Maximize compose field|Attach an? |Open GIF|Open Emoji|Send$|Open send options|Seen by|View .+ profile|Status is|Mobile$|•$|\d+[mhd] ago$)/;
+    for (const raw of L) {
+      const l = raw.replace(/\u00a0/g, " ").trim();
+      const dh = /^[A-Za-z]+( \d{1,2}(, \d{4})?)?$/.test(l) && l.length < 20 ? dayOf(l) : null;
+      if (dh) { flush(); dayD = dh; continue; }
+      const m = l.match(/^(.+?) sent the following messages? at (\d{1,2}):(\d{2}) ?([AP]M)?$/i);
+      if (m && dayD) {
+        flush();
+        let h = +m[2] % 12; if ((m[4] || "").toUpperCase() === "PM") h += 12; if (!m[4]) h = +m[2];
+        const d = new Date(dayD); d.setHours(h, +m[3], 0, 0);
+        cur = { type: nameKey(m[1]) === nameKey(me) ? "message_sent" : "message_received", at: d.toISOString(), lines: [], skipHead: true };
+        continue;
+      }
+      if (!cur) continue;
+      if (STOP.test(l) || /^[\p{Emoji}\d\s]{1,4}$/u.test(l) && l) { if (/^(React with|Maximize compose)/.test(l)) flush(); continue; }
+      if (cur.skipHead && /\d{1,2}:\d{2}\s*([AP]M)?$/i.test(l)) { cur.skipHead = false; continue; }   // "Name     8:51 AM"
+      cur.lines.push(raw.replace(/\s+$/, ""));
+    }
+    flush();
+    return out;
+  }
+  function merge(base, ov, inbox, threads) {
     const people = new Map();
     (base.people || []).forEach(p => people.set(p.id, { ...p, origin: p.origin || "excel" }));
     Object.entries(ov.people_new || {}).forEach(([id, p]) => people.set(id, { ...p, id }));
@@ -62,6 +101,22 @@ const NetEngine = (() => {
       const id = "acc-u-" + full.replace(/\s+/g, "-") + "-" + String(u.at).slice(0, 16);
       if (cands.length === 1 && !seen.has(id) && !hidden.has(id)) { seen.add(id); events.push({ id, person: cands[0].id, type: "accepted", at: u.at, channel: "linkedin", source: "mac" }); }
     });
+    // LinkedIn conversations captured in Safari: every message with its real text
+    const norm = t => String(t || "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 60);
+    Object.entries(threads || {}).forEach(([pid, th]) => {
+      if (!people.has(pid)) return;
+      const mine = events.filter(e => e.person === pid && ["message_sent", "message_received"].includes(e.type));
+      const known = new Set(mine.map(e => norm(e.text)).filter(Boolean));
+      parseThread(th.text, th.at).forEach(m => {
+        if (known.has(norm(m.text))) return;
+        const id = "th-" + pid + "-" + m.at.slice(0, 16) + "-" + norm(m.text).replace(/[^a-z0-9]/g, "").slice(0, 12);
+        if (seen.has(id) || hidden.has(id)) return; seen.add(id);
+        // a LinkedIn e-mail notice of that same message (no text) is now redundant
+        if (m.type === "message_received") mine.filter(e => e.digest && !e.text && day(e.at) === day(m.at)).forEach(e => hidden.add(e.id));
+        events.push({ id, person: pid, type: m.type, at: m.at, channel: "linkedin", text: m.text, source: "thread" });
+      });
+    });
+    for (let i = events.length - 1; i >= 0; i--) if (hidden.has(events[i].id)) events.splice(i, 1);
     events.sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
     const byPerson = new Map();
     events.forEach(e => { if (!byPerson.has(e.person)) byPerson.set(e.person, []); byPerson.get(e.person).push(e); });
@@ -160,9 +215,9 @@ const NetEngine = (() => {
   }
 
   /* -------------------------------------------------------------- everything */
-  function build(base, ov, offersExp, today, inbox) {
+  function build(base, ov, offersExp, today, inbox, threads) {
     const S = { ...DEFAULTS, ...(ov.settings || {}) };
-    const { people, events, byPerson } = merge(base, ov, inbox);
+    const { people, events, byPerson } = merge(base, ov, inbox, threads);
     const P = [];
     people.forEach(p => { const st = derive(p, byPerson.get(p.id) || [], today, S); P.push({ ...p, st, evs: byPerson.get(p.id) || [] }); });
 
@@ -478,5 +533,5 @@ const NetEngine = (() => {
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
   return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
-           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
+           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();

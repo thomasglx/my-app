@@ -7,7 +7,7 @@ const repo = process.argv[2] || "../MyOffers", max = +(process.argv[3] || 400);
 const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
 eval(fs.readFileSync(path.join(__dirname, "../js/net-engine.js"), "utf8") + ";global.NetEngine = NetEngine;");
 const rd = (f, d = {}) => { try { return JSON.parse(fs.readFileSync(path.join(repo, f), "utf8")); } catch { return d; } };
-const m = NetEngine.build(rd("export/networking.json"), rd("state/networking_overrides.json"), rd("export/offers.json"), today, rd("state/networking_inbox_mac.json", null));
+const m = NetEngine.build(rd("export/networking.json"), rd("state/networking_overrides.json"), rd("export/offers.json"), today, rd("state/networking_inbox_mac.json", null), rd("state/networking_threads.json", {}));
 const prof = rd("state/networking_profiles.json");
 const t = m.today, STAGES = ["reply", "talking", "thanks", "call", "call_log", "first", "dormant", "followup", "keep_warm", "third"];
 const urgent = [...t.replies, ...t.nudges, ...t.first, ...t.dormant, ...t.followups, ...t.keepWarm, ...m.P.filter(p => p.st.stage === "thanks")];
