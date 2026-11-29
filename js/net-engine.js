@@ -216,7 +216,32 @@ const NetEngine = (() => {
   }
 
   /* -------------------------------------------------------------- everything */
+  /* Build, then apply on their own what the messages say (phone, e-mail, call time, people suggested): computed again on every
+     build, never stored. Thomas undoes one with "Undo", which puts its id in ov.sugg_done. */
   function build(base, ov, offersExp, today, inbox, threads) {
+    const m1 = buildOnce(base, ov, offersExp, today, inbox, threads);
+    const auto = suggestions(m1, today, ov.sugg_done || {});
+    if (!auto.length) { m1.auto = []; return m1; }
+    const people = { ...(ov.people || {}) }, added = { ...(ov.people_new || {}) }, evs = [...(ov.events || [])];
+    const patch = (id, f) => { if (added[id]) added[id] = { ...added[id], ...f(added[id]) }; else { const cur = m1.P.find(p => p.id === id) || {}; people[id] = { ...(people[id] || {}), ...f({ ...cur, ...(people[id] || {}) }) }; } };
+    auto.forEach(x => {
+      const src = m1.P.find(p => p.id === x.pid) || {}, eid = "auto-" + x.id;
+      if (x.kind === "phone") patch(x.pid, () => ({ phone: x.value }));
+      else if (x.kind === "email") patch(x.pid, () => ({ email: x.value }));
+      else if (x.kind === "note") evs.push({ id: eid, person: x.pid, type: "note", at: x.at, source: "message", text: `E-mail shared in their message: ${x.value}` });
+      else if (x.kind === "call") evs.push({ id: eid, person: x.pid, type: "call_booked", at: x.at, call_at: x.value, source: "message" });
+      else if (x.kind === "referral") {
+        const note = `${String(x.at).slice(0, 10)} : recommandé par ${x.name}${src.firm ? ` (${src.firm})` : ""}. « ${x.quote.replace(/\s+/g, " ").slice(0, 160)} »`;
+        if (x.known) patch(x.known, c => ({ introduced_by: x.name, introduced_at: x.at, notes: [...(c.notes || []), note] }));
+        else { const id = "p-" + nameKey(x.value).replace(/\s+/g, "-"); x.newId = id;
+          added[id] = { id, name: x.value, title: "", firm: src.firm || "", lang: src.lang || "FR", seniority: "", origin: "app", introduced_by: x.name, introduced_at: x.at, linkedin: "", notes: [note + " Firme à confirmer."], auto: true }; }
+      }
+    });
+    const m2 = buildOnce(base, { ...ov, people, people_new: added, events: evs }, offersExp, today, inbox, threads);
+    m2.auto = auto;
+    return m2;
+  }
+  function buildOnce(base, ov, offersExp, today, inbox, threads) {
     const S = { ...DEFAULTS, ...(ov.settings || {}) };
     const { people, events, byPerson } = merge(base, ov, inbox, threads);
     const P = [];
@@ -378,12 +403,12 @@ const NetEngine = (() => {
       msgs.forEach(e => {
         const mine = e.type === "message_sent";
         if (!mine) {
-          (e.text.match(PHONE) || []).forEach(ph => { const k = ph.replace(/[^\d+]/g, ""); if (!p.phone || p.phone.replace(/[^\d+]/g, "").slice(-9) !== k.slice(-9)) add("phone", ph.trim(), `Save their number ${ph.trim()}`, e); });
+          (e.text.match(PHONE) || []).forEach(ph => { const k = ph.replace(/[^\d+]/g, ""); if (!p.phone || p.phone.replace(/[^\d+]/g, "").slice(-9) !== k.slice(-9)) add("phone", ph.trim(), `Saved their number ${ph.trim()}`, e); });
           (e.text.match(MAIL) || []).forEach(ml => {
             if (deacc(ml) === deacc(p.email)) return;
             const local = deacc(ml.split("@")[0]), nk = nameKey(p.name).split(" ");
-            if (nk.some(w => w.length > 2 && local.includes(w))) add("email", ml, `Save their e-mail ${ml}`, e);
-            else add("note", ml, `Note the e-mail they shared: ${ml}`, e);
+            if (nk.some(w => w.length > 2 && local.includes(w))) add("email", ml, `Saved their e-mail ${ml}`, e);
+            else add("note", ml, `Noted the e-mail they shared: ${ml}`, e);
           });
           const plain = deacc(e.text);
           if (REFER.test(plain)) {
@@ -393,14 +418,15 @@ const NetEngine = (() => {
               if (parts.some(w => NOT_NAME.test(w)) || nameKey(n) === nameKey(p.name) || nameKey(n).split(" ")[0] === nameKey(p.name).split(" ")[0] && parts.length < 2) return;
               const k = model.P.find(x => nameKey(x.name) === nameKey(n));
               if (k && k.introduced_by) return;   // already recorded
-              add("referral", n, k ? `Mark ${n} as referred by ${p.name}` : `Add ${n} (suggested by ${p.name})`, e, { known: k ? k.id : "" });
+              add("referral", n, k ? `Marked ${n} as referred by ${p.name}` : `Added ${n} (suggested by ${p.name})`, e, { known: k ? k.id : "" });
             });
           }
         }
+        if (mine && !msgs.some(r => r.type === "message_received" && r.at > e.at)) return;   // his own proposal, not answered yet
         findWhen(e.text, e.at).forEach(w => {
           if (w.slice(0, 10) < today || booked.has(w) || (callDone && callDone.at >= e.at)) return;
           if (lastBook && lastBook.at > e.at && !booked.has(w)) return;   // a call was booked after this message
-          add("call", w, `Book the call ${new Date(w).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${w.slice(11)}`, e);
+          add("call", w, `Booked the call ${new Date(w).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${w.slice(11)}`, e);
         });
       });
     });

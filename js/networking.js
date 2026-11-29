@@ -277,7 +277,7 @@ const Networking = (() => {
   P.today = () => {
     const t = st.m.today, out = [deviceBar(), line()];
     const sg = suggs();
-    if (sg.length) out.push(card("From your messages", sg.length, `<div class="hint">What your latest messages imply. Nothing changes until you click ✓.</div>` + more("today-sugg", sg.map(p => suggRow(p, true)), 6), "accent"));
+    if (sg.length) out.push(card("Updated from your messages", sg.length, `<div class="hint">MyApp read your messages and updated these on its own. Click Undo if one is wrong.</div>` + more("today-sugg", sg.map(p => suggRow(p, true)), 4)));
     const rep = [...t.copies.map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
@@ -541,14 +541,14 @@ const Networking = (() => {
   const short = (t, n = 95) => { let x = String(t).split(/ ; | — /)[0]; if (x.length > n) x = x.slice(0, n).replace(/\s+\S*$/, "") + "…"; return x; };
   const recapsOf = p => p.evs.filter(e => e.type === "note" && e.kind === "recap").slice().reverse();
   /* ---- updates implied by messages (phone, e-mail, call time, people they suggest) */
-  const suggs = () => st.m ? NetEngine.suggestions(st.m, todayIso(), st.ov.sugg_done) : [];
+  const suggs = () => (st.m && st.m.auto) || [];
   const SG_ICON = { phone: "📞", email: "✉️", note: "📝", call: "📅", referral: "👤" };
   function suggRow(x, withName) {
     return `<div class="row"><div class="row-main"><div class="row-title">${SG_ICON[x.kind] || ""} ${esc(x.label)}</div>
       <div class="row-sub">${withName ? pname(st.m.P.find(p => p.id === x.pid) || { id: x.pid, name: x.name }) + " · " : ""}${chan(x.channel)} ${fmtT(x.at)} · <span class="muted">“${esc(x.quote.replace(/\s+/g, " ").slice(0, 140))}”</span></div></div>
-      <div class="row-side"><button class="btn mini ghost" data-sugg-no="${esc(x.id)}">✕</button><button class="btn mini primary" data-sugg-ok="${esc(x.id)}">✓</button></div></div>`;
+      <div class="row-side"><button class="btn mini ghost" data-sugg-no="${esc(x.id)}" title="Wrong: cancel this update">Undo</button></div></div>`;
   }
-  function suggDone(id) { setOv("sugg_done", id, nowIso(), "suggestion handled"); }
+  function suggDone(id) { setOv("sugg_done", id, nowIso(), "update undone"); toast("Undone", true); }
   function suggApply(id) {
     const x = suggs().find(s => s.id === id); if (!x) return;
     const p = st.m.P.find(q => q.id === x.pid), T = nowIso();
@@ -772,7 +772,7 @@ const Networking = (() => {
         ${recBtn(p)}<button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
         ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
       <div id="pact-box"></div>
-      ${(() => { const sg = suggs().filter(x => x.pid === p.id); return sg.length ? `<div class="psec">From their messages <span class="psrc">${sg.length}</span></div>${sg.map(x => suggRow(x, false)).join("")}` : ""; })()}
+      ${(() => { const sg = suggs().filter(x => x.pid === p.id); return sg.length ? `<div class="psec">Updated from their messages <span class="psrc">${sg.length}</span></div>${sg.map(x => suggRow(x, false)).join("")}` : ""; })()}
       ${recapSection(p)}
       ${threadSection(p)}
       ${profileView(p)}
