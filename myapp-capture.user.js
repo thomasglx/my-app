@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      9
+// @version      10
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -75,26 +75,29 @@
   const nk = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]+/g, " ").trim();
   let tracked = null;
   async function trackedPeople() {
-    if (tracked) return tracked;
-    const c = JSON.parse(await GM.getValue("tracked", "{}") || "{}");
-    if (c.at && Date.now() - c.at < 12 * 3600e3) return (tracked = c);
+    if (tracked && Date.now() - tracked.at < 3600e3) return tracked;
     const t = await token(); if (!t) return null;
-    const get = f => new Promise(res => GM.xmlHttpRequest({ method: "GET", url: `https://api.github.com/repos/${REPO}/contents/${f}`,
-      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github.raw" }, onload: r => res(r.status === 200 ? r.responseText : ""), onerror: () => res("") }));
-    const raw = await get("export/networking.json"); if (!raw) return null;
-    let added = []; try { added = Object.values(JSON.parse(await get("state/networking_overrides.json") || "{}").people_new || {}); } catch (e) {}
-    const ppl = [...(JSON.parse(raw).people || []), ...added];
-    tracked = { at: Date.now(), names: ppl.map(p => nk(p.name)).filter(Boolean), slugs: ppl.map(p => slug(p.linkedin || "")).filter(Boolean) };
-    GM.setValue("tracked", JSON.stringify(tracked));
+    // a small list (names + profile ids of the people you track) that your Mac keeps up to date
+    const raw = await new Promise(res => {
+      const timer = setTimeout(() => res(""), 15000);
+      GM.xmlHttpRequest({ method: "GET", url: `https://api.github.com/repos/${REPO}/contents/state/networking_tracked.json`,
+        headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github.raw" },
+        onload: r => { clearTimeout(timer); console.log("[MyApp] tracked list → GitHub", r.status); res(r.status === 200 ? r.responseText : ""); },
+        onerror: e => { clearTimeout(timer); console.log("[MyApp] tracked list failed", e); res(""); } });
+    });
+    if (!raw) return tracked;
+    const d = JSON.parse(raw);
+    tracked = { at: Date.now(), names: d.names || [], slugs: d.slugs || [] };
+    console.log("[MyApp] tracked list:", tracked.names.length, "people");
     return tracked;
   }
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 8 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 10 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v9: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v10: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -102,6 +105,7 @@
   const diag = (th, reason) => { if (said.has(th + reason)) return; said.add(th + reason); ping("debug_" + reason); };   // why nothing was saved (no name, no text)
   async function captureThread() {
     const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1]; if (!th) return;
+    if (th !== lastThread) console.log("[MyApp] conversation open:", th.slice(0, 12));
     const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main"); if (!pane) return diag(th, "no_pane");
     const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
     const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile");
@@ -111,7 +115,7 @@
     if (th === lastThread && text.length < lastThreadLen + 40) return;
     const tp = await trackedPeople(); if (!tp) return diag(th, "no_tracked_list");
     // Who is it? LinkedIn's messaging links often use internal ids, so also look for a tracked name at the top of the pane
-    const sl = slug(link), top = " " + nk((head && head.innerText || "") + " " + full.slice(0, 800)) + " ";
+    const sl = (slug(link) || "").toLowerCase(), top = " " + nk((head && head.innerText || "") + " " + full.slice(0, 800)) + " ";
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
     if (!who) { if (th !== lastThread) { lastThread = th; lastThreadLen = 1e9; ping("not_tracked"); } return; }   // not someone you track: no name, no text leaves Safari
     lastThread = th; lastThreadLen = text.length;

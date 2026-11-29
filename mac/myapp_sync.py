@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 7
+VERSION = 8
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -740,6 +740,21 @@ end tell"""
     return f"ok ({n} added)" if n else "ok"
 
 
+def publish_tracked(state, people):
+    """Small list of the people you track (names + LinkedIn slugs) for the Safari script, so it knows whose conversations to save."""
+    names = sorted({key(p["name"]) for p in people if key(p["name"])})
+    slugs = sorted({slug(p.get("linkedin")) for p in people if slug(p.get("linkedin"))})
+    doc = json.dumps({"names": names, "slugs": slugs}, ensure_ascii=False)
+    h = hashlib.sha1(doc.encode()).hexdigest()
+    if state.get("tracked_hash") == h or DRY: return
+    cur = gh("state/networking_tracked.json") or {}
+    body = {"message": "Tracked list for Safari", "content": base64.b64encode(doc.encode()).decode(),
+            "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+    if cur.get("sha"): body["sha"] = cur["sha"]
+    gh("state/networking_tracked.json", "PUT", body)
+    state["tracked_hash"] = h
+
+
 def process_captures(state, people):
     """Profiles saved by the Safari script (state/captures/*.json): put each on the right person's card, then delete the file.
        Profiles of people you don't track are just deleted (nothing kept)."""
@@ -814,6 +829,10 @@ def main():
     state = json.load(open(sp)) if os.path.exists(sp) else {}
     since = datetime.now(timezone.utc) - timedelta(days=DAYS if not state.get("seen") else 3)
     people = load_people(state)
+    try:
+        publish_tracked(state, people)
+    except Exception as e:
+        log("tracked list failed:", repr(e))
     names = {p["id"]: p["name"] for p in people}
     sources, events, unmatched = {}, [], []
     try:
