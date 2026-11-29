@@ -32,6 +32,7 @@ const Networking = (() => {
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
     if (inj) { Object.assign(st, { base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {} }); return model(); }
+    st.loadedAt = Date.now();
     const [base, ov, prompts, offers, inbox, aid, prof] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null)]);
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
@@ -920,6 +921,12 @@ const Networking = (() => {
     render(); window.scrollTo(0, 0);
   }
   async function refresh() { await load(); render(); }
+  // back to the window after 2+ min: reload the data by itself (not while writing a message or recording a call)
+  window.addEventListener("focus", async () => {
+    if (!st.m || st.rec || st.open || Date.now() - (st.loadedAt || 0) < 120000) return;
+    if (document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+    try { await refresh(); } catch {}
+  });
 
   /* "→ MyApp" bookmark: the LinkedIn page you are viewing arrives as #capture=<json {u, n, t}> */
   async function capture(raw) {
