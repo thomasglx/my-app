@@ -6,7 +6,9 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      1
+// @version      2
+// @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
+// @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
 (() => {
   const REPO = "thomasglx/MyOffers", WAIT = 6000;
@@ -15,12 +17,8 @@
   const slug = u => (u.match(/\/in\/([^/?#]+)/) || [])[1];
   const b64 = s => btoa(unescape(encodeURIComponent(s)));
 
-  function toast(msg, ok = true) {
-    const d = document.createElement("div");
-    d.textContent = msg;
-    d.style.cssText = `position:fixed;bottom:18px;right:18px;z-index:2147483647;padding:8px 14px;border-radius:999px;font:600 13px -apple-system,sans-serif;color:#fff;background:${ok ? "#263F48" : "#A3342A"};box-shadow:0 4px 16px rgba(0,0,0,.2)`;
-    document.body.appendChild(d); setTimeout(() => d.remove(), 2500);
-  }
+  // Nothing is ever added to the LinkedIn page (no message, no element): the result shows in MyApp → Retrieve data.
+  const toast = () => {};
 
   async function token() {
     let t = await GM.getValue("token", "");
@@ -47,8 +45,7 @@
       method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/${path}`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Capture: " + name, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
-      onload: r => r.status < 300 ? toast("Saved to MyApp ✓") : (r.status === 401 ? (GM.setValue("token", ""), toast("MyApp: key refused, reload to paste it again", false)) : toast("MyApp: not saved (" + r.status + ")", false)),
-      onerror: () => toast("MyApp: not saved (network)", false),
+      onload: r => { if (r.status === 401) GM.setValue("token", ""); },        // a refused key is asked again on the next profile
     });
   }
 

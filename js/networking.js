@@ -206,7 +206,7 @@ const Networking = (() => {
 
   /* Assisted tour: opens the next profile without a profile yet in your LinkedIn window, every 30-90 s (random), max 40 a day.
      The Safari script saves each page; your Mac files it on the card. You can stop at any time; it stops by itself if you close the LinkedIn window. */
-  const TOUR_MAX = 40;
+  const TOUR_MAX = 25;
   const tourCount = () => { try { const x = JSON.parse(localStorage.getItem("myapp.tour") || "{}"); return x.day === todayIso() ? x.n : 0; } catch { return 0; } };
   const tourBump = () => { try { localStorage.setItem("myapp.tour", JSON.stringify({ day: todayIso(), n: tourCount() + 1 })); } catch {} };
   function tourQueue() {
