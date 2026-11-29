@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      7
+// @version      8
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -89,22 +89,26 @@
     return tracked;
   }
   let lastThread = "", lastThreadLen = 0;
+  const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
+    const t = await token(); if (!t) return;
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 8 });
+    GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      data: JSON.stringify({ message: "Ping v8: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      onload: r => { if (r.status === 401) GM.setValue("token", ""); } });
+  };
+  const said = new Set();
+  const diag = (th, reason) => { if (said.has(th + reason)) return; said.add(th + reason); ping("debug_" + reason); };   // why nothing was saved (no name, no text)
   async function captureThread() {
     const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1]; if (!th) return;
-    const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main"); if (!pane) return;
+    const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main"); if (!pane) return diag(th, "no_pane");
     const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
     const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile");
     const name = (head && head.innerText || "").split("\n")[0].split(/,| [–—-] /)[0].trim();   // "Daniel Mullarkey, CFA" → "Daniel Mullarkey"
     const full = pane.innerText || "", text = full.slice(-20000);
-    if (text.length < 80 || (th === lastThread && text.length < lastThreadLen + 40)) return;
-    const tp = await trackedPeople(); if (!tp) return;
-    const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
-      const t = await token(); if (!t) return;
-      const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString() });
-      GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
-        headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-        data: JSON.stringify({ message: "Ping", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }) });
-    };
+    if (text.length < 80) return diag(th, "empty_pane");
+    if (th === lastThread && text.length < lastThreadLen + 40) return;
+    const tp = await trackedPeople(); if (!tp) return diag(th, "no_tracked_list");
     // Who is it? LinkedIn's messaging links often use internal ids, so also look for a tracked name at the top of the pane
     const sl = slug(link), top = " " + nk((head && head.innerText || "") + " " + full.slice(0, 800)) + " ";
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));

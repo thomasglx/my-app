@@ -762,6 +762,7 @@ def process_captures(state, people):
         if c.get("kind") == "ping":
             if c.get("status") == "same": done_names.append(("same", c.get("n", "")[:40], True))
             elif c.get("status") == "not_tracked": done_names.append(("not_tracked", "", False))
+            elif str(c.get("status", "")).startswith("debug_"): log("capture problem in Safari:", c.get("status"))
             if not DRY:
                 gh(f["path"], "DELETE", {"message": "Ping read", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
             continue
