@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 8
+VERSION = 9
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -782,7 +782,10 @@ def process_captures(state, people):
                 gh(f["path"], "DELETE", {"message": "Ping read", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
             continue
         if c.get("n"):
-            done_names.append(("conversation" if c.get("kind") == "thread" else "profile", c.get("n", "")[:40], bool(pid)))
+            # same text as what MyApp already has → "already up to date" instead of "saved"
+            prev = ((threads if c.get("kind") == "thread" else profiles).get(pid) or {}).get("text", "") if pid else ""
+            same = bool(prev) and abs(len(prev) - len(c.get("t", ""))) < 40 and prev[-300:].strip() == c.get("t", "")[-300:].strip()
+            done_names.append(("same" if same else "conversation" if c.get("kind") == "thread" else "profile", c.get("n", "")[:40], bool(pid)))
         if pid and c.get("t") and c.get("kind") == "thread":
             if c.get("at", "") >= (threads.get(pid) or {}).get("at", ""):
                 threads[pid] = {"text": c["t"][-20000:], "at": c.get("at"), "thread": c.get("thread", ""), "name": c.get("n", "")}
@@ -809,7 +812,7 @@ def process_captures(state, people):
     same = [n for k, n, t in uniq if k == "same"]
     skip = [n or "This conversation" for k, n, t in uniq if not t]
     if ok: notify("MyApp: saved ✓", ", ".join(ok[:4]) + (f" and {len(ok) - 4} more" if len(ok) > 4 else ""))
-    if same: notify("MyApp: already up to date ✓", ", ".join(same[:4]) + ": nothing new since the last save")
+    if same and not ok: notify("MyApp: already up to date ✓", ", ".join(same[:4]) + ": nothing new since the last save")
     if skip and not ok: notify("MyApp: not saved", f"{skip[0]}: not someone you track in MyApp (nothing kept)")
     state["captured_total"] = state.get("captured_total", 0) + saved
     state["threads_total"] = state.get("threads_total", 0) + conv
