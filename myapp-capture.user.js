@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      6
+// @version      7
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -94,8 +94,8 @@
     const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main"); if (!pane) return;
     const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
     const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile");
-    const name = (head && head.innerText || "").split("\n")[0].trim();
-    const text = (pane.innerText || "").slice(-20000);
+    const name = (head && head.innerText || "").split("\n")[0].split(/,| [–—-] /)[0].trim();   // "Daniel Mullarkey, CFA" → "Daniel Mullarkey"
+    const full = pane.innerText || "", text = full.slice(-20000);
     if (text.length < 80 || (th === lastThread && text.length < lastThreadLen + 40)) return;
     const tp = await trackedPeople(); if (!tp) return;
     const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
@@ -106,7 +106,7 @@
         data: JSON.stringify({ message: "Ping", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }) });
     };
     // Who is it? LinkedIn's messaging links often use internal ids, so also look for a tracked name at the top of the pane
-    const sl = slug(link), top = " " + nk(text.slice(0, 600)) + " ";
+    const sl = slug(link), top = " " + nk((head && head.innerText || "") + " " + full.slice(0, 800)) + " ";
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
     if (!who) { if (th !== lastThread) { lastThread = th; lastThreadLen = 1e9; ping("not_tracked"); } return; }   // not someone you track: no name, no text leaves Safari
     lastThread = th; lastThreadLen = text.length;
