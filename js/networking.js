@@ -39,6 +39,7 @@ const Networking = (() => {
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
     st.lastOv = clone(st.ov);
+    persistAuto();
     model();
   }
   function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads); return st.m; }
@@ -49,6 +50,26 @@ const Networking = (() => {
     if (preview()) return;
     if (path === OVR && !/^undo/.test(label || "")) remember(label);
     chain = chain.then(() => GH.updateJson(path, mutate, "MyApp: " + label)).catch(e => { if (rollback) rollback(); render(); toast("Not saved: " + e.message); });
+  }
+
+  /* Numbers and e-mails read in messages are written onto the person once, so your Mac can use them too
+     (Contacts, WhatsApp / iMessage / e-mail matching). ✕ next to the number removes it again. */
+  function persistAuto() {
+    if (preview() || !st.m || !st.m.auto) return;
+    const ppl = {}, add = {};
+    st.m.auto.filter(x => ["phone", "email"].includes(x.kind)).forEach(x => {
+      const isNew = !!(st.ov.people_new || {})[x.pid], cur = isNew ? st.ov.people_new[x.pid] : (st.ov.people || {})[x.pid] || {};
+      if (cur[x.kind]) return;
+      (isNew ? add : ppl)[x.pid] = { ...((isNew ? add : ppl)[x.pid] || cur), [x.kind]: x.value };
+    });
+    if (!Object.keys(ppl).length && !Object.keys(add).length) return;
+    st.ov.people = { ...(st.ov.people || {}), ...ppl }; st.ov.people_new = { ...(st.ov.people_new || {}), ...add }; st.lastOv = clone(st.ov);
+    save(OVR, d => {
+      const P = { ...(d.people || {}) }, N = { ...(d.people_new || {}) };
+      Object.entries(ppl).forEach(([id, v]) => { P[id] = { ...(P[id] || {}), phone: (P[id] || {}).phone || v.phone, email: (P[id] || {}).email || v.email }; if (!P[id].phone) delete P[id].phone; if (!P[id].email) delete P[id].email; });
+      Object.entries(add).forEach(([id, v]) => { if (N[id]) N[id] = { ...N[id], phone: N[id].phone || v.phone || "", email: N[id].email || v.email || "" }; });
+      return { ...d, people: P, people_new: N };
+    }, "undo-free: contact details from messages");
   }
 
   /* ---- Undo (⌘Z or the Undo button): every change to your networking data can be reversed, last first.
@@ -688,7 +709,11 @@ const Networking = (() => {
       <div class="row-sub">${withName ? pname(st.m.P.find(p => p.id === x.pid) || { id: x.pid, name: x.name }) + " · " : ""}${chan(x.channel)} ${fmtT(x.at)} · <span class="muted">“${esc(x.quote.replace(/\s+/g, " ").slice(0, 140))}”</span></div></div>
       <div class="row-side"><button class="btn mini ghost" data-sugg-no="${esc(x.id)}" title="Wrong: cancel this update">Undo</button></div></div>`;
   }
-  function suggDone(id) { setOv("sugg_done", id, nowIso(), "update undone"); toast("Removed", true); }
+  function suggDone(id) {
+    const x = suggs().find(s => s.id === id);
+    if (x && ["phone", "email"].includes(x.kind)) patchPerson(x.pid, { [x.kind]: "" }, "removed " + x.kind);
+    setOv("sugg_done", id, nowIso(), "update undone"); toast("Removed", true);
+  }
   function suggApply(id) {
     const x = suggs().find(s => s.id === id); if (!x) return;
     const p = st.m.P.find(q => q.id === x.pid), T = nowIso();
