@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 9
+VERSION = 10
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -119,6 +119,10 @@ def load_people(state):
         if p and not p.get("phone") and e.get("type") == "message_received" and e.get("text"):
             m = PH.search(e["text"].replace("\u202a", "").replace("\u202c", ""))
             if m and len(re.sub(r"\D", "", m.group(0))) >= 9: p["phone"] = m.group(0).strip()
+    try:
+        thread_phones(list(people.values()))
+    except Exception as e:
+        log("thread phones failed:", repr(e))
     slim = [{"id": p["id"], "name": p.get("name", ""), "phone": p.get("phone", ""), "linkedin": p.get("linkedin", ""), "firm": p.get("firm", ""), "title": p.get("title", "")}
             for p in people.values() if p.get("relationship") not in ("friend", "family")]
     os.makedirs(DIR, exist_ok=True)
@@ -740,6 +744,66 @@ end tell"""
     return f"ok ({n} added)" if n else "ok"
 
 
+SEND_SCRIPT = """on run argv
+  set t to item 1 of argv
+  set p to item 2 of argv
+  tell application "Messages"
+    try
+      set s to 1st account whose service type = iMessage
+      send t to participant p of s
+    on error
+      set s to 1st account whose service type = SMS
+      send t to participant p of s
+    end try
+  end tell
+end run"""
+
+
+def process_outbox(state):
+    """iMessages you clicked "Send by iMessage" for in MyApp (state/networking_outbox.json). Sent 20 s after the click,
+       so the Cancel button has time to work. The sent message then comes back by itself from Messages' history."""
+    cur = gh("state/networking_outbox.json") or {}
+    if not cur.get("content"): return "ok"
+    doc = json.loads(base64.b64decode(cur["content"]).decode() or "{}")
+    items, keep, sent = doc.get("items", []), [], 0
+    now = datetime.now(timezone.utc)
+    for it in items:
+        try:
+            age = (now - datetime.fromisoformat(it["at"].replace("Z", "+00:00"))).total_seconds()
+        except Exception:
+            age = 999
+        if age < 20: keep.append(it); continue
+        if DRY: log("would send iMessage to", it.get("name")); keep.append(it); continue
+        r = subprocess.run(["/usr/bin/osascript", "-e", SEND_SCRIPT, it.get("text", ""), it.get("to", "")], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            sent += 1; notify("MyApp: iMessage sent ✓", f"to {it.get('name', '')}")
+        else:
+            notify("MyApp: iMessage NOT sent", f"to {it.get('name', '')}: {r.stderr.strip()[:100]}"); log("iMessage failed:", r.stderr.strip())
+    if len(keep) != len(items):
+        body = {"message": f"Outbox: {sent} sent", "content": base64.b64encode(json.dumps({"items": keep}, ensure_ascii=False, indent=1).encode()).decode(),
+                "sha": cur["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+        gh("state/networking_outbox.json", "PUT", body)
+    return f"ok ({sent} sent)" if sent else "ok"
+
+
+def thread_phones(people):
+    """Phone numbers people sent you in LinkedIn conversations captured in Safari (so they reach your Contacts and WhatsApp matching)."""
+    th = gh("state/networking_threads.json", raw=True) or {}
+    PH = re.compile(r"(?:\+|00)\d[\d .\-]{7,16}\d|\b0[1-9](?:[ .\-]?\d{2}){4}\b")
+    me = "thomas galoux"
+    by_id = {p["id"]: p for p in people}
+    for pid, t in th.items():
+        p = by_id.get(pid)
+        if not p or p.get("phone"): continue
+        # only lines written by them: skip blocks that start with "Thomas Galoux sent"
+        blocks = re.split(r"\n(?=.+ sent the following messages? at )", "\n" + (t.get("text") or ""))
+        for b in blocks:
+            head = b.strip().split("\n", 1)[0].lower()
+            if head.startswith(me) or "sent the following" not in head: continue
+            m = PH.search(b.replace("\u202a", "").replace("\u202c", ""))
+            if m and len(re.sub(r"\D", "", m.group(0))) >= 9: p["phone"] = m.group(0).strip()
+
+
 def publish_tracked(state, people):
     """Small list of the people you track (names + LinkedIn slugs) for the Safari script, so it knows whose conversations to save."""
     names = sorted({key(p["name"]) for p in people if key(p["name"])})
@@ -866,6 +930,10 @@ def main():
         sources["recaps"] = fetch_recaps(state)
     except Exception as e:
         sources["recaps"] = "error: " + str(e)[:120]; log("recaps failed:", repr(e))
+    try:
+        sources["outbox"] = process_outbox(state)
+    except Exception as e:
+        sources["outbox"] = "error: " + str(e)[:120]; log("outbox failed:", repr(e))
     try:
         sources["callsheets"] = fetch_callsheets(state)
     except Exception as e:
