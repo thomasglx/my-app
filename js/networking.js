@@ -33,11 +33,14 @@ const Networking = (() => {
     const inj = window.__MYAPP_PREVIEW_NET__;
     if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
     st.loadedAt = Date.now();
-    const [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
+    let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
     st.threads = st.threads || {}; st.others = st.others || {};
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
+    // live messages seen in the last minutes that the Mac hasn't filed yet stay on screen
+    const filed = new Set(((inbox || {}).events || []).map(e => e.id)), keep = (st.liveMem || []).filter(e => !filed.has(e.id) && Date.now() - new Date(e.at) < 864e5);
+    if (keep.length) inbox = { ...(inbox || {}), events: [...((inbox || {}).events || []), ...keep] };
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
     st.lastOv = clone(st.ov);
     persistAuto();
@@ -304,7 +307,7 @@ const Networking = (() => {
     const mins = Math.round((Date.now() - new Date(d.last_run)) / 6e4);
     const ago = mins < 2 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} days ago`;
     const good = v => /^(ok|no key)/.test(String(v));
-    const src = Object.entries(d.sources || {}).filter(([k]) => k !== "contacts" && !(k === "profiles" && String(d.sources[k]).startsWith("no key"))).map(([k, v]) => `<span class="${good(v) ? "ok" : "bad"}" title="${esc(v)}">${esc({ linkedin: "LinkedIn", sms: "SMS", whatsapp: "WhatsApp", calls: "Calls", profiles: "Profiles" }[k] || k)} ${good(v) ? "✓" : "⚠"}</span>`).join("");
+    const src = Object.entries(d.sources || {}).filter(([k]) => k !== "contacts" && !(k === "profiles" && String(d.sources[k]).startsWith("no key"))).map(([k, v]) => `<span class="${good(v) ? "ok" : "bad"}" title="${esc(v)}">${esc({ linkedin: "LinkedIn", sms: "SMS", whatsapp: "WhatsApp", calls: "Calls", profiles: "Profiles", live: "Live LinkedIn" }[k] || k)} ${good(v) ? "✓" : "⚠"}</span>`).join("");
     const stale = mins > 180;
     return `<div class="device ${stale ? "stale" : ""}">${stale ? "⚠ " : ""}Mac synced ${ago}${stale ? " (Mac off or asleep? New replies may be missing)" : ""} · ${src}</div>`;
   }
@@ -1359,6 +1362,40 @@ const Networking = (() => {
       if (signature() !== before) { render(); window.scrollTo(0, y); if (pid && $("person-wrap") && !$("person-wrap").hidden) openPerson(pid); }
     } catch {}
   }, 60000);
+
+  /* Live LinkedIn messages: the Safari tab drops a small file in state/captures (…-live.json) as soon as a message arrives.
+     MyApp looks every 10 s and shows it at once; the Mac files it for good within the minute (same ids, no double). */
+  const liveSeen = new Set();
+  const liveIdOf = it => "live-" + String(it.id || "").replace(/[^A-Za-z0-9]/g, "").slice(-40);
+  async function pollLive() {
+    if (!st.m || preview() || pollLive.busy) return;
+    pollLive.busy = true;
+    try {
+      const files = ((await GH.list("state/captures")) || []).filter(f => /-live\.json$/.test(f.name) && !liveSeen.has(f.name));
+      const fresh = [];
+      for (const f of files) {
+        liveSeen.add(f.name);
+        const d = await GH.readJson(f.path).catch(() => null);
+        (d && d.items || []).forEach(it => {
+          const s = NetEngine.pkey(it.n), sl = ((String(it.u || "").match(/\/in\/([^/?#]+)/) || [])[1] || "").toLowerCase();
+          const p = st.m.P.find(x => sl && String(x.linkedin || "").toLowerCase().includes("/in/" + sl)) || st.m.P.find(x => NetEngine.pkey(x.name) === s);
+          if (!p || !it.t) return;
+          fresh.push({ id: liveIdOf(it), person: p.id, type: it.type === "message_sent" ? "message_sent" : "message_received", at: it.at, channel: "linkedin", text: it.t,
+                       ...(it.thread ? { thread_url: it.thread } : {}), ...(it.partial ? { partial: true } : {}), live: true, source: "mac" });
+        });
+      }
+      const have = new Set(((st.inbox || {}).events || []).map(e => e.id));
+      const add = fresh.filter(e => !have.has(e.id));
+      if (!add.length) return;
+      st.inbox = { ...(st.inbox || {}), events: [...((st.inbox || {}).events || []), ...add] };
+      st.liveMem = [...(st.liveMem || []), ...add].slice(-200);
+      const y = window.scrollY, pid = $("person") && $("person").dataset.pid;
+      model(); if (!st.open && !(document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))) { render(); window.scrollTo(0, y); if (pid && !$("person-wrap").hidden) openPerson(pid); }
+      const got = add.filter(e => e.type === "message_received");
+      if (got.length) toast(`${person(got[got.length - 1].person)?.name || "Someone"} wrote on LinkedIn`, true);
+    } catch {} finally { pollLive.busy = false; }
+  }
+  setInterval(pollLive, 10000);
 
   /* "→ MyApp" bookmark: the LinkedIn page you are viewing arrives as #capture=<json {u, n, t}> */
   async function capture(raw) {

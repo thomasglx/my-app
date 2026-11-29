@@ -80,5 +80,12 @@ const GH = (() => {
     if (!res.ok) throw new GhError(`GitHub error ${res.status} reading ${path}`, res.status);
     return res.blob();
   }
-  return { getToken, setToken, readJson, readBlob, updateJson, GhError };
+  // Folder listing ([{name, path, sha}]); null if the folder doesn't exist
+  async function list(path) {
+    const res = await call(path);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new GhError(`GitHub error ${res.status} listing ${path}`, res.status);
+    return res.json();
+  }
+  return { getToken, setToken, readJson, readBlob, updateJson, list, GhError };
 })();

@@ -132,6 +132,17 @@ const NetEngine = (() => {
         events.push({ id, person: pid, type: m.type, at: m.at, channel: "linkedin", text: m.text, source: "thread" });
       });
     });
+    // Live copies from the LinkedIn tab: drop a copy when the same message is already known, drop a first-line preview
+    // once the full text is in, and drop the e-mail notice (no text) of that message
+    const msgs = events.filter(e => ["message_sent", "message_received"].includes(e.type) && !hidden.has(e.id));
+    const texts = new Map(), add = (k, t) => { if (!texts.has(k)) texts.set(k, []); texts.get(k).push(t); };
+    msgs.filter(e => e.text && !e.partial).forEach(e => add(e.person + "|" + e.type + (e.live ? "|live" : ""), norm(e.text)));
+    msgs.filter(e => e.live).forEach(e => {
+      const k = e.person + "|" + e.type, t = norm(String(e.text).replace(/…$/, ""));
+      if (!e.partial && (texts.get(k) || []).includes(t)) hidden.add(e.id);
+      if (e.partial && [...(texts.get(k) || []), ...(texts.get(k + "|live") || [])].some(x => x.startsWith(t.slice(0, 25)))) hidden.add(e.id);
+      if (e.type === "message_received") msgs.filter(d => d.person === e.person && d.digest && !d.text && day(d.at) === day(e.at)).forEach(d => hidden.add(d.id));
+    });
     for (let i = events.length - 1; i >= 0; i--) if (hidden.has(events[i].id)) events.splice(i, 1);
     events.sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
     const byPerson = new Map();

@@ -7,7 +7,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      10
+// @version      11
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -95,7 +95,7 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 10 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 11 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Ping v10: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -138,6 +138,69 @@
     try { await captureThread(); }
     catch (e) { log("conversation error", e); ping("debug_error_" + String(e && e.message || e).replace(/[^\w .:-]/g, "").slice(0, 60)); }
   }, 7000);
+
+  /* ---- Live messages (needs the companion script "MyApp – live LinkedIn messages").
+     That script copies the messages your LinkedIn tab already receives; here we keep only people in MyApp (tracked + your
+     connections) and save them in one small file. Backup: the conversation list of the Messaging page (name + first line).
+     Nothing is written on the LinkedIn page, nothing is sent to LinkedIn. */
+  const ME = "thomas galoux";
+  let queue = [], flushT = 0;
+  const known = async (n, u) => { const tp = await trackedPeople(); if (!tp) return false; const s = (slug(u || "") || "").toLowerCase(); return (s && tp.slugs.includes(s)) || tp.names.includes(nk(String(n || "").split(/,| [–—-] /)[0])); };
+  const sentTo = {};   // thread → the other person (to file your own messages)
+  async function addLive(it, partial) {
+    const mine = nk(it.n) === ME;
+    let other = mine ? (it.parts || []).find(p => nk(p.n) !== ME) || sentTo[it.thread] || null : { n: it.n, u: it.u };
+    if (!other || !other.n) return;
+    if (!mine && it.thread) sentTo[it.thread] = other;
+    if ((it.parts || []).filter(p => nk(p.n) !== ME).length > 1) return;          // group conversation: skipped
+    if (Date.now() - new Date(it.at).getTime() > 14 * 864e5) return;            // older history: already in MyApp
+    if (!(await known(other.n, other.u))) return;                                // not someone in MyApp: never leaves Safari
+    queue.push({ id: String(it.id).slice(-80), n: other.n, u: other.u || "", type: mine ? "message_sent" : "message_received", t: it.t, at: it.at, thread: it.thread || "", ...(partial ? { partial: true } : {}) });
+    clearTimeout(flushT); flushT = setTimeout(flush, 1500);
+  }
+  let sent = null;
+  async function flush() {
+    if (!sent) sent = new Set(JSON.parse(await GM.getValue("liveSent", "[]") || "[]"));
+    const items = queue.filter(x => !sent.has(x.id)); queue = [];
+    if (!items.length) return;
+    items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
+    const t = await token(); if (!t) return;
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 11 });
+    GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      onload: r => { log("live", items.length, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
+      onerror: e => log("live upload failed", e) });
+  }
+  window.addEventListener("message", e => {
+    if (e.source !== window || !e.data || !("myappLive" in e.data)) return;
+    if (e.data.myappLiveDebug) { log("live:", e.data.myappLiveDebug); if (!said.has(e.data.myappLiveDebug)) { said.add(e.data.myappLiveDebug); ping("debug_" + e.data.myappLiveDebug); } }
+    (e.data.myappLive || []).forEach(it => addLive(it).catch(() => {}));
+  });
+  // Backup: the conversation list (left column of Messaging), read every 4 s. A new first line = a new message.
+  let snips = null;
+  setInterval(async () => {
+    if (!location.pathname.startsWith("/messaging")) return;
+    if (!snips) snips = JSON.parse(await GM.getValue("snips", "{}") || "{}");
+    const rows = document.querySelectorAll(".msg-conversation-listitem, .msg-conversations-container__convo-item");
+    let changed = false;
+    rows.forEach(r => {
+      const n = (r.querySelector(".msg-conversation-listitem__participant-names, .msg-conversation-card__participant-names") || {}).innerText || "";
+      const sn = ((r.querySelector(".msg-conversation-card__message-snippet, .msg-conversation-listitem__message-snippet, .msg-conversation-card__message-snippet-body") || {}).innerText || "").replace(/\s+/g, " ").trim();
+      const a = r.querySelector('a[href*="/messaging/thread/"]'), th = a ? a.href.split("?")[0] : "";
+      const full = n.split("\n")[0].trim(), name = full.split(/,| [–—-] /)[0].trim(), key = th || name;
+      const group = / et | and /.test(full) || full.split(",").slice(1).some(x => x.trim().split(/\s+/).length >= 2);
+      if (!name || !sn || group || snips[key] === sn) return;
+      const first = !(key in snips); snips[key] = sn; changed = true;
+      const unread = /unread/.test(r.className) || !!r.querySelector(".notification-badge, .msg-conversation-card__unread-count");
+      if (first && !unread) return;                                   // what was already there before: not new
+      const m = sn.match(/^(Vous|You)\s?:\s*/i), them = sn.match(/^([^:]{2,40})\s?:\s*/);
+      const t = m ? sn.slice(m[0].length) : them && nk(them[1]) && nk(name).startsWith(nk(them[1])) ? sn.slice(them[0].length) : sn;
+      const it = { id: "snip-" + (th.match(/thread\/([^/]+)/) || [, name])[1].slice(-30) + "-" + t.slice(0, 20).replace(/\W/g, ""), n: m ? ME : name, t, at: new Date().toISOString(), thread: th, parts: m ? [{ n: name }] : [] };
+      addLive(it, true).catch(() => {});
+    });
+    if (changed) GM.setValue("snips", JSON.stringify(snips));
+  }, 4000);
 
   let pending = "";
   setInterval(() => {

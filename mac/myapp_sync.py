@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 14
+VERSION = 15
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -769,6 +769,7 @@ def read_app_recordings(state, people):
        The person is in the file name: no guessing. The file moves to Calls Recap/Audio and joins the transcription queue."""
     vm = state.setdefault("vm", {})
     names = {p["id"]: p["name"] for p in people}
+    names.update({c["id"]: c["name"] for c in conns if c["id"] not in names})
     old_dir = os.path.join(RECAP_DIR, "Audio")
     if os.path.isdir(old_dir):                                                 # earlier version put audio there
         os.makedirs(AUDIO_DIR, exist_ok=True)
@@ -1134,9 +1135,31 @@ def process_captures(state, people, conns=()):
         pid = by_slug.get(slug(c.get("u", ""))) or by_name.get(key(c.get("n", "")))
         if not pid and c.get("kind") == "thread":
             pid = c_slug.get(slug(c.get("u", ""))) or c_name.get(key(c.get("n", "")))
+        if c.get("kind") == "live":
+            # messages your LinkedIn tab received (or the first line in the conversation list): filed at once as events
+            lev = state.setdefault("live_events", [])
+            have = {e["id"] for e in lev}
+            for it in c.get("items") or []:
+                q = by_slug.get(slug(it.get("u", ""))) or by_name.get(key(it.get("n", ""))) or c_slug.get(slug(it.get("u", ""))) or c_name.get(key(it.get("n", "")))
+                if not q or not it.get("t"): continue
+                i = "live-" + re.sub(r"[^A-Za-z0-9]", "", str(it.get("id", "")))[-40:]
+                if i in have: continue
+                have.add(i)
+                lev.append({"id": i, "person": q, "type": "message_sent" if it.get("type") == "message_sent" else "message_received", "at": it.get("at") or iso(datetime.now(timezone.utc)),
+                            "channel": "linkedin", "text": it["t"][:5000], **({"thread_url": it["thread"]} if it.get("thread") else {}), **({"partial": True} if it.get("partial") else {}), "live": True})
+            state["live_at"] = iso(datetime.now(timezone.utc))
+            cut = iso(datetime.now(timezone.utc) - timedelta(days=120))
+            state["live_events"] = [e for e in lev if e["at"] >= cut][-3000:]
+            if not DRY:
+                gh(f["path"], "DELETE", {"message": "Live messages filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            continue
         if c.get("kind") == "ping":
             if c.get("status") == "same": done_names.append(("same", c.get("n", "")[:40], True))
             elif c.get("status") == "not_tracked": done_names.append(("not_tracked", "", False))
+            elif str(c.get("status", "")).startswith("debug_live"):
+                log("live in Safari:", c.get("status"))
+                if not ("nomsg" in c["status"] and "_ok" in (state.get("live_status") or "")) and not ("_seen" in c["status"] and "_ok" in (state.get("live_status") or "")):
+                    state["live_status"] = c["status"][6:] + " " + c.get("at", "")[11:16]
             elif str(c.get("status", "")).startswith("debug_"): log("capture problem in Safari:", c.get("status"))
             if not DRY:
                 gh(f["path"], "DELETE", {"message": "Ping read", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
@@ -1258,6 +1281,9 @@ def main():
         sources["captures"] = process_captures(state, people, conns)
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
+    events += state.get("live_events", [])
+    ls = state.get("live_status") or ""
+    sources["live"] = (f"ok ({ls})" if "_ok" in ls else ls or "waiting for the LinkedIn tab in Safari") + (f" · last message {state['live_at'][11:16]} UTC" if state.get("live_at") else "")
     try:
         sources["profiles"] = enrich_profiles(state)
     except Exception as e:
