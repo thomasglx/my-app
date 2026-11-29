@@ -276,8 +276,6 @@ const Networking = (() => {
 
   P.today = () => {
     const t = st.m.today, out = [deviceBar(), line()];
-    const sg = suggs();
-    if (sg.length) out.push(card("Updated from your messages", sg.length, `<div class="hint">MyApp read your messages and updated these on its own. Click Undo if one is wrong.</div>` + more("today-sugg", sg.map(p => suggRow(p, true)), 4)));
     const rep = [...t.copies.map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
@@ -543,12 +541,21 @@ const Networking = (() => {
   /* ---- updates implied by messages (phone, e-mail, call time, people they suggest) */
   const suggs = () => (st.m && st.m.auto) || [];
   const SG_ICON = { phone: "📞", email: "✉️", note: "📝", call: "📅", referral: "👤" };
+  // Phone and e-mail at the top of the card: typed by you, or taken from their messages (small ✕ if that one is wrong)
+  function contactLine(p) {
+    const auto = suggs().filter(x => x.pid === p.id && ["phone", "email"].includes(x.kind));
+    const fromMsg = v => { const a = auto.find(x => x.value === v); return a ? ` <span class="muted small" title="From their message of ${esc(fmtT(a.at))}">from their message</span> <button class="btn mini ghost" data-sugg-no="${esc(a.id)}" title="Wrong number: remove">✕</button>` : ""; };
+    const bits = [];
+    if (p.phone) bits.push(`📞 <a href="tel:${esc(String(p.phone).replace(/[^\d+]/g, ""))}"><b>${esc(p.phone)}</b></a>${fromMsg(p.phone)}`);
+    if (p.email) bits.push(`✉️ <a href="mailto:${esc(p.email)}"><b>${esc(p.email)}</b></a>${fromMsg(p.email)}`);
+    return bits.length ? `<div class="pmeta pcontact">${bits.join(" &nbsp;·&nbsp; ")}</div>` : "";
+  }
   function suggRow(x, withName) {
     return `<div class="row"><div class="row-main"><div class="row-title">${SG_ICON[x.kind] || ""} ${esc(x.label)}</div>
       <div class="row-sub">${withName ? pname(st.m.P.find(p => p.id === x.pid) || { id: x.pid, name: x.name }) + " · " : ""}${chan(x.channel)} ${fmtT(x.at)} · <span class="muted">“${esc(x.quote.replace(/\s+/g, " ").slice(0, 140))}”</span></div></div>
       <div class="row-side"><button class="btn mini ghost" data-sugg-no="${esc(x.id)}" title="Wrong: cancel this update">Undo</button></div></div>`;
   }
-  function suggDone(id) { setOv("sugg_done", id, nowIso(), "update undone"); toast("Undone", true); }
+  function suggDone(id) { setOv("sugg_done", id, nowIso(), "update undone"); toast("Removed", true); }
   function suggApply(id) {
     const x = suggs().find(s => s.id === id); if (!x) return;
     const p = st.m.P.find(q => q.id === x.pid), T = nowIso();
@@ -766,13 +773,13 @@ const Networking = (() => {
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
       <div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title)}${p.firm ? " · " + esc(p.firm) : ""}</div>
       <div class="pstage">${esc(p.st.label)}${p.st.due ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${p.st.paused ? " · paused" : ""}</div>
+      ${contactLine(p)}
       <div class="pmeta">Best channel: <b>${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</b>${p.st.lastContactAt ? ` · last contact ${fmt(p.st.lastContactAt)}` : ""}${p.introduced_by ? ` · referred by ${esc(p.introduced_by)}` : ""}</div>
       <div class="pbtns"><a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>
         <button class="btn mini" data-pact="replied">They replied</button><button class="btn mini" data-pact="logged">Log contact</button>
         ${recBtn(p)}<button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
         ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
       <div id="pact-box"></div>
-      ${(() => { const sg = suggs().filter(x => x.pid === p.id); return sg.length ? `<div class="psec">Updated from their messages <span class="psrc">${sg.length}</span></div>${sg.map(x => suggRow(x, false)).join("")}` : ""; })()}
       ${recapSection(p)}
       ${threadSection(p)}
       ${profileView(p)}
