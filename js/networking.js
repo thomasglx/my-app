@@ -864,8 +864,8 @@ const Networking = (() => {
   function syncMissingHtml() {
     const miss = (st.syncMissing || []).map(e => person(e.person)).filter(p => p && ["pending", "withdraw"].includes(p.st.stage));
     if (!miss.length) return "";
-    return `<div class="addp-hint" style="margin-top:10px"><b>Not found in your paste (${miss.length})</b>: still pending in MyApp. If LinkedIn really shows them gone, mark them withdrawn; if your paste was cut short, scroll to the bottom of the Sent page and sync again.</div>
-      <div class="small">${miss.map(p => `<label style="display:block"><input type="checkbox" data-syncw="${p.id}" checked> ${esc(p.name)} <span class="muted">· ${esc(p.firm || "")} · sent ${fmt((p.st.s.req || {}).at)}</span></label>`).join("")}</div>
+    return `<div class="addp-hint" style="margin-top:10px"><b>Not found in your paste (${miss.length})</b>: LinkedIn's Sent page doesn't always list every pending request, so they stay pending in MyApp. Only tick someone after opening their profile and seeing <b>Connect</b> instead of <b>Pending</b>.</div>
+      <div class="small">${miss.map(p => `<label style="display:block"><input type="checkbox" data-syncw="${p.id}"> ${esc(p.name)} <span class="muted">· ${esc(p.firm || "")} · sent ${fmt((p.st.s.req || {}).at)}</span></label>`).join("")}</div>
       <div class="comp-btns"><span class="grow"></span><button class="btn mini" data-syncclear="1">Dismiss</button><button class="btn mini primary" data-syncwithdraw="1">Mark ticked as withdrawn</button></div>`;
   }
   function onSubmit(e) {
