@@ -7,8 +7,8 @@
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
         PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OUTBOX = "state/networking_outbox.json";
-  const PAGES = [["today", "Today"], ["requests", "Connection requests"], ["replies", "Replies"], ["cold", "Cold messages"],
-                 ["calls", "Calls"], ["advice", "Call advice"], ["network", "Network"],
+  const PAGES = [["today", "Today"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
+                 ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
   const KIND = { first: "first_message", followup: "followup", reply: "reply", thanks: "thanks", keep_warm: "keep_warm" };
   const st = { base: null, ov: {}, inbox: null, prompts: null, profiles: null, offers: null, m: null, page: "today", q: "",
@@ -404,6 +404,15 @@ const Networking = (() => {
         <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`),
       ...t.thanks.map(p => msgRow(p, "thanks", esc(p.st.info)))];
     out.push(card("Calls & thank-yous", calls.length, calls.join("") || empty("No call today.")));
+    // Cold messages for today: follow-ups due first, then new connections, then old connections; the first ones fit in your daily limit
+    const left = st.m.counters.msgLeft, T = todayIso();
+    const cold = [...t.followups.map(p => msgRow(p, "followup", esc(p.st.info))), ...t.first.map(p => msgRow(p, "first", esc(p.st.info))),
+                  ...t.dormant.map(p => msgRow(p, "first", esc(p.st.info)))];
+    const warm = t.keepWarm.map(p => msgRow(p, "keep_warm", esc(p.st.info)));
+    out.push(card("Cold messages for today", Math.min(cold.length, left),
+      (left ? "" : `<div class="hint">Daily limit reached (${st.m.S.messagesDayMax}). The rest waits for tomorrow.</div>`) +
+      (cold.length ? cold.slice(0, left).join("") + (cold.length > left ? more("today-cold-over", cold.slice(left), 0) : "") : empty("No cold message due today."))));
+    if (warm.length) out.push(card("Keep in touch", warm.length, more("today-warm", warm, 3)));
     const pr = promises();
     if (pr.length) out.push(todoCard("today-prom", pr));
     return out.join("");
@@ -507,7 +516,7 @@ const Networking = (() => {
       card("Upcoming", up.length, Object.entries(days).map(([d, ps]) => `<div class="day-bubble"><div class="day-h">${esc(dayLabel(d))}<span>${ps.length} call${ps.length > 1 ? "s" : ""}</span></div>${ps.map(callCard).join("")}</div>`).join("") || empty("No call booked.")) +
       (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
       card("Thank-yous to send", th.length, th.map(p => msgRow(p, "thanks", esc(p.st.info) + (p.st.due > T ? ` · send ${fmt(p.st.due)}` : ""))).join("") || empty("None.")) +
-      (pr.length ? todoCard("calls-prom", pr) : "") +
+
       `</div><div class="net-col">` +
       card("Calls done", done.length, more("calls-done", done.map(p => {
         const recap = recapsOf(p)[0], keys = recap ? recapKeys(recap.text).slice(0, 1) : [];
@@ -1131,12 +1140,14 @@ const Networking = (() => {
   // ------------------------------------------------------------ render
   function badges() {
     const t = st.m.today;
-    const n = { today: t.replies.length + t.callLog.length + t.copies.length + t.interviews.filter(x => !x.at).length,
+    const n = { today: t.replies.length + t.callLog.length + t.copies.length + t.interviews.filter(x => !x.at).length
+                  + Math.min(t.followups.length + t.first.length + t.dormant.length, st.m.counters.msgLeft),
                 requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length,
                 cold: t.first.length + t.followups.length + t.keepWarm.length,
                 calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length,
                 retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
     Object.entries(n).forEach(([k, v]) => { const el = $("nb-" + k); if (el) el.textContent = v || ""; });
+    const nr = $("nav-retrieve"); if (nr && st.profiles) nr.hidden = !n.retrieve;   // temporary tab: gone once every profile is filled
   }
   /* Profile capture queue: who still needs a LinkedIn profile, most urgent first (Claude drafts nothing without one).
      You open each profile yourself (a normal human visit) and click → MyApp; no automation on LinkedIn. */
