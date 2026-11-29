@@ -6,7 +6,7 @@
    - state/networking_profiles.json    LinkedIn profile text pasted per person */
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
-        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json";
+        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json";
   const PAGES = [["today", "Today"], ["requests", "Connection requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "Network"],
                  ["interview", "Interview questions"], ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
@@ -34,6 +34,7 @@ const Networking = (() => {
     if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {} }); return model(); }
     st.loadedAt = Date.now();
     const [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
+    GH.readJson(THREADS).then(x => { st.threads = x || {}; }).catch(() => { st.threads = {}; });
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
@@ -537,6 +538,11 @@ const Networking = (() => {
   // one short line: up to the first ";" / " : " if that is long enough, then cut at ~95 characters on a word
   const short = (t, n = 95) => { let x = String(t).split(/ ; | — /)[0]; if (x.length > n) x = x.slice(0, n).replace(/\s+\S*$/, "") + "…"; return x; };
   const recapsOf = p => p.evs.filter(e => e.type === "note" && e.kind === "recap").slice().reverse();
+  function threadSection(p) {
+    const t = (st.threads || {})[p.id]; if (!t || !t.text) return "";
+    return `<div class="psec">LinkedIn conversation <span class="psrc">seen ${esc(fmtT(t.at))}</span></div>
+      <details class="tl-doc"><summary>Show the conversation${t.thread ? ` · <a href="${esc(t.thread)}" target="_blank" rel="noopener">open on LinkedIn ↗</a>` : ""}</summary><div class="tl-t" style="white-space:pre-wrap">${esc(t.text.slice(-6000))}</div></details>`;
+  }
   function recapSection(p) {
     const rs = recapsOf(p);
     if (!rs.length) return p.st.s.callDone ? `<div class="psec" id="p-recaps">Call recaps</div><div class="pb-empty">No recap yet for the call of ${fmt(p.st.s.callDone.at)}. Record your next call with <b>● Record call</b>, or add one with Note → "This is a call recap".</div>` : "";
@@ -736,6 +742,7 @@ const Networking = (() => {
         ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
       <div id="pact-box"></div>
       ${recapSection(p)}
+      ${threadSection(p)}
       ${profileView(p)}
       <div class="psec">History</div><div class="timeline">${tl || empty("Nothing yet.")}</div>
       ${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}

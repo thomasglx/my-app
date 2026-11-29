@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 4
+VERSION = 5
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -749,14 +749,20 @@ def process_captures(state, people):
     by_name = {key(p["name"]): p["id"] for p in people if key(p["name"])}
     cur = gh("state/networking_profiles.json") or {}
     profiles = json.loads(base64.b64decode(cur["content"]).decode()) if cur.get("content") else {}
-    saved = 0
+    curt = gh("state/networking_threads.json") or {}
+    threads = json.loads(base64.b64decode(curt["content"]).decode()) if curt.get("content") else {}
+    saved = conv = 0
     for f in files:
         try:
             c = json.loads(gh_bytes(f["path"]).decode("utf-8"))
         except Exception:
             c = {}
         pid = by_slug.get(slug(c.get("u", ""))) or by_name.get(key(c.get("n", "")))
-        if pid and c.get("t"):
+        if pid and c.get("t") and c.get("kind") == "thread":
+            if c.get("at", "") >= (threads.get(pid) or {}).get("at", ""):
+                threads[pid] = {"text": c["t"][-20000:], "at": c.get("at"), "thread": c.get("thread", ""), "name": c.get("n", "")}
+                conv += 1
+        elif pid and c.get("t"):
             profiles[pid] = {"text": c["t"][:15000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",
                              "tried": (profiles.get(pid) or {}).get("tried", [])}
             saved += 1
@@ -767,8 +773,14 @@ def process_captures(state, people):
                 "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
         if cur.get("sha"): body["sha"] = cur["sha"]
         gh("state/networking_profiles.json", "PUT", body)
+    if conv and not DRY:
+        body = {"message": f"Conversations: {conv} captured in Safari", "content": base64.b64encode(json.dumps(threads, ensure_ascii=False, indent=1).encode()).decode(),
+                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+        if curt.get("sha"): body["sha"] = curt["sha"]
+        gh("state/networking_threads.json", "PUT", body)
     state["captured_total"] = state.get("captured_total", 0) + saved
-    return f"ok ({saved} filed, {state['captured_total']} in total)"
+    state["threads_total"] = state.get("threads_total", 0) + conv
+    return f"ok ({saved} profiles, {conv} conversations filed; {state['captured_total']} / {state['threads_total']} in total)"
 
 
 def notify(title, text):

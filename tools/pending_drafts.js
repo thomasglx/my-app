@@ -10,7 +10,7 @@ eval(fs.readFileSync(path.join(__dirname, "../js/net-engine.js"), "utf8") + ";gl
 const rd = (f, d = {}) => { try { return JSON.parse(fs.readFileSync(path.join(repo, f), "utf8")); } catch { return d; } };
 const base = rd("export/networking.json"), ov = rd("state/networking_overrides.json"), offers = rd("export/offers.json");
 const inbox = rd("state/networking_inbox_mac.json", null), drafts = rd("state/networking_drafts.json", { drafts: {} }).drafts || {};
-const profiles = rd("state/networking_profiles.json");
+const profiles = rd("state/networking_profiles.json"), threads = rd("state/networking_threads.json");
 const prompts = rd("state/networking_prompts.json", { prompts: [] }).prompts;
 const m = NetEngine.build(base, ov, offers, today, inbox);
 const t = m.today;
@@ -38,6 +38,8 @@ for (const p of wanted) {
     profile_source: (profiles[p.id] || {}).source || "",
     in_common: profileHooks(p),
     conversation: conv,
+    // the LinkedIn conversation as Thomas last saw it in Safari (page text: names, times and every message, oldest first)
+    linkedin_thread: (threads[p.id] || {}).text ? { captured_at: threads[p.id].at, text: threads[p.id].text.slice(-8000) } : null,
   });
   if (out.length >= max) break;
 }

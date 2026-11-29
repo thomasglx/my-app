@@ -1,12 +1,12 @@
 // ==UserScript==
-// @name         MyApp – capture LinkedIn profiles
-// @description  Saves the LinkedIn profile you are looking at to MyApp (your private MyOffers repo). It only reads the page you opened: no clicks, no extra requests to LinkedIn.
-// @match        https://www.linkedin.com/in/*
+// @name         MyApp – capture LinkedIn profiles and conversations
+// @description  Saves the LinkedIn profile or the conversation you are looking at to MyApp (your private MyOffers repo). Conversations only with people you track in MyApp. It only reads the page you opened: no clicks, no extra requests to LinkedIn.
+// @match        https://www.linkedin.com/*
 // @grant        GM.xmlHttpRequest
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      3
+// @version      4
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -69,6 +69,45 @@
     await new Promise(r => setTimeout(r, 1500));
     capture(true);
   }
+
+  /* ---- Conversations (linkedin.com/messaging/thread/…): only the open conversation pane, and only with someone tracked in MyApp.
+     Friends and anyone not tracked are never sent anywhere. */
+  const nk = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]+/g, " ").trim();
+  let tracked = null;
+  async function trackedPeople() {
+    if (tracked) return tracked;
+    const c = JSON.parse(await GM.getValue("tracked", "{}") || "{}");
+    if (c.at && Date.now() - c.at < 12 * 3600e3) return (tracked = c);
+    const t = await token(); if (!t) return null;
+    const raw = await new Promise(res => GM.xmlHttpRequest({ method: "GET", url: `https://api.github.com/repos/${REPO}/contents/export/networking.json`,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github.raw" }, onload: r => res(r.status === 200 ? r.responseText : ""), onerror: () => res("") }));
+    if (!raw) return null;
+    const ppl = JSON.parse(raw).people || [];
+    tracked = { at: Date.now(), names: ppl.map(p => nk(p.name)).filter(Boolean), slugs: ppl.map(p => slug(p.linkedin || "")).filter(Boolean) };
+    GM.setValue("tracked", JSON.stringify(tracked));
+    return tracked;
+  }
+  let lastThread = "", lastThreadLen = 0;
+  async function captureThread() {
+    const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1]; if (!th) return;
+    const pane = document.querySelector(".msg-convo-wrapper, .msg-thread, .scaffold-layout__detail"); if (!pane) return;
+    const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
+    const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile");
+    const name = (head && head.innerText || "").split("\n")[0].trim();
+    const text = (pane.innerText || "").slice(-20000);
+    if (text.length < 80 || (th === lastThread && text.length < lastThreadLen + 40)) return;
+    const tp = await trackedPeople(); if (!tp) return;
+    const sl = slug(link);
+    if (!(sl && tp.slugs.includes(sl)) && !(name && tp.names.includes(nk(name)))) return;   // not someone you network with: nothing leaves Safari
+    lastThread = th; lastThreadLen = text.length;
+    const t = await token(); if (!t) return;
+    const body = JSON.stringify({ u: link.split("?")[0], n: name, t: text, thread: location.href.split("?")[0], at: new Date().toISOString(), kind: "thread" });
+    GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      data: JSON.stringify({ message: "Conversation: " + name, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      onload: r => { if (r.status === 401) GM.setValue("token", ""); } });
+  }
+  setInterval(() => { if (location.pathname.startsWith("/messaging/thread/")) captureThread(); }, 7000);
 
   let pending = "";
   setInterval(() => {
