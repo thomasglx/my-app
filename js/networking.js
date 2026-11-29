@@ -312,7 +312,7 @@ const Networking = (() => {
       card("Someone else", null, `<button class="btn mini ${st.open === "firm:" ? "" : "primary"}" data-open="firm:">${st.open === "firm:" ? "Close" : "Add a request"}</button>${st.open === "firm:" ? addForm(null) : ""}`) +
       `</div><div class="net-col">` +
       card("Referred in calls", t.referred.length, t.referred.map(p => prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button>`)).join("") || empty("None.")) +
-      card("Sync with LinkedIn", null, `<form id="sent-sync" class="addp"><div class="addp-hint">LinkedIn → My Network → Manage → <b>Sent</b>: select the whole page (Cmd+A), copy, paste here. Scroll to the very bottom first so every request loads. New ones are added; missing ones are listed for you to confirm.</div>
+      card("Sync with LinkedIn", null, `<form id="sent-sync" class="addp"><div class="addp-hint">LinkedIn → My Network → Manage → <b>Sent</b>: select the whole page (Cmd+A), copy, paste here. Scroll to the very bottom first so every request loads. New ones are added; missing ones are listed for you to confirm. You can also paste the <b>Connections</b> page: new connections are marked accepted.</div>
         <textarea name="text" rows="3" placeholder="Paste the Sent invitations page"></textarea><div class="comp-btns"><span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (st.ov.sent_sync_at ? "Last sync " + fmtT(st.ov.sent_sync_at) : "Never synced")}</span><span class="grow"></span><button class="btn mini primary">Sync</button></div></form>${syncMissingHtml()}`) +
       card("Withdraw (3+ weeks)", st.m.P.filter(p => p.st.stage === "withdraw").length, st.m.P.filter(p => p.st.stage === "withdraw").map(p => prow(p, esc(p.st.info), `<button class="btn mini" data-act="withdrawn" data-pid="${esc(p.id)}">Withdrawn ✓</button>`)).join("") || empty("None.")) +
       `</div></div>`;
@@ -907,7 +907,14 @@ const Networking = (() => {
       st.ov.advice = [...(st.ov.advice || []), a]; render(); return save(OVR, d => ({ ...d, advice: [...(d.advice || []), a] }), "advice");
     }
     if (f.id === "sent-sync") {
-      const r = NetEngine.syncSent(st.m, new FormData(f).get("text"), todayIso(), nowIso(), uid);
+      const txt = new FormData(f).get("text");
+      if (/Connected on \w+ \d/i.test(txt)) {
+        const c = NetEngine.syncConnections(st.m, txt, uid); if (!c) return toast("Couldn't read the page.");
+        st.syncResult = `✓ ${c.list.length} connections read · ${c.events.length} marked accepted`; toast(st.syncResult.slice(2), true);
+        if (c.events.length) addEvents(c.events, "accepted from Connections page"); else render();
+        f.reset(); return;
+      }
+      const r = NetEngine.syncSent(st.m, txt, todayIso(), nowIso(), uid);
       if (!r) return toast("Couldn't read the page. Copy the whole Sent page and paste it again.");
       // Never withdraw automatically: a partial paste would wrongly close live requests. List them for confirmation.
       st.syncMissing = r.events.filter(e => e.type === "withdrawn");

@@ -267,6 +267,22 @@ const NetEngine = (() => {
     });
     return out;
   }
+  /* LinkedIn → My Network → Connections page, pasted: "Name / headline / Connected on November 28, 2026".
+     Known people whose request is still open get an "accepted" event on that date; strangers are ignored. */
+  function syncConnections(model, text, uid) {
+    const L = String(text || "").split(/\r?\n/).map(x => x.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim()).filter(Boolean);
+    const M = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+    const list = [];
+    L.forEach((l, i) => {
+      const m = l.match(/^Connected on (\w+) (\d{1,2}), (\d{4})$/i); if (!m || i < 2 || !M[m[1].toLowerCase()]) return;
+      list.push({ name: cleanName(L[i - 2]), at: `${m[3]}-${String(M[m[1].toLowerCase()]).padStart(2, "0")}-${m[2].padStart(2, "0")}T12:00:00.000Z` });
+    });
+    if (!list.length) return null;
+    const byName = new Map(model.P.map(p => [nameKey(cleanName(p.name)), p]));
+    const events = [];
+    list.forEach(x => { const p = byName.get(nameKey(x.name)); if (p && p.st.s.req && !p.st.s.acc) events.push({ id: uid(), person: p.id, type: "accepted", at: x.at, source: "sync", channel: "linkedin" }); });
+    return { list, events };
+  }
   function syncSent(model, text, today, nowIso, uid) {
     const list = parseSent(text);
     if (!list.length) return null;
@@ -462,5 +478,5 @@ const NetEngine = (() => {
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
   return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
-           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
+           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();
