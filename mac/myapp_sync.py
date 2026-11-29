@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 11
+VERSION = 12
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -86,7 +86,7 @@ def eid(*parts): return "mac-" + hashlib.sha1("|".join(map(str, parts)).encode()
 
 
 # ------------------------------------------------------------------ GitHub
-def gh(path, method="GET", body=None, raw=False):
+def gh(path, method="GET", body=None, raw=False, text=False):
     req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/contents/{path}", method=method,
                                  data=json.dumps(body).encode() if body else None)
     req.add_header("Authorization", "Bearer " + secret("myapp-github"))
@@ -95,6 +95,7 @@ def gh(path, method="GET", body=None, raw=False):
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             data = r.read()
+            if text: return data.decode("utf-8")
             return json.loads(data) if data else {}
     except urllib.error.HTTPError as e:
         if e.code == 404: return None
@@ -275,6 +276,106 @@ def parse_linkedin_mail(raw, m):
         if pid: evs.append({"id": eid("acc", mid), "person": pid, "type": "accepted", "at": iso(at), "channel": "linkedin"})
         else: unmatched.append({"channel": "linkedin-accept", "who": (name or first)[:40], "at": iso(at)})
     return evs, unmatched
+
+
+# ------------------------------------------------------------------ MyOffers, live: recruiter e-mails change the offer's status within 2 minutes
+LIVE_QUERY = ("newer_than:3d -from:jobalerts-noreply@linkedin.com -from:me (subject:application OR "
+              "subject:candidature OR subject:applying OR subject:interview OR subject:entretien OR subject:hirevue "
+              "OR subject:assessment OR subject:test OR subject:offer OR subject:invitation OR subject:convocation "
+              "OR subject:postule OR subject:candidate OR from:myworkday.com OR from:greenhouse.io OR from:lever.co "
+              "OR from:smartrecruiters.com OR from:hirevue.com OR from:successfactors.com OR from:taleo.net "
+              "OR from:icims.com OR from:jobs-noreply@linkedin.com)")   # same as the MyOffers bot, last 3 days
+
+
+def offers_rules(state):
+    """The MyOffers bot's own rules (bot/status.py…), downloaded from your repo, so both give the same answer."""
+    base = os.path.join(DIR, "offers_rules", "bot")
+    if state.get("rules_next", "") < iso(datetime.now(timezone.utc)) or not os.path.exists(os.path.join(base, "status.py")):
+        os.makedirs(base, exist_ok=True)
+        for f in ("__init__.py", "filters.py", "priority.py", "status.py"):
+            txt = gh(f"bot/{f}", raw=True, text=True)
+            if txt is None: raise RuntimeError(f"cannot read bot/{f}")
+            open(os.path.join(base, f), "w", encoding="utf-8").write(txt)
+        state["rules_next"] = iso(datetime.now(timezone.utc) + timedelta(hours=6))
+        for k in [k for k in sys.modules if k == "bot" or k.startswith("bot.")]: del sys.modules[k]
+    root = os.path.dirname(base)
+    if root not in sys.path: sys.path.insert(0, root)
+    import importlib
+    return importlib.import_module("bot.status"), importlib.import_module("bot.filters")
+
+
+def html_text(msg):
+    plain, html = mail_text(msg)
+    t = plain or re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style).*?</\1>", "", html))
+    return " ".join(t.split())
+
+
+def live_offers(state):
+    if state.get("live_next", "") > iso(datetime.now(timezone.utc)): return state.get("live_status", "ok")
+    state["live_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=2))
+    st_mod, flt = offers_rules(state)
+    pw, user = secret("myapp-gmail"), os.environ.get("MYAPP_GMAIL_USER") or secret("myapp-gmail-user")
+    if not pw or not user: raise RuntimeError("Gmail missing in the Keychain")
+    known = set((gh("state/mail_events.json", raw=True) or {}).keys())
+    cur = gh("state/offers_live.json") or {}
+    live = json.loads(base64.b64decode(cur["content"]).decode()) if cur.get("content") else {}
+    live.setdefault("events", {}); live.setdefault("status", {}); live.setdefault("actions", [])
+    imap = imaplib.IMAP4_SSL("imap.gmail.com"); imap.login(user, pw)
+    typ, boxes = imap.list()
+    allbox = next((re.search(r'"([^"]+)"$|(\S+)$', b.decode()).group(1) or "" for b in boxes or [] if b and b"\\All" in b), None)
+    imap.select(f'"{allbox}"' if allbox else "INBOX", readonly=True)
+    typ, data = imap.uid("search", None, "X-GM-RAW", f'"{LIVE_QUERY}"')
+    new = []
+    for uid in (data[0].split() if data and data[0] else [])[-80:]:
+        typ, d = imap.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+        mid = (email.message_from_bytes(d[0][1]).get("Message-ID") or f"uid:{uid.decode()}").strip()
+        if mid in known or mid in live["events"]: continue
+        typ, d = imap.uid("fetch", uid, "(BODY.PEEK[])")
+        msg = email.message_from_bytes(d[0][1])
+        subj = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["Subject"] or ""))
+        frm = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["From"] or ""))
+        body = html_text(msg)[:4000]
+        kind = st_mod.classify_email(subj, body)
+        name, comp_subj, dom = st_mod.email_company_hint(frm, subj)
+        ev = {"date": st_mod.parse_date(msg.get("Date", "")), "subject": subj[:200], "sender_name": name[:80], "company_from_subject": comp_subj[:60],
+              "domain": dom, "kind": kind, "body": body[:1500] if kind else ""}
+        live["events"][mid] = ev
+        if kind: new.append((mid, ev))
+    imap.logout()
+    if not new and cur.get("content"):
+        state["live_status"] = "ok"; return "ok"
+    exp = gh("export/offers.json", raw=True) or {}
+    offers = {o["offer_id"]: o for o in exp.get("offers", [])}
+    by_company = {}
+    for o in offers.values(): by_company.setdefault(flt.company_key(o["company"]), []).append(o)
+    told = []
+    for mid, ev in new:
+        oid, confident = st_mod.match_email(ev, by_company)
+        if not oid or not confident: continue
+        o, kind = offers.get(oid, {}), ev["kind"]
+        prev = live["status"].get(oid, {}).get("status") or o.get("status", "apply")
+        if st_mod.RANK.get(kind, 0) >= st_mod.RANK.get(prev, 0) and kind != prev:
+            live["status"][oid] = {"status": kind, "at": ev["date"], "evidence": f"{kind.replace('_', ' ').capitalize()} e-mail: {ev['subject'][:90]}"}
+            told.append(f"{o.get('company', '?')}: {kind.replace('_', ' ')}")
+        a = st_mod.action_of(ev)
+        if a:
+            import hashlib
+            live["actions"].append({"action_id": hashlib.sha1(mid.encode()).hexdigest()[:12], "offer_id": oid, "type": a[0], "label": a[1],
+                                    "company": o.get("company", ""), "title": o.get("title", ""), "received_at": ev["date"],
+                                    "deadline": st_mod.find_deadline(f"{ev['subject']} {ev.get('body', '')}", ev["date"]),
+                                    "email_subject": ev["subject"][:150], "email_url": st_mod.gmail_link(mid), "done": False, "live": True})
+            told.append(f"{o.get('company', '?')}: {a[1]}")
+    cutoff = iso(datetime.now(timezone.utc) - timedelta(days=10))
+    live["events"] = {k: v for k, v in live["events"].items() if v.get("date", "") >= cutoff[:10]}
+    live["at"] = iso(datetime.now(timezone.utc))
+    if not DRY:
+        body = {"message": "MyOffers live: " + (", ".join(told)[:80] or "e-mails read"), "content": base64.b64encode(json.dumps(live, ensure_ascii=False, indent=1).encode()).decode(),
+                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+        if cur.get("sha"): body["sha"] = cur["sha"]
+        gh("state/offers_live.json", "PUT", body)
+    for t in told[:3]: notify("MyOffers", t)
+    state["live_status"] = f"ok ({len(told)} updates)" if told else "ok"
+    return state["live_status"]
 
 
 # ------------------------------------------------------------------ e-mails with the people you track (Gmail by IMAP, Outlook through Apple Mail)
@@ -1039,6 +1140,10 @@ def main():
         sources["recaps"] = fetch_recaps(state)
     except Exception as e:
         sources["recaps"] = "error: " + str(e)[:120]; log("recaps failed:", repr(e))
+    try:
+        sources["offers_live"] = live_offers(state)
+    except Exception as e:
+        sources["offers_live"] = "error: " + str(e)[:120]; log("offers live failed:", repr(e))
     try:
         sources["outbox"] = process_outbox(state)
     except Exception as e:

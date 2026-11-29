@@ -31,7 +31,8 @@ const Offers = (() => {
   async function load() {
     const injected = window.__MYAPP_PREVIEW__; // local preview only, never in the published app
     if (injected) { state.exp = injected.exp; state.overrides = injected.overrides || {}; return; }
-    const [exp, ov] = await Promise.all([GH.readJson(EXPORT), GH.readJson(OVERRIDES)]);
+    const [exp, ov, live] = await Promise.all([GH.readJson(EXPORT), GH.readJson(OVERRIDES), GH.readJson("state/offers_live.json").catch(() => null)]);
+    state.live = live || {};
     if (!exp) throw new Error("export/offers.json not found in MyOffers yet.");
     if ((exp.schema_version || 1) < 3) console.warn("MyOffers export is an older version: priorities are estimated, no actions.");
     state.exp = exp; state.overrides = ov || {};
@@ -42,7 +43,13 @@ const Offers = (() => {
     const ov = state.overrides[o.offer_id] || {};
     const nm = (state.overrides._names || {})[o.offer_id] || {};
     const v = { ...o, company: nm.company || o.company, title: nm.title || o.title, pending: false };
-    if (ov.status && ov.set_at && ov.set_at > (state.exp.generated_at || "") && ov.status !== o.status) {
+    // recruiter e-mails read by your Mac in the last minutes (before the next full run)
+    const lv = ((state.live || {}).status || {})[o.offer_id];
+    const RANK = { apply: 0, closed: 0, not_applicable: 0, applied: 1, online_test: 2, interview: 3, rejected: 4, offer: 5 };
+    if (lv && lv.at > (o.status_at || "") && (RANK[lv.status] ?? 0) >= (RANK[o.status] ?? 0) && lv.status !== o.status && !(ov.set_at && ov.set_at > lv.at)) {
+      Object.assign(v, { status: lv.status, status_source: "gmail", status_at: lv.at.slice(0, 10), status_evidence: lv.evidence });
+    }
+    if (ov.status && ov.set_at && ov.set_at > (state.exp.generated_at || "") && ov.status !== o.status && !(lv && lv.at > ov.set_at)) {
       Object.assign(v, { status: ov.status, status_source: "manual", status_at: ov.set_at.slice(0, 10),
                          status_evidence: "Set manually in the app", pending: true });
     }
@@ -210,7 +217,13 @@ const Offers = (() => {
   // ------------------------------------------------------------ actions (test, HireVue, assessment centre, interview, offer)
   function openActions() {
     const done = state.overrides._actions || {};
-    return (state.exp.actions || []).filter(a => !a.done && !(done[a.action_id] || {}).done);
+    const all = [...(state.exp.actions || []), ...((state.live || {}).actions || [])];
+    const seen = new Set(), byKind = new Map();
+    // one card per offer and kind (a reminder = the same test): keep the first, with any deadline found
+    all.filter(a => !a.done && !(done[a.action_id] || {}).done && !seen.has(a.action_id) && seen.add(a.action_id))
+      .sort((a, b) => (a.received_at || "").localeCompare(b.received_at || ""))
+      .forEach(a => { const k = a.offer_id + ":" + a.type, f = byKind.get(k); if (!f) byKind.set(k, { ...a }); else f.deadline = f.deadline || a.deadline; });
+    return [...byKind.values()].sort((a, b) => (a.deadline || "9999").localeCompare(b.deadline || "9999"));
   }
   function renderActions() {
     const acts = openActions();
@@ -267,8 +280,16 @@ const Offers = (() => {
   function bind() {
     $("actions").addEventListener("click", e => {
       const b = e.target.closest("[data-done]"); if (!b) return;
-      const a = (state.exp.actions || []).find(x => x.action_id === b.dataset.done);
-      saveIn("_actions", b.dataset.done, { done: true, set_at: new Date().toISOString() }, `${a ? a.company + " " + a.label : "action"} done`);
+      const all = [...(state.exp.actions || []), ...((state.live || {}).actions || [])];
+      const a = all.find(x => x.action_id === b.dataset.done);
+      // the invitation and its reminders are one card: mark them all done at once
+      const ids = a ? [...new Set(all.filter(x => x.offer_id === a.offer_id && x.type === a.type).map(x => x.action_id))] : [b.dataset.done];
+      const value = { done: true, set_at: new Date().toISOString() };
+      ids.forEach(id => { state.overrides._actions = { ...(state.overrides._actions || {}), [id]: value }; });
+      render();
+      if (window.__MYAPP_PREVIEW__) return;
+      GH.updateJson(OVERRIDES, data => ({ ...data, _actions: { ...(data._actions || {}), ...Object.fromEntries(ids.map(id => [id, value])) } }), `MyApp: ${a ? a.company + " " + a.label : "action"} done`)
+        .then(() => toast("Saved ✓")).catch(err => toast("Not saved: " + err.message, true));
     });
     $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) { state.tab = b.dataset.tab; render(); } });
     $("band-filter").addEventListener("click", e => {
@@ -316,5 +337,13 @@ const Offers = (() => {
   }
 
   const signature = () => state.exp ? `${state.exp.generated_at}|${state.exp.offers.length}|${JSON.stringify(state.overrides).length}` : "";
+  // every minute while MyOffers is on screen: recruiter e-mails your Mac just read (rejection, test, interview…)
+  setInterval(async () => {
+    if (document.hidden || !state.exp || window.__MYAPP_PREVIEW__ || !location.hash.startsWith("#offers") && location.hash) return;
+    try {
+      const live = await GH.readJson("state/offers_live.json");
+      if (live && JSON.stringify(live) !== JSON.stringify(state.live || {})) { state.live = live; render(); }
+    } catch {}
+  }, 60000);
   return { show, render, hasData: () => !!state.exp, signature };
 })();
