@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      2
+// @version      3
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -29,15 +29,18 @@
     return t;
   }
 
-  async function capture() {
+  let lastLen = 0;
+  async function capture(force) {
     const url = location.href.split("?")[0].replace(/\/$/, ""), s = slug(url);
-    if (!s || url === lastUrl || /\/(overlay|recent-activity|details)\//.test(location.pathname)) return;
+    if (!s || (url === lastUrl && !force) || /\/(overlay|recent-activity|details)\//.test(location.pathname)) return;
     lastUrl = url;
     const name = document.title.replace(/^\(\d+\)\s*/, "").split(" | ")[0].trim();
     let text = document.body.innerText || "";
     const i = name ? text.indexOf(name) : -1;
     text = text.slice(i > 0 ? i : 0).slice(0, 15000);
     if (text.length < 300) return;                       // page not loaded (or not a profile)
+    if (force && text.length < lastLen + 400) return;    // nothing new appeared since the last save
+    lastLen = text.length;
     const t = await token(); if (!t) return;
     const body = JSON.stringify({ u: url, n: name, t: text, at: new Date().toISOString(), kind: "profile" });
     const path = `state/captures/${Date.now()}-${s.replace(/[^a-z0-9-]/gi, "").slice(0, 60)}.json`;
@@ -50,9 +53,26 @@
   }
 
   // LinkedIn changes pages without reloading: check the address every 2 s, capture 6 s after a new profile opens
+  // LinkedIn loads the lower sections (Education, Licenses, Languages…) only when you scroll:
+  // save again each time you stop scrolling and more of the profile has appeared.
+  let scrollT = 0;
+  window.addEventListener("scroll", () => { clearTimeout(scrollT); scrollT = setTimeout(() => { if (lastUrl) capture(true); }, 2500); }, { passive: true });
+
+  // Assisted tour only (the window MyApp opened, named "li"): read down the page slowly and irregularly, like a person, then save.
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  async function readDown() {
+    let y = window.scrollY;
+    while (y + window.innerHeight < document.body.scrollHeight - 50) {
+      y += rnd(250, 650); window.scrollTo({ top: y, behavior: "smooth" });
+      await new Promise(r => setTimeout(r, rnd(700, 1800)));
+    }
+    await new Promise(r => setTimeout(r, 1500));
+    capture(true);
+  }
+
   let pending = "";
   setInterval(() => {
     const u = location.href.split("?")[0].replace(/\/$/, "");
-    if (u !== lastUrl && u !== pending && slug(u)) { pending = u; setTimeout(() => { if (location.href.split("?")[0].replace(/\/$/, "") === u) capture(); pending = ""; }, WAIT); }
+    if (u !== lastUrl && u !== pending && slug(u)) { pending = u; lastLen = 0; setTimeout(() => { if (location.href.split("?")[0].replace(/\/$/, "") === u) { capture(); if (window.name === "li") readDown(); } pending = ""; }, WAIT); }
   }, 2000);
 })();
