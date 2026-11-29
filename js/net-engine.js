@@ -57,7 +57,7 @@ const NetEngine = (() => {
       return new Date(y, MON[m[1]], +m[2], 12);
     };
     const flush = () => { if (cur) { const t = cur.lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(); if (t) out.push({ type: cur.type, at: cur.at, text: t }); } cur = null; };
-    const STOP = /^(React with|Maximize compose field|Attach an? |Open GIF|Open Emoji|Send$|Open send options|Seen by|View .+ profile|Status is|Mobile$|•$|\d+[mhd] ago$)/;
+    const STOP = /^(React with|Reply to conversation with|Click or press enter|Maximize compose field|Attach an? |Open GIF|Open Emoji|Send$|Open send options|Seen by|View .+ profile|Status is|Mobile$|•$|\d+[mhd] ago$)/;
     for (const raw of L) {
       const l = raw.replace(/\u00a0/g, " ").trim();
       const dh = /^[A-Za-z]+( \d{1,2}(, \d{4})?)?$/.test(l) && l.length < 20 ? dayOf(l) : null;
@@ -70,8 +70,17 @@ const NetEngine = (() => {
         cur = { type: nameKey(m[1]) === nameKey(me) ? "message_sent" : "message_received", at: d.toISOString(), lines: [], skipHead: true };
         continue;
       }
+      // a message with no "X sent the following message" line above it (LinkedIn groups some): "Name   (He/Him)  10:10 PM"
+      const h2 = dayD && !(cur && cur.skipHead) && l.match(/^(.+?)\s{2,}(?:\([^)]*\)\s+)?(\d{1,2}):(\d{2})\s?([AP]M)?$/i);
+      if (h2 && h2[1].length < 60) {
+        flush();
+        let h = +h2[2] % 12; if ((h2[4] || "").toUpperCase() === "PM") h += 12; if (!h2[4]) h = +h2[2];
+        const d = new Date(dayD); d.setHours(h, +h2[3], 0, 0);
+        cur = { type: nameKey(h2[1]) === nameKey(me) ? "message_sent" : "message_received", at: d.toISOString(), lines: [] };
+        continue;
+      }
       if (!cur) continue;
-      if (STOP.test(l) || /^[\p{Emoji}\d\s]{1,4}$/u.test(l) && l) { if (/^(React with|Maximize compose)/.test(l)) flush(); continue; }
+      if (STOP.test(l) || /^[\p{Emoji}\d\s]{1,4}$/u.test(l) && l) { if (/^(React with|Maximize compose|Reply to conversation with)/.test(l)) flush(); continue; }
       if (cur.skipHead && /\d{1,2}:\d{2}\s*([AP]M)?$/i.test(l)) { cur.skipHead = false; continue; }   // "Name     8:51 AM"
       cur.lines.push(raw.replace(/\s+$/, ""));
     }
