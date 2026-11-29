@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 16
+VERSION = 17
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1202,8 +1202,13 @@ def process_captures(state, people, conns=()):
             same = bool(prev) and abs(len(prev) - len(c.get("t", ""))) < 40 and prev[-300:].strip() == c.get("t", "")[-300:].strip()
             done_names.append(("same" if same else "conversation" if c.get("kind") == "thread" else "profile", c.get("n", "")[:40], bool(pid)))
         if pid and c.get("t") and c.get("kind") == "thread":
-            if c.get("at", "") >= (threads.get(pid) or {}).get("at", ""):
-                threads[pid] = {"text": c["t"][-20000:], "at": c.get("at"), "thread": c.get("thread", ""), "name": c.get("n", "")}
+            prev = threads.get(pid) or {}
+            if c.get("at", "") >= prev.get("at", ""):
+                text = c["t"]
+                # a chat window shows only the last messages: keep the older part saved before (MyApp removes doubles)
+                if prev.get("text") and prev["text"][-300:].strip() not in text and len(text) < len(prev["text"]):
+                    text = prev["text"] + "\n\n" + text
+                threads[pid] = {"text": text[-40000:], "at": c.get("at"), "thread": c.get("thread") or prev.get("thread", ""), "name": c.get("n", "")}
                 conv += 1
         elif pid and c.get("t"):
             profiles[pid] = {"text": c["t"][:15000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",

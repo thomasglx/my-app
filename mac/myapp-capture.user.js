@@ -7,7 +7,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      12
+// @version      13
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -95,46 +95,60 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 12 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 13 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v12: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v13: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
   const said = new Set();
   const diag = (th, reason) => { if (said.has(th + reason)) return; said.add(th + reason); ping("debug_" + reason); };   // why nothing was saved (no name, no text)
-  async function captureThread() {
-    const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1]; if (!th) return;
-    if (th !== lastThread) console.log("[MyApp] conversation open:", th.slice(0, 12));
-    const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main"); if (!pane) return diag(th, "no_pane");
+  const lastLenBy = {};
+  // one conversation pane (the Messaging page, or a chat window opened from a profile) → MyApp, only if the person is in MyApp
+  async function savePane(th, pane, threadUrl) {
     const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
-    const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile");
+    const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile, [class*='bubble-header__title'], [class*='overlay-bubble-header'] a");
     const name = (head && head.innerText || "").split("\n")[0].split(/,| [–—-] /)[0].trim();   // "Daniel Mullarkey, CFA" → "Daniel Mullarkey"
     const full = pane.innerText || "", text = full.slice(-20000);
     if (text.length < 80) return diag(th, "empty_pane");
-    if (th === lastThread && text.length < lastThreadLen + 40) return;
+    if (text.length < (lastLenBy[th] || 0) + 40) return;
     const tp = await trackedPeople(); if (!tp) return diag(th, "no_tracked_list");
-    // Who is it? LinkedIn's messaging links often use internal ids, so also look for a tracked name at the top of the pane
+    // Who is it? LinkedIn's messaging links often use internal ids, so also look for a known name at the top of the pane
     const sl = (slug(link) || "").toLowerCase(), top = " " + nk((head && head.innerText || "") + " " + full.slice(0, 800)) + " ";
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
-    if (!who) { if (th !== lastThread) { lastThread = th; lastThreadLen = 1e9; ping("not_tracked"); } return; }   // not someone you track: no name, no text leaves Safari
-    lastThread = th; lastThreadLen = text.length;
+    if (!who) { if (lastLenBy[th] !== 1e9) { lastLenBy[th] = 1e9; ping("not_tracked"); } return; }   // not someone in MyApp: no name, no text leaves Safari
+    lastLenBy[th] = text.length;
     const seenLen = JSON.parse(await GM.getValue("threadLen", "{}") || "{}");
     if (Math.abs((seenLen[th] || 0) - text.length) < 40) { ping("same", name || who); return; }   // nothing new since the last save
     seenLen[th] = text.length; GM.setValue("threadLen", JSON.stringify(seenLen));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ u: link.split("?")[0], n: name || who, t: text, thread: location.href.split("?")[0], at: new Date().toISOString(), kind: "thread" });
+    const body = JSON.stringify({ u: link.split("?")[0], n: name || who, t: text, thread: threadUrl, at: new Date().toISOString(), kind: "thread" });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Conversation: " + (name || who), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] conversation", name || who, "→ GitHub", r.status, r.status >= 300 ? r.responseText.slice(0, 200) : ""); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] conversation upload failed", e) });
   }
+  async function captureThread() {
+    // 1. the Messaging page
+    const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1];
+    if (th) {
+      if (th !== lastThread) { console.log("[MyApp] conversation open:", th.slice(0, 12)); lastThread = th; }
+      const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main");
+      if (!pane) diag(th, "no_pane"); else await savePane(th, pane, location.href.split("?")[0]);
+    }
+    // 2. chat windows opened anywhere on LinkedIn (e.g. "Message" on a profile), bottom right of the page
+    for (const b of document.querySelectorAll("[class*='msg-overlay-conversation-bubble']")) {
+      if (b.offsetHeight < 160 || !b.querySelector("[class*='msg-s-message-list'], [class*='message-list']")) continue;   // minimised window
+      const h = b.querySelector("[class*='bubble-header__title'], [class*='overlay-bubble-header'] h2, [class*='overlay-bubble-header'] a");
+      const nm = (h && h.innerText || "").split("\n")[0].trim(); if (!nm) continue;
+      await savePane("overlay-" + nk(nm).replace(/ /g, "-"), b, "");
+    }
+  }
   // Status is written to Safari's JavaScript console only (Develop → Show JavaScript Console), never on the page
   const log = (...a) => console.log("[MyApp]", ...a);
   setInterval(async () => {
-    if (!location.pathname.startsWith("/messaging/thread/")) return;
     try { await captureThread(); }
     catch (e) { log("conversation error", e); ping("debug_error_" + String(e && e.message || e).replace(/[^\w .:-]/g, "").slice(0, 60)); }
   }, 7000);
@@ -165,7 +179,7 @@
     if (!items.length) return;
     items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 12 });
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 13 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -180,29 +194,49 @@
   });
   document.dispatchEvent(new CustomEvent("myapp-ready-x9"));   // tells the live script it can hand over what it already saw
   setTimeout(() => document.dispatchEvent(new CustomEvent("myapp-ready-x9")), 3000);
-  // Backup: the conversation list (left column of Messaging), read every 4 s. A new first line = a new message.
-  let snips = null;
+  // New messages from the conversation lists: the Messaging page (left column) and the chat list at the bottom right of
+  // every LinkedIn page. Read every 4 s: name, date, first line. A new first line = a new message.
+  let snips = null, listDiag = "";
+  const DATE = /^(\d{1,2}[:h]\d{2}\s?([AP]M)?|[A-Z][a-zé]{2,4}\.? \d{1,2}|\d{1,2} [a-zé]{3,5}\.?|Today|Yesterday|Aujourd.hui|Hier|Mon|Tue|Wed|Thu|Fri|Sat|Sun|lun\.?|mar\.?|mer\.?|jeu\.?|ven\.?|sam\.?|dim\.?|\d+\s?(m|h|d|w|min|j|sem)\.?|now|maintenant)$/i;
+  const NOISE = /^(Status is|Active now|Mobile$|•$|Sponsored|Sponsorisé|InMail|Unread|Non lu|\d+$|Open the options|Mark as|Star)/i;
+  function cards() {
+    const set = new Set(document.querySelectorAll(".msg-conversation-listitem, .msg-conversations-container__convo-item, .msg-overlay-list-bubble__convo-item, [class*='msg-conversation-card'], [class*='convo-item']"));
+    document.querySelectorAll('a[href*="/messaging/thread/"]').forEach(a => { const li = a.closest("li"); if (li) set.add(li); });
+    // keep the outermost card only
+    return [...set].filter(el => ![...set].some(o => o !== el && o.contains(el)));
+  }
+  function parseCard(r) {
+    const L = (r.innerText || "").split("\n").map(x => x.trim()).filter(Boolean);
+    if (L.length < 2 || L.join(" ").length > 600) return null;
+    const unread = /unread/i.test(r.className) || L.some(l => /^\d+$/.test(l)) || !!r.querySelector("[class*='unread'], .notification-badge");
+    const lines = L.filter(l => !NOISE.test(l));
+    const full = lines[0], di = lines.findIndex((l, i) => i > 0 && DATE.test(l));
+    const rest = (di > 0 ? lines.slice(di + 1) : lines.slice(1)).filter(l => !DATE.test(l));
+    const sn = rest.join(" ").replace(/\s+/g, " ").trim();
+    const a = r.querySelector('a[href*="/messaging/thread/"]');
+    return { full, sn, unread, th: a ? a.href.split("?")[0] : "" };
+  }
   setInterval(async () => {
-    if (!location.pathname.startsWith("/messaging")) return;
     if (!snips) snips = JSON.parse(await GM.getValue("snips", "{}") || "{}");
-    const rows = document.querySelectorAll(".msg-conversation-listitem, .msg-conversations-container__convo-item");
-    let changed = false;
-    rows.forEach(r => {
-      const n = (r.querySelector(".msg-conversation-listitem__participant-names, .msg-conversation-card__participant-names") || {}).innerText || "";
-      const sn = ((r.querySelector(".msg-conversation-card__message-snippet, .msg-conversation-listitem__message-snippet, .msg-conversation-card__message-snippet-body") || {}).innerText || "").replace(/\s+/g, " ").trim();
-      const a = r.querySelector('a[href*="/messaging/thread/"]'), th = a ? a.href.split("?")[0] : "";
-      const full = n.split("\n")[0].trim(), name = full.split(/,| [–—-] /)[0].trim(), key = th || name;
-      const group = / et | and /.test(full) || full.split(",").slice(1).some(x => x.trim().split(/\s+/).length >= 2);
-      if (!name || !sn || group || snips[key] === sn) return;
-      const first = !(key in snips); snips[key] = sn; changed = true;
-      const unread = /unread/.test(r.className) || !!r.querySelector(".notification-badge, .msg-conversation-card__unread-count");
-      if (first && !unread) return;                                   // what was already there before: not new
-      const m = sn.match(/^(Vous|You)\s?:\s*/i), them = sn.match(/^([^:]{2,40})\s?:\s*/);
-      const t = m ? sn.slice(m[0].length) : them && nk(them[1]) && nk(name).startsWith(nk(them[1])) ? sn.slice(them[0].length) : sn;
-      const it = { id: "snip-" + (th.match(/thread\/([^/]+)/) || [, name])[1].slice(-30) + "-" + t.slice(0, 20).replace(/\W/g, ""), n: m ? ME : name, t, at: new Date().toISOString(), thread: th, parts: m ? [{ n: name }] : [] };
+    const list = cards();
+    let changed = false, parsed = 0;
+    list.forEach(r => {
+      const c = parseCard(r); if (!c || !c.full || !c.sn) return;
+      parsed++;
+      const name = c.full.split(/,| [–—-] /)[0].trim(), key = c.th || nk(name);
+      const group = / et | and /.test(c.full) || c.full.split(",").slice(1).some(x => x.trim().split(/\s+/).length >= 2);
+      if (group || snips[key] === c.sn) return;
+      const first = !(key in snips); snips[key] = c.sn; changed = true;
+      if (first && !c.unread) return;                                   // what was already there before: not new
+      const m = c.sn.match(/^(Vous|You)\s?:\s*/i), them = c.sn.match(/^([^:]{2,40})\s?:\s*/);
+      const t = m ? c.sn.slice(m[0].length) : them && nk(name).startsWith(nk(them[1])) ? c.sn.slice(them[0].length) : c.sn;
+      const it = { id: "snip-" + key.replace(/\W/g, "").slice(-30) + "-" + t.slice(0, 20).replace(/\W/g, ""), n: m ? ME : name, t, at: new Date().toISOString(), thread: c.th, parts: m ? [{ n: name }] : [] };
       addLive(it, true).catch(() => {});
     });
     if (changed) GM.setValue("snips", JSON.stringify(snips));
+    // one line per page type in the Mac log, so a change in LinkedIn's page can be spotted and fixed
+    const d = `list_${location.pathname.startsWith("/messaging") ? "msg" : "page"}_${list.length ? (parsed ? "ok" : "unparsed") : "none"}`;
+    if (d !== listDiag && (list.length || location.pathname.startsWith("/messaging"))) { listDiag = d; log(d, list.length, parsed); if (!said.has(d)) { said.add(d); ping("debug_" + d + "_" + list.length + "_" + parsed); } }
   }, 4000);
 
   let pending = "";
