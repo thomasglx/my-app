@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 15
+VERSION = 16
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1049,6 +1049,38 @@ SEND_SCRIPT = """on run argv
 end run"""
 
 
+KEEP_TAB = """
+if application "Safari" is running then
+  tell application "Safari"
+    set found to false
+    repeat with w in windows
+      repeat with t in tabs of w
+        if (URL of t as text) contains "linkedin.com/messaging" then set found to true
+      end repeat
+    end repeat
+    if found then return "open"
+    if (count of windows) = 0 then return "no window"
+    tell window 1 to make new tab at beginning of tabs with properties {URL:"https://www.linkedin.com/messaging/"}
+    return "reopened"
+  end tell
+else
+  return "safari closed"
+end if
+"""
+
+
+def keep_linkedin_tab(state):
+    """Your LinkedIn Messaging tab is what receives messages live. If Safari is open but that tab is gone, open it again
+       (in the background, a normal page visit). Safari is never launched by MyApp. Checked every 5 minutes."""
+    if time.time() - state.get("tab_check", 0) < 300: return state.get("tab_status", "ok")
+    state["tab_check"] = time.time()
+    r = subprocess.run(["/usr/bin/osascript", "-e", KEEP_TAB], capture_output=True, text=True, timeout=30)
+    out = (r.stdout or r.stderr).strip()[:80]
+    if out == "reopened": log("LinkedIn Messaging tab reopened in Safari")
+    state["tab_status"] = "ok" if out in ("open", "reopened") else out or "unknown"
+    return state["tab_status"]
+
+
 def process_outbox(state):
     """iMessages you clicked "Send by iMessage" for in MyApp (state/networking_outbox.json). Sent 20 s after the click,
        so the Cancel button has time to work. The sent message then comes back by itself from Messages' history."""
@@ -1281,9 +1313,12 @@ def main():
         sources["captures"] = process_captures(state, people, conns)
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
+    if not DRY:
+        try: state["tab_status"] = keep_linkedin_tab(state)
+        except Exception as e: state["tab_status"] = "error: " + str(e)[:80]
     events += state.get("live_events", [])
     ls = state.get("live_status") or ""
-    sources["live"] = (f"ok ({ls})" if "_ok" in ls else ls or "waiting for the LinkedIn tab in Safari") + (f" · last message {state['live_at'][11:16]} UTC" if state.get("live_at") else "")
+    sources["live"] = ("Safari closed: no live LinkedIn" if state.get("tab_status") == "safari closed" else f"ok ({ls})" if "_ok" in ls else ls or "waiting for the LinkedIn tab in Safari") + (f" · last message {state['live_at'][11:16]} UTC" if state.get("live_at") else "")
     try:
         sources["profiles"] = enrich_profiles(state)
     except Exception as e:
