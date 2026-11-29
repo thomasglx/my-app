@@ -112,6 +112,13 @@ def load_people(state):
     people.update({k: {**v, "id": k} for k, v in (ov.get("people_new") or {}).items()})
     for k, patch in (ov.get("people") or {}).items():
         if k in people: people[k] = {**people[k], **patch}
+    # a phone number they sent you in a message counts as their number (e.g. "+33 6 40 47 80 98 is my number")
+    PH = re.compile(r"(?:\+|00)\d[\d .\-]{7,16}\d|\b0[67](?:[ .]?\d{2}){4}\b")
+    for e in base.get("events", []) + ov.get("events", []):
+        p = people.get(e.get("person"))
+        if p and not p.get("phone") and e.get("type") == "message_received" and e.get("text"):
+            m = PH.search(e["text"].replace("\u202a", "").replace("\u202c", ""))
+            if m and len(re.sub(r"\D", "", m.group(0))) >= 9: p["phone"] = m.group(0).strip()
     slim = [{"id": p["id"], "name": p.get("name", ""), "phone": p.get("phone", ""), "linkedin": p.get("linkedin", ""), "firm": p.get("firm", ""), "title": p.get("title", "")}
             for p in people.values() if p.get("relationship") not in ("friend", "family")]
     os.makedirs(DIR, exist_ok=True)
