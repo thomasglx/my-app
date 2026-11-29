@@ -1084,6 +1084,18 @@ const Networking = (() => {
     try { await refresh(); } catch {}
   });
 
+  // Every minute while MyApp is on screen: fetch the data again and redraw only if something changed
+  // (a conversation captured in Safari, a reply, a new connection…). Never while typing, recording or with a form open.
+  setInterval(async () => {
+    if (document.hidden || !st.m || st.rec || st.open || preview()) return;
+    if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
+    const before = signature(), y = window.scrollY, pid = $("person") && $("person").dataset.pid;
+    try {
+      await load();
+      if (signature() !== before) { render(); window.scrollTo(0, y); if (pid && $("person-wrap") && !$("person-wrap").hidden) openPerson(pid); }
+    } catch {}
+  }, 60000);
+
   /* "→ MyApp" bookmark: the LinkedIn page you are viewing arrives as #capture=<json {u, n, t}> */
   async function capture(raw) {
     let c; try { c = JSON.parse(decodeURIComponent(raw)); } catch { return toast("Couldn't read the page sent by the bookmark"); }
