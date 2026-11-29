@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 12
+VERSION = 13
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -310,6 +310,33 @@ def html_text(msg):
     return " ".join(t.split())
 
 
+RECRUIT_SUBJ = re.compile(r"(?i)application|candidature|applying|interview|entretien|hirevue|assessment|\btest|offer|invitation|convocation|postul|candidate")
+RECRUIT_FROM = re.compile(r"(?i)myworkday|greenhouse|lever\.co|smartrecruiters|hirevue|successfactors|taleo|icims|jobs-noreply@linkedin")
+
+
+def apple_mail_recruiting(days=3):
+    """(Message-ID, raw e-mail) of recent recruiter-looking e-mails in Apple Mail (your Outlook / SKEMA account)."""
+    idx = sorted(glob.glob(os.path.join(HOME, "Library/Mail/V*/MailData/Envelope Index")))
+    if not idx: return []
+    c = ro(idx[-1])
+    since_ts = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
+    rows = c.execute("""SELECT m.ROWID, s.subject, a.address FROM messages m LEFT JOIN subjects s ON m.subject = s.ROWID
+                        LEFT JOIN addresses a ON m.sender = a.ROWID WHERE m.date_received > ?""", (since_ts,)).fetchall()
+    c.close()
+    want = {str(r) for r, subj, ad in rows if RECRUIT_SUBJ.search(subj or "") or RECRUIT_FROM.search(ad or "")}
+    if not want: return []
+    out = []
+    for path in glob.glob(os.path.join(HOME, "Library/Mail/V*/**/Messages/*.emlx"), recursive=True):
+        rid = os.path.basename(path).split(".")[0]
+        if rid not in want: continue
+        raw = open(path, "rb").read()
+        nl = raw.find(b"\n")
+        raw = raw[nl + 1:] if nl > 0 and raw[:nl].strip().isdigit() else raw
+        mid = (email.message_from_bytes(raw).get("Message-ID") or f"am:{rid}").strip()
+        out.append((mid, raw))
+    return out
+
+
 def live_offers(state):
     if state.get("live_next", "") > iso(datetime.now(timezone.utc)): return state.get("live_status", "ok")
     state["live_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=2))
@@ -342,6 +369,22 @@ def live_offers(state):
         live["events"][mid] = ev
         if kind: new.append((mid, ev))
     imap.logout()
+    # same thing for the SKEMA / Outlook mailbox, read from Apple Mail on this Mac
+    try:
+        for mid, raw in apple_mail_recruiting(days=3):
+            if mid in known or mid in live["events"]: continue
+            msg = email.message_from_bytes(raw)
+            subj = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["Subject"] or ""))
+            frm = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["From"] or ""))
+            body = html_text(msg)[:4000]
+            kind = st_mod.classify_email(subj, body)
+            name, comp_subj, dom = st_mod.email_company_hint(frm, subj)
+            ev = {"date": st_mod.parse_date(msg.get("Date", "")), "subject": subj[:200], "sender_name": name[:80], "company_from_subject": comp_subj[:60],
+                  "domain": dom, "kind": kind, "body": body[:1500] if kind else "", "mailbox": "outlook"}
+            live["events"][mid] = ev
+            if kind: new.append((mid, ev))
+    except Exception as e:
+        log("outlook recruiting failed:", repr(e))
     if not new and cur.get("content"):
         state["live_status"] = "ok"; return "ok"
     exp = gh("export/offers.json", raw=True) or {}
