@@ -6,7 +6,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
-// @version      5
+// @version      6
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -98,11 +98,21 @@
     const text = (pane.innerText || "").slice(-20000);
     if (text.length < 80 || (th === lastThread && text.length < lastThreadLen + 40)) return;
     const tp = await trackedPeople(); if (!tp) return;
+    const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
+      const t = await token(); if (!t) return;
+      const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString() });
+      GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
+        headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "Ping", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }) });
+    };
     // Who is it? LinkedIn's messaging links often use internal ids, so also look for a tracked name at the top of the pane
     const sl = slug(link), top = " " + nk(text.slice(0, 600)) + " ";
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
-    if (!who) return;   // not someone you network with: nothing leaves Safari
+    if (!who) { if (th !== lastThread) { lastThread = th; lastThreadLen = 1e9; ping("not_tracked"); } return; }   // not someone you track: no name, no text leaves Safari
     lastThread = th; lastThreadLen = text.length;
+    const seenLen = JSON.parse(await GM.getValue("threadLen", "{}") || "{}");
+    if (Math.abs((seenLen[th] || 0) - text.length) < 40) { ping("same", name || who); return; }   // nothing new since the last save
+    seenLen[th] = text.length; GM.setValue("threadLen", JSON.stringify(seenLen));
     const t = await token(); if (!t) return;
     const body = JSON.stringify({ u: link.split("?")[0], n: name || who, t: text, thread: location.href.split("?")[0], at: new Date().toISOString(), kind: "thread" });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,

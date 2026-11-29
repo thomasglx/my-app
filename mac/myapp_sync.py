@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 6
+VERSION = 7
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -759,6 +759,12 @@ def process_captures(state, people):
         except Exception:
             c = {}
         pid = by_slug.get(slug(c.get("u", ""))) or by_name.get(key(c.get("n", "")))
+        if c.get("kind") == "ping":
+            if c.get("status") == "same": done_names.append(("same", c.get("n", "")[:40], True))
+            elif c.get("status") == "not_tracked": done_names.append(("not_tracked", "", False))
+            if not DRY:
+                gh(f["path"], "DELETE", {"message": "Ping read", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            continue
         if c.get("n"):
             done_names.append(("conversation" if c.get("kind") == "thread" else "profile", c.get("n", "")[:40], bool(pid)))
         if pid and c.get("t") and c.get("kind") == "thread":
@@ -782,10 +788,13 @@ def process_captures(state, people):
         if curt.get("sha"): body["sha"] = curt["sha"]
         gh("state/networking_threads.json", "PUT", body)
     # Confirmation on the Mac (never on the LinkedIn page): what was just read
-    ok = [f"{n} ({k})" for k, n, t in dict(((k, n), (k, n, t)) for k, n, t in done_names).values() if t]
-    skip = [n for k, n, t in done_names if not t]
+    uniq = list(dict(((k, n), (k, n, t)) for k, n, t in done_names).values())
+    ok = [f"{n} ({k})" for k, n, t in uniq if t and k in ("profile", "conversation")]
+    same = [n for k, n, t in uniq if k == "same"]
+    skip = [n or "This conversation" for k, n, t in uniq if not t]
     if ok: notify("MyApp: saved ✓", ", ".join(ok[:4]) + (f" and {len(ok) - 4} more" if len(ok) > 4 else ""))
-    if skip and not ok: notify("MyApp: not saved", f"{skip[0]} is not tracked in MyApp (nothing kept)")
+    if same: notify("MyApp: already up to date ✓", ", ".join(same[:4]) + ": nothing new since the last save")
+    if skip and not ok: notify("MyApp: not saved", f"{skip[0]}: not someone you track in MyApp (nothing kept)")
     state["captured_total"] = state.get("captured_total", 0) + saved
     state["threads_total"] = state.get("threads_total", 0) + conv
     return f"ok ({saved} profiles, {conv} conversations filed; {state['captured_total']} / {state['threads_total']} in total)"
