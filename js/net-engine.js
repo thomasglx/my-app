@@ -384,7 +384,7 @@ const NetEngine = (() => {
     }
     return out;
   }
-  const PHONE = /(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b|(?:\+41|0041|\b0)\s?(?:7[5-9]|[2-9]\d)[\s.-]?\d{3}(?:[\s.-]?\d{2}){2}\b|\+(?:44|32|49|352|39|34|1)[\d\s.-]{8,14}\d/g;
+  const PHONE = /(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b|(?:\+41|0041|\b0)\s?(?:7[5-9]|[2-9]\d)[\s.-]?\d{3}(?:[\s.-]?\d{2}){2}\b|\+\d{1,3}[\s.-]?\d[\d\s.-]{6,13}\d/g;
   const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
   const REFER = /contact|ecri|de ma part|il s'agit de|s'agit de|en relation|present|recommand|reach out|introduc|get in touch|colleague|collegue|connect with|son nom|leurs? noms?|their names?|you could ask|tu peux demander|vous pouvez demander/;
   const NOT_NAME = /^(Bonjour|Bonne|Merci|Cordialement|Bien|Hello|Dear|Thanks|Best|Paris|Gen[eè]ve|London|Asset|Management|Equity|Research|Capital|Partners|Linked[Ii]n|Monsieur|Madame|Thomas|Galoux|BNP|Paribas|Société|Generale|Générale|Crédit|Banque|Bank|Fund|Funds|Group|Investment|Investments)$/;
