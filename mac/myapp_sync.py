@@ -112,7 +112,8 @@ def load_people(state):
     people.update({k: {**v, "id": k} for k, v in (ov.get("people_new") or {}).items()})
     for k, patch in (ov.get("people") or {}).items():
         if k in people: people[k] = {**people[k], **patch}
-    slim = [{"id": p["id"], "name": p.get("name", ""), "phone": p.get("phone", ""), "linkedin": p.get("linkedin", "")} for p in people.values()]
+    slim = [{"id": p["id"], "name": p.get("name", ""), "phone": p.get("phone", ""), "linkedin": p.get("linkedin", ""), "firm": p.get("firm", ""), "title": p.get("title", "")}
+            for p in people.values() if p.get("relationship") not in ("friend", "family")]
     os.makedirs(DIR, exist_ok=True)
     json.dump(slim, open(cache, "w"))
     return slim
@@ -630,6 +631,84 @@ def fetch_recaps(state):
     return state["recap_status"]
 
 
+# ------------------------------------------------------------------ Apple Calendar + Contacts (through AppleScript, synced to the iPhone by iCloud)
+def osa(script):
+    r = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0: raise RuntimeError(r.stderr.strip()[:200])
+    return r.stdout.strip()
+
+
+def _as(s): return '"' + str(s or "").replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def sync_calendar(state):
+    """Every booked call with a time gets an event in Apple Calendar (30 min, alert 30 min before); moved calls are updated."""
+    cal = state.setdefault("cal", {})                    # person -> {"at": call_at, "uid": event uid}
+    calls = [c for c in load_calls(state) if c["kind"] == "call_booked" and "T" in str(c["at"])]
+    latest = {}
+    for c in calls: latest[c["person"]] = c                # last booking wins (load_calls keeps file order)
+    done_people = {c["person"] for c in load_calls(state) if c["kind"] == "call_done"}
+    n = 0
+    for pid, c in latest.items():
+        when, _ = _parse_when(c["at"])
+        if not when or when < datetime.now(timezone.utc) - timedelta(hours=2): continue
+        if cal.get(pid, {}).get("at") == c["at"]: continue
+        old = cal.get(pid, {}).get("uid")
+        loc = when.astimezone()
+        title = f"Call {c['name']}" + (f" · {c['firm']}" if c.get("firm") else "")
+        script = f"""
+set d to current date
+set day of d to 1
+set year of d to {loc.year}
+set month of d to {loc.month}
+set day of d to {loc.day}
+set time of d to {loc.hour * 3600 + loc.minute * 60}
+tell application "Calendar"
+  set targetCal to missing value
+  repeat with c in calendars
+    if writable of c is true then
+      set targetCal to c
+      exit repeat
+    end if
+  end repeat
+  {"try" + chr(10) + "    delete (every event of every calendar whose uid is " + _as(old) + ")" + chr(10) + "  end try" if old else ""}
+  set e to make new event at end of events of targetCal with properties {{summary:{_as(title)}, start date:d, end date:(d + 30 * minutes), description:"MyApp networking call. Record it from MyApp → Calls."}}
+  make new display alarm at end of display alarms of e with properties {{trigger interval:-30}}
+  return uid of e
+end tell"""
+        try:
+            uid = osa(script)
+            cal[pid] = {"at": c["at"], "uid": uid}; n += 1
+        except Exception as e:
+            log("calendar failed:", e); return f"error: {str(e)[:100]}"
+    return f"ok ({n} added)" if n else "ok"
+
+
+def sync_contacts(state, people, contacts):
+    """Tracked people with a phone number in MyApp and not in Contacts yet are added (iCloud puts them on the iPhone)."""
+    added = state.setdefault("contacts_added", [])
+    have = {phone_key(ph) for ph in contacts}
+    full = {p["id"]: p for p in people}
+    n = 0
+    for p in people:
+        ph = p.get("phone")
+        if not ph or not phone_key(ph) or phone_key(ph) in have or p["id"] in added: continue
+        first, _, last = p["name"].partition(" ")
+        extra = full.get(p["id"], {})
+        script = f"""
+tell application "Contacts"
+  set np to make new person with properties {{first name:{_as(first)}, last name:{_as(last)}, organization:{_as(extra.get('firm'))}, job title:{_as(str(extra.get('title') or '')[:120])}, note:"Networking (MyApp)"}}
+  make new phone at end of phones of np with properties {{label:"mobile", value:{_as(ph)}}}
+  {"make new url at end of urls of np with properties {label:" + chr(34) + "LinkedIn" + chr(34) + ", value:" + _as(p.get('linkedin')) + "}" if p.get("linkedin") else ""}
+  save
+end tell"""
+        try:
+            osa(script); added.append(p["id"]); n += 1
+        except Exception as e:
+            log("contacts failed:", e); return f"error: {str(e)[:100]}"
+    return f"ok ({n} added)" if n else "ok"
+
+
 def notify(title, text):
     if DRY: log("notify:", title, "|", text); return
     t = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')[:180]
@@ -677,6 +756,11 @@ def main():
         if v.get("status") == "done" and v.get("person"):
             events.append({"id": eid("vm", u), "person": v["person"], "type": "call_done", "at": v["start"], "channel": "recording",
                            "duration": v.get("duration", 0)})
+    if not DRY:
+        try: sources["calendar"] = sync_calendar(state)
+        except Exception as e: sources["calendar"] = "error: " + str(e)[:120]
+        try: sources["contacts_sync"] = sync_contacts(state, people, contacts)
+        except Exception as e: sources["contacts_sync"] = "error: " + str(e)[:120]
     try:
         sources["profiles"] = enrich_profiles(state)
     except Exception as e:
