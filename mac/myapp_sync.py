@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 5
+VERSION = 6
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -752,12 +752,15 @@ def process_captures(state, people):
     curt = gh("state/networking_threads.json") or {}
     threads = json.loads(base64.b64decode(curt["content"]).decode()) if curt.get("content") else {}
     saved = conv = 0
+    done_names = []
     for f in files:
         try:
             c = json.loads(gh_bytes(f["path"]).decode("utf-8"))
         except Exception:
             c = {}
         pid = by_slug.get(slug(c.get("u", ""))) or by_name.get(key(c.get("n", "")))
+        if c.get("n"):
+            done_names.append(("conversation" if c.get("kind") == "thread" else "profile", c.get("n", "")[:40], bool(pid)))
         if pid and c.get("t") and c.get("kind") == "thread":
             if c.get("at", "") >= (threads.get(pid) or {}).get("at", ""):
                 threads[pid] = {"text": c["t"][-20000:], "at": c.get("at"), "thread": c.get("thread", ""), "name": c.get("n", "")}
@@ -778,6 +781,11 @@ def process_captures(state, people):
                 "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
         if curt.get("sha"): body["sha"] = curt["sha"]
         gh("state/networking_threads.json", "PUT", body)
+    # Confirmation on the Mac (never on the LinkedIn page): what was just read
+    ok = [f"{n} ({k})" for k, n, t in dict(((k, n), (k, n, t)) for k, n, t in done_names).values() if t]
+    skip = [n for k, n, t in done_names if not t]
+    if ok: notify("MyApp: saved ✓", ", ".join(ok[:4]) + (f" and {len(ok) - 4} more" if len(ok) > 4 else ""))
+    if skip and not ok: notify("MyApp: not saved", f"{skip[0]} is not tracked in MyApp (nothing kept)")
     state["captured_total"] = state.get("captured_total", 0) + saved
     state["threads_total"] = state.get("threads_total", 0) + conv
     return f"ok ({saved} profiles, {conv} conversations filed; {state['captured_total']} / {state['threads_total']} in total)"

@@ -44,6 +44,12 @@ if [ "$1" = "update" ]; then
   fi
   setup_whisper
   rm -f "$DIR/calls.json"
+  # every minute instead of every 2 (faster confirmations)
+  if [ -f "$PLIST" ] && grep -q "<integer>120</integer>" "$PLIST"; then
+    sed -i '' 's#<integer>120</integer>#<integer>60</integer>#' "$PLIST"
+    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+  fi
   launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null || true
   echo "✓ MyApp sync updated and restarted."
   exit 0
@@ -91,7 +97,7 @@ APP=$(echo "$REAL_PY" | sed -n 's#\(.*/Python\.app\)/.*#\1#p')
 open -R "${APP:-$REAL_PY}" || true
 read -r -p "   Press Enter once Python is ON in the list… " _
 
-echo "5/5  Starting the automatic sync (every 2 minutes)…"
+echo "5/5  Starting the automatic sync (every minute)…"
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,7 +105,7 @@ cat > "$PLIST" <<EOF
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>$PY_BIN</string><string>$DIR/myapp_sync.py</string></array>
-  <key>StartInterval</key><integer>120</integer>
+  <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$DIR/sync.log</string>
   <key>StandardErrorPath</key><string>$DIR/sync.log</string>
