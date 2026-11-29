@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 3
+VERSION = 4
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -716,6 +716,9 @@ def sync_contacts(state, people, contacts):
     """Tracked people with a phone number in MyApp and not in Contacts yet are added (iCloud puts them on the iPhone)."""
     added = state.setdefault("contacts_added", [])
     have = {phone_key(ph) for ph in contacts}
+    todo = [p for p in people if p.get("phone") and phone_key(p["phone"]) and phone_key(p["phone"]) not in have and p["id"] not in added]
+    if todo:  # AppleScript can't talk to Contacts while it is closed: open it in the background first
+        subprocess.run(["/usr/bin/open", "-gja", "Contacts"], capture_output=True); time.sleep(4)
     full = {p["id"]: p for p in people}
     n = 0
     for p in people:

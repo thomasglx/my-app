@@ -49,6 +49,19 @@ const NetEngine = (() => {
     const archUntil = (base.linkedin_import || {}).messages_until || "";
     const mac = ((inbox || {}).events || []).filter(e => !(e.digest && archUntil && e.at <= archUntil)).map(e => ({ ...e, source: e.source || "mac" }));
     [...(base.events || []), ...mac, ...(ov.events || [])].forEach(e => { if (!seen.has(e.id) && !hidden.has(e.id)) { seen.add(e.id); events.push(e); } });
+    // "X accepted your invitation" e-mails that the Mac could not match (first name only): match them to the one
+    // person with that first name whose request was pending at that time. Ambiguous names stay unmatched.
+    ((inbox || {}).unmatched || []).filter(u => u.channel === "linkedin-accept" && u.who).forEach(u => {
+      const first = nameKey(String(u.who).split(/\s+/)[0]), full = nameKey(u.who);
+      const cands = [...people.values()].filter(p => {
+        const k = nameKey(p.name || ""); if (!(k === full || k.split(" ")[0] === first)) return false;
+        const mine = events.filter(e => e.person === p.id && e.at <= u.at);
+        const req = mine.filter(e => e.type === "request_sent").pop();
+        return req && !events.some(e => e.person === p.id && e.type === "accepted") && !mine.some(e => e.type === "withdrawn" && e.at > req.at);
+      });
+      const id = "acc-u-" + full.replace(/\s+/g, "-") + "-" + String(u.at).slice(0, 16);
+      if (cands.length === 1 && !seen.has(id) && !hidden.has(id)) { seen.add(id); events.push({ id, person: cands[0].id, type: "accepted", at: u.at, channel: "linkedin", source: "mac" }); }
+    });
     events.sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
     const byPerson = new Map();
     events.forEach(e => { if (!byPerson.has(e.person)) byPerson.set(e.person, []); byPerson.get(e.person).push(e); });
