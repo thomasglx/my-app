@@ -7,12 +7,12 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      13
+// @version      14
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
 (() => {
-  const REPO = "thomasglx/MyOffers", WAIT = 6000;
+  const REPO = "thomasglx/MyOffers", WAIT = 1500;
   let lastUrl = "";
 
   const slug = u => (u.match(/\/in\/([^/?#]+)/) || [])[1];
@@ -34,12 +34,12 @@
   async function capture(force) {
     const url = location.href.split("?")[0].replace(/\/$/, ""), s = slug(url);
     if (!s || (url === lastUrl && !force) || /\/(overlay|recent-activity|details)\//.test(location.pathname)) return;
-    lastUrl = url;
     const name = document.title.replace(/^\(\d+\)\s*/, "").split(" | ")[0].trim();
     let text = document.body.innerText || "";
     const i = name ? text.indexOf(name) : -1;
     text = text.slice(i > 0 ? i : 0).slice(0, 15000);
-    if (text.length < 300) return;                       // page not loaded (or not a profile)
+    if (text.length < 300) return;                       // page not loaded yet: tried again in a moment
+    lastUrl = url;
     if (force && text.length < lastLen + 400) return;    // nothing new appeared since the last save
     lastLen = text.length;
     const t = await token(); if (!t) return;
@@ -95,10 +95,10 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 13 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 14 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v13: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v14: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -148,10 +148,17 @@
   }
   // Status is written to Safari's JavaScript console only (Develop → Show JavaScript Console), never on the page
   const log = (...a) => console.log("[MyApp]", ...a);
-  setInterval(async () => {
+  // Conversations are read ~1 s after the page shows something new (no fixed wait), and every 5 s as a safety net
+  let busy = false, soon = 0;
+  const runThread = async () => {
+    if (busy) return; busy = true;
     try { await captureThread(); }
     catch (e) { log("conversation error", e); ping("debug_error_" + String(e && e.message || e).replace(/[^\w .:-]/g, "").slice(0, 60)); }
-  }, 7000);
+    busy = false;
+  };
+  new MutationObserver(() => { if (!soon) soon = setTimeout(() => { soon = 0; runThread(); }, 1000); })
+    .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  setInterval(runThread, 5000);
 
   /* ---- Live messages (needs the companion script "MyApp – live LinkedIn messages").
      That script copies the messages your LinkedIn tab already receives; here we keep only people in MyApp (tracked + your
@@ -179,7 +186,7 @@
     if (!items.length) return;
     items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 13 });
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 14 });
     GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -237,11 +244,11 @@
     // one line per page type in the Mac log, so a change in LinkedIn's page can be spotted and fixed
     const d = `list_${location.pathname.startsWith("/messaging") ? "msg" : "page"}_${list.length ? (parsed ? "ok" : "unparsed") : "none"}`;
     if (d !== listDiag && (list.length || location.pathname.startsWith("/messaging"))) { listDiag = d; log(d, list.length, parsed); if (!said.has(d)) { said.add(d); ping("debug_" + d + "_" + list.length + "_" + parsed); } }
-  }, 4000);
+  }, 2000);
 
   let pending = "";
   setInterval(() => {
     const u = location.href.split("?")[0].replace(/\/$/, "");
-    if (u !== lastUrl && u !== pending && slug(u)) { pending = u; lastLen = 0; setTimeout(() => { if (location.href.split("?")[0].replace(/\/$/, "") === u) { capture(); if (window.name === "li") readDown(); } pending = ""; }, WAIT); }
-  }, 2000);
+    if (u !== lastUrl && u !== pending && slug(u)) { pending = u; lastLen = 0; setTimeout(() => { if (location.href.split("?")[0].replace(/\/$/, "") === u) { capture(); if (window.name === "li" && lastUrl === u) readDown(); } pending = ""; }, WAIT); }
+  }, 700);
 })();

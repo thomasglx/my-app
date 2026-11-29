@@ -36,6 +36,8 @@ const Networking = (() => {
     let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
     st.threads = st.threads || {}; st.others = st.others || {};
+    // conversations seen live that the Mac hasn't filed yet stay on screen
+    Object.entries(st.threadMem || {}).forEach(([id, t]) => { if ((t.at || "") > ((st.threads[id] || {}).at || "")) st.threads[id] = t; });
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
     // live messages seen in the last minutes that the Mac hasn't filed yet stay on screen
@@ -1371,8 +1373,25 @@ const Networking = (() => {
     if (!st.m || preview() || pollLive.busy) return;
     pollLive.busy = true;
     try {
-      const files = ((await GH.list("state/captures")) || []).filter(f => /-live\.json$/.test(f.name) && !liveSeen.has(f.name));
+      const all = ((await GH.list("state/captures")) || []).filter(f => !liveSeen.has(f.name));
+      const files = all.filter(f => /-live\.json$/.test(f.name));
       const fresh = [];
+      // conversations saved in Safari a few seconds ago: shown at once (the Mac files them for good within the minute)
+      let threadsChanged = false;
+      for (const f of all.filter(f => /-thread-/.test(f.name))) {
+        liveSeen.add(f.name);
+        const c = await GH.readJson(f.path).catch(() => null); if (!c || !c.t) continue;
+        const sl = ((String(c.u || "").match(/\/in\/([^/?#]+)/) || [])[1] || "").toLowerCase(), k = NetEngine.pkey(String(c.n || "").split(/,| [–—-] /)[0]);
+        const p = st.m.P.find(x => sl && String(x.linkedin || "").toLowerCase().includes("/in/" + sl)) || st.m.P.find(x => NetEngine.pkey(x.name) === k);
+        if (!p) continue;
+        const prev = (st.threads || {})[p.id] || {};
+        if ((c.at || "") < (prev.at || "")) continue;
+        let text = c.t;
+        if (prev.text && !text.includes(prev.text.slice(-300).trim()) && text.length < prev.text.length) text = prev.text + "\n\n" + text;
+        const nt = { text: text.slice(-40000), at: c.at, thread: c.thread || prev.thread || "", name: c.n };
+        st.threads = { ...(st.threads || {}), [p.id]: nt }; st.threadMem = { ...(st.threadMem || {}), [p.id]: nt };
+        threadsChanged = true;
+      }
       for (const f of files) {
         liveSeen.add(f.name);
         const d = await GH.readJson(f.path).catch(() => null);
@@ -1386,7 +1405,7 @@ const Networking = (() => {
       }
       const have = new Set(((st.inbox || {}).events || []).map(e => e.id));
       const add = fresh.filter(e => !have.has(e.id));
-      if (!add.length) return;
+      if (!add.length && !threadsChanged) return;
       st.inbox = { ...(st.inbox || {}), events: [...((st.inbox || {}).events || []), ...add] };
       st.liveMem = [...(st.liveMem || []), ...add].slice(-200);
       const y = window.scrollY, pid = $("person") && $("person").dataset.pid;
@@ -1395,7 +1414,7 @@ const Networking = (() => {
       if (got.length) toast(`${person(got[got.length - 1].person)?.name || "Someone"} wrote on LinkedIn`, true);
     } catch {} finally { pollLive.busy = false; }
   }
-  setInterval(pollLive, 10000);
+  setInterval(pollLive, 5000);
 
   /* "→ MyApp" bookmark: the LinkedIn page you are viewing arrives as #capture=<json {u, n, t}> */
   async function capture(raw) {
