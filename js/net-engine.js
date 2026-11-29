@@ -323,6 +323,90 @@ const NetEngine = (() => {
     });
     return out;
   }
+  /* ------------------------------------------------------------ what a message tells us
+     Reads every message of the last 3 weeks (LinkedIn conversations, SMS, WhatsApp, e-mail) and proposes the updates
+     it implies: a phone number or e-mail to save, a call date/time to book, people they suggest you contact.
+     Nothing is changed until Thomas clicks ✓. */
+  const WD_FR = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"], WD_EN = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+  const MO = { janv: 0, jan: 0, janvier: 0, january: 0, fevr: 1, fev: 1, fevrier: 1, feb: 1, february: 1, mars: 2, mar: 2, march: 2, avr: 3, avril: 3, apr: 3, april: 3, mai: 4, may: 4, juin: 5, jun: 5, june: 5,
+    juil: 6, juillet: 6, jul: 6, july: 6, aout: 7, aug: 7, august: 7, sept: 8, sep: 8, septembre: 8, september: 8, oct: 9, octobre: 9, october: 9, nov: 10, novembre: 10, november: 10, dec: 11, decembre: 11, december: 11 };
+  const deacc = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  function findWhen(text, sentAt) {
+    const base = new Date(sentAt), t = deacc(text), out = [];
+    const time = "(?:a |at |vers |for |@ )?(\\d{1,2})(?:\\s?h\\s?(\\d{2})?|:(\\d{2})\\s?(am|pm)?|\\s?(am|pm))|(midi|noon)";
+    const dayRe = "(aujourd'hui|aujourd’hui|today|apres-demain|demain|tomorrow|" + WD_FR.join("|") + "|" + WD_EN.join("|") + ")(?: (\\d{1,2})(?:er)?(?! ?h|\\d| ?:| ?am| ?pm)(?: [a-z]+)?)?|(?:le )?(\\d{1,2})(?:er)?[ /.](\\d{1,2}|[a-z]{3,9})\\.?";
+    const re = new RegExp("(?:" + dayRe + ")[^.?!\\n]{0,25}?" + time, "g");
+    let m;
+    while ((m = re.exec(t))) {
+      const d = new Date(base); d.setHours(12, 0, 0, 0);
+      const w = m[1];
+      if (w) {
+        if (/demain|tomorrow/.test(w)) d.setDate(d.getDate() + (w.startsWith("apres") ? 2 : 1));
+        else if (!/aujourd|today/.test(w)) { const k = Math.max(WD_FR.indexOf(w), WD_EN.indexOf(w)); let n = (k - d.getDay() + 7) % 7; if (n === 0) n = 7; d.setDate(d.getDate() + n); }
+        if (m[2]) { const dd = +m[2]; while (d.getDate() !== dd && Math.abs(d - base) < 40 * 864e5) d.setDate(d.getDate() + 1); }
+      } else {
+        if (!m[3] || !m[4]) continue;
+        const dd = +m[3], mm = /^\d+$/.test(m[4]) ? +m[4] - 1 : MO[m[4]] ?? MO[m[4].slice(0, 4)] ?? MO[m[4].slice(0, 3)];
+        if (mm == null || dd < 1 || dd > 31) continue;
+        d.setMonth(mm, dd); if (d < base - 864e5) d.setFullYear(d.getFullYear() + 1);
+      }
+      let h, mi = 0;
+      if (m[10]) h = 12;
+      else { h = +m[5]; mi = +(m[6] || m[7] || 0); const ap = m[8] || m[9]; if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0; }
+      if (h > 23 || mi > 59 || (!m[6] && !m[7] && !m[8] && !m[9] && !m[10] && !/h/.test(m[0].slice(-4)))) continue;
+      if (h < 7 || h > 21) continue;   // "à 2h" is a duration, "23:59" a deadline: not call times
+      out.push(`${isoDay(d)}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
+    }
+    return out;
+  }
+  const PHONE = /(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b|(?:\+41|0041|\b0)\s?(?:7[5-9]|[2-9]\d)[\s.-]?\d{3}(?:[\s.-]?\d{2}){2}\b|\+(?:44|32|49|352|39|34|1)[\d\s.-]{8,14}\d/g;
+  const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+  const REFER = /contact|ecri|de ma part|il s'agit de|s'agit de|en relation|present|recommand|reach out|introduc|get in touch|colleague|collegue|connect with|son nom|leurs? noms?|their names?|you could ask|tu peux demander|vous pouvez demander/;
+  const NOT_NAME = /^(Bonjour|Bonne|Merci|Cordialement|Bien|Hello|Dear|Thanks|Best|Paris|Gen[eè]ve|London|Asset|Management|Equity|Research|Capital|Partners|Linked[Ii]n|Monsieur|Madame|Thomas|Galoux|BNP|Paribas|Société|Generale|Générale|Crédit|Banque|Bank|Fund|Funds|Group|Investment|Investments)$/;
+  function suggestions(model, today, done) {
+    const out = [], seen = new Set(Object.keys(done || {}));
+    const lo = addDays(today, -21);
+    model.P.forEach(p => {
+      const msgs = p.evs.filter(e => ["message_received", "message_sent"].includes(e.type) && e.text && day(e.at) >= lo);
+      const booked = new Set(p.evs.filter(e => e.type === "call_booked" && e.call_at).map(e => e.call_at.slice(0, 16)));
+      const lastBook = p.evs.filter(e => e.type === "call_booked").pop(), callDone = p.st.s.callDone;
+      const add = (kind, value, label, e, extra = {}) => {
+        const id = `${kind}:${p.id}:${deacc(value).replace(/[^a-z0-9@.+]/g, "")}`;
+        if (seen.has(id)) return; seen.add(id);
+        out.push({ id, pid: p.id, name: p.name, kind, value, label, at: e.at, channel: e.channel || "linkedin", quote: e.text.slice(0, 220), ...extra });
+      };
+      msgs.forEach(e => {
+        const mine = e.type === "message_sent";
+        if (!mine) {
+          (e.text.match(PHONE) || []).forEach(ph => { const k = ph.replace(/[^\d+]/g, ""); if (!p.phone || p.phone.replace(/[^\d+]/g, "").slice(-9) !== k.slice(-9)) add("phone", ph.trim(), `Save their number ${ph.trim()}`, e); });
+          (e.text.match(MAIL) || []).forEach(ml => {
+            if (deacc(ml) === deacc(p.email)) return;
+            const local = deacc(ml.split("@")[0]), nk = nameKey(p.name).split(" ");
+            if (nk.some(w => w.length > 2 && local.includes(w))) add("email", ml, `Save their e-mail ${ml}`, e);
+            else add("note", ml, `Note the e-mail they shared: ${ml}`, e);
+          });
+          const plain = deacc(e.text);
+          if (REFER.test(plain)) {
+            const names = e.text.match(/\b[A-ZÀ-Ý][a-zà-ÿ'’]+(?:[ -](?:de |du |des |van |von |le |la )?[A-ZÀ-Ý][a-zà-ÿ'’]+){1,2}\b/g) || [];
+            names.forEach(n => {
+              const parts = n.split(/[ -]/);
+              if (parts.some(w => NOT_NAME.test(w)) || nameKey(n) === nameKey(p.name) || nameKey(n).split(" ")[0] === nameKey(p.name).split(" ")[0] && parts.length < 2) return;
+              const k = model.P.find(x => nameKey(x.name) === nameKey(n));
+              if (k && k.introduced_by) return;   // already recorded
+              add("referral", n, k ? `Mark ${n} as referred by ${p.name}` : `Add ${n} (suggested by ${p.name})`, e, { known: k ? k.id : "" });
+            });
+          }
+        }
+        findWhen(e.text, e.at).forEach(w => {
+          if (w.slice(0, 10) < today || booked.has(w) || (callDone && callDone.at >= e.at)) return;
+          if (lastBook && lastBook.at > e.at && !booked.has(w)) return;   // a call was booked after this message
+          add("call", w, `Book the call ${new Date(w).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${w.slice(11)}`, e);
+        });
+      });
+    });
+    return out.sort((a, b) => b.at.localeCompare(a.at));
+  }
+
   /* LinkedIn → My Network → Connections page, pasted: "Name / headline / Connected on November 28, 2026".
      Known people whose request is still open get an "accepted" event on that date; strangers are ignored. */
   function syncConnections(model, text, uid) {
@@ -534,5 +618,5 @@ const NetEngine = (() => {
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
   return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
-           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
+           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, findWhen, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();

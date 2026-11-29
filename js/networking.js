@@ -31,7 +31,7 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {} }); return model(); }
+    if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {} }); return model(); }
     st.loadedAt = Date.now();
     const [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     st.threads = await GH.readJson(THREADS).catch(() => null) || {};
@@ -276,6 +276,8 @@ const Networking = (() => {
 
   P.today = () => {
     const t = st.m.today, out = [deviceBar(), line()];
+    const sg = suggs();
+    if (sg.length) out.push(card("From your messages", sg.length, `<div class="hint">What your latest messages imply. Nothing changes until you click ✓.</div>` + more("today-sugg", sg.map(p => suggRow(p, true)), 6), "accent"));
     const rep = [...t.copies.map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
@@ -538,6 +540,35 @@ const Networking = (() => {
   // one short line: up to the first ";" / " : " if that is long enough, then cut at ~95 characters on a word
   const short = (t, n = 95) => { let x = String(t).split(/ ; | — /)[0]; if (x.length > n) x = x.slice(0, n).replace(/\s+\S*$/, "") + "…"; return x; };
   const recapsOf = p => p.evs.filter(e => e.type === "note" && e.kind === "recap").slice().reverse();
+  /* ---- updates implied by messages (phone, e-mail, call time, people they suggest) */
+  const suggs = () => st.m ? NetEngine.suggestions(st.m, todayIso(), st.ov.sugg_done) : [];
+  const SG_ICON = { phone: "📞", email: "✉️", note: "📝", call: "📅", referral: "👤" };
+  function suggRow(x, withName) {
+    return `<div class="row"><div class="row-main"><div class="row-title">${SG_ICON[x.kind] || ""} ${esc(x.label)}</div>
+      <div class="row-sub">${withName ? pname(st.m.P.find(p => p.id === x.pid) || { id: x.pid, name: x.name }) + " · " : ""}${chan(x.channel)} ${fmtT(x.at)} · <span class="muted">“${esc(x.quote.replace(/\s+/g, " ").slice(0, 140))}”</span></div></div>
+      <div class="row-side"><button class="btn mini ghost" data-sugg-no="${esc(x.id)}">✕</button><button class="btn mini primary" data-sugg-ok="${esc(x.id)}">✓</button></div></div>`;
+  }
+  function suggDone(id) { setOv("sugg_done", id, nowIso(), "suggestion handled"); }
+  function suggApply(id) {
+    const x = suggs().find(s => s.id === id); if (!x) return;
+    const p = st.m.P.find(q => q.id === x.pid), T = nowIso();
+    if (x.kind === "phone") patchPerson(x.pid, { phone: x.value }, "phone " + x.name);
+    else if (x.kind === "email") patchPerson(x.pid, { email: x.value }, "e-mail " + x.name);
+    else if (x.kind === "note") addEvents([ev(x.pid, "note", { text: `E-mail shared in their message: ${x.value}` })], "note");
+    else if (x.kind === "call") addEvents([ev(x.pid, "call_booked", { call_at: x.value, from_message: true })], "call booked from message");
+    else if (x.kind === "referral") {
+      const note = `${fmt(x.at)} : recommandé par ${x.name}${p && p.firm ? ` (${p.firm})` : ""}. « ${x.quote.replace(/\s+/g, " ").slice(0, 160)} »`;
+      if (x.known) { const k = st.m.P.find(q => q.id === x.known); patchPerson(x.known, { introduced_by: x.name, introduced_at: T, notes: [...((k && k.notes) || []), note] }, "referral"); }
+      else newPerson({ id: "p-" + NetEngine.nameKey(x.value).replace(/\s+/g, "-"), name: x.value, title: "", firm: (p && p.firm) || "", lang: (p && p.lang) || "FR", seniority: "", origin: "app",
+                       introduced_by: x.name, introduced_at: T, linkedin: "", notes: [note + " Firme à confirmer."] }, [], "referral " + x.value);
+    }
+    suggDone(id); toast("Updated ✓", true);
+  }
+  document.addEventListener("click", e => {
+    const ok = e.target.closest("[data-sugg-ok]"), no = e.target.closest("[data-sugg-no]");
+    if (ok) { e.preventDefault(); e.stopPropagation(); suggApply(ok.dataset.suggOk); }
+    else if (no) { e.preventDefault(); e.stopPropagation(); suggDone(no.dataset.suggNo); }
+  }, true);
   function threadSection(p) {
     const t = (st.threads || {})[p.id]; if (!t || !t.text) return "";
     return `<div class="psec">LinkedIn conversation <span class="psrc">seen ${esc(fmtT(t.at))}</span></div>
@@ -741,6 +772,7 @@ const Networking = (() => {
         ${recBtn(p)}<button class="btn mini" data-pact="book">Book call</button><button class="btn mini" data-pact="note">Note</button>
         ${p.st.stage === "closed" ? `<button class="btn mini ghost" data-pact="reopen">Reopen</button>` : `<button class="btn mini ghost" data-pact="close" title="Stop following this person: they leave every list">Stop following</button>`}</div>
       <div id="pact-box"></div>
+      ${(() => { const sg = suggs().filter(x => x.pid === p.id); return sg.length ? `<div class="psec">From their messages <span class="psrc">${sg.length}</span></div>${sg.map(x => suggRow(x, false)).join("")}` : ""; })()}
       ${recapSection(p)}
       ${threadSection(p)}
       ${profileView(p)}
