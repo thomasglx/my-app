@@ -6,7 +6,7 @@
    - state/networking_profiles.json    LinkedIn profile text pasted per person */
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
-        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OUTBOX = "state/networking_outbox.json";
+        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json";
   const PAGES = [["today", "Today"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
@@ -31,10 +31,11 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {} }); return model(); }
+    if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
     st.loadedAt = Date.now();
     const [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
-    st.threads = await GH.readJson(THREADS).catch(() => null) || {};
+    [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
+    st.threads = st.threads || {}; st.others = st.others || {};
     if (!base) throw new Error("export/networking.json not found yet.");
     if ((base.schema_version || 1) < 2) throw new Error("The networking data is in the old format. It needs a re-import (schema 2).");
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
@@ -42,7 +43,7 @@ const Networking = (() => {
     persistAuto();
     model();
   }
-  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads); return st.m; }
+  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads, st.others); return st.m; }
 
   /* Writes are queued so two quick clicks never overwrite each other. */
   let chain = Promise.resolve();
@@ -418,6 +419,9 @@ const Networking = (() => {
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
     out.push(card("Replies to send", rep.length, rep.join("") || empty("Nobody waiting for your answer."), "accent"));
+    const oth = otherMsgs();
+    if (oth.length) out.push(card("Other LinkedIn messages", oth.length, `<div class="hint">People you don't track who wrote to you on LinkedIn.</div>` + oth.map(p => prow(p, snipT(p.st.s.lastRecv) + ` · ${esc(fmtT(p.st.s.lastRecv.at))}`,
+      `<a class="btn mini primary" href="${esc(liUrl(p, "reply"))}" target="_blank" rel="noopener">Open the conversation ↗</a>${p.passive ? `<button class="btn mini ghost" data-act="track" data-pid="${esc(p.id)}">Track</button>` : ""}<button class="btn mini ghost" data-act="other-x" data-pid="${esc(p.id)}" title="Seen, nothing to do">✕</button>`)).join("")));
     const calls = [...t.callLog.map(p => prow(p, `Call planned ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `${recBtn(p)}<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)),
       ...t.calls.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<a class="btn mini ghost" href="#networking/calls">Calls →</a>`)),
       ...t.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
@@ -438,6 +442,14 @@ const Networking = (() => {
     if (pr.length) out.push(todoCard("today-prom", pr));
     return out.join("");
   };
+  const snipT = e => e && e.text ? `“${esc(e.text.replace(/\s+/g, " ").slice(0, 110))}${e.text.length > 110 ? "…" : ""}”` : `<span class="muted">LinkedIn notice: open the conversation once to load the text</span>`;
+  const otherMsgs = () => st.m.P.filter(p => p.st.stage === "other_msg").sort((a, b) => b.st.s.lastRecv.at.localeCompare(a.st.s.lastRecv.at));
+  function trackPerson(id) {
+    const p = person(id); if (!p) return;
+    const np = { id: p.id, name: p.name, title: p.title || "", firm: p.firm || "", linkedin: p.linkedin || "", lang: p.lang || "FR", seniority: "", origin: "connection", notes: [] };
+    newPerson(np, [], "track " + p.name); toast(`${p.name} is now tracked.`, true);
+    if (!$("person-wrap").hidden) openPerson(id);
+  }
   const chan = c => `<span class="chan chan-${esc(c || "linkedin")}">${esc(CH[c] || "LinkedIn")}</span>`;
 
   function netRow(n) {
@@ -470,7 +482,7 @@ const Networking = (() => {
     // Everyone who already answered you at least once (not cold), on any app: what waits for you, and what you answered
     const T = todayIso();
     const wait = st.m.P.filter(p => p.st.stage === "reply").sort((a, b) => (b.st.s.lastRecv.at || "").localeCompare(a.st.s.lastRecv.at || ""));
-    const answered = st.m.P.filter(p => p.st.stage !== "reply" && !["personal", "closed"].includes(p.st.stage) && p.st.s.lastRecv && p.st.s.lastSent
+    const answered = st.m.P.filter(p => !p.passive && p.st.stage !== "reply" && !["personal", "closed"].includes(p.st.stage) && p.st.s.lastRecv && p.st.s.lastSent
         && p.st.s.lastSent.at > p.st.s.lastRecv.at && NetEngine.diff(NetEngine.day(p.st.s.lastSent.at), T) <= 14)
       .sort((a, b) => b.st.s.lastSent.at.localeCompare(a.st.s.lastSent.at));
     const tag = p => p.st.s.callDone ? `<span class="stage-chip">after call</span>` : p.st.s.callBooked ? `<span class="stage-chip">call booked</span>` : `<span class="stage-chip">before call</span>`;
@@ -607,22 +619,27 @@ const Networking = (() => {
   P.network = () => {
     const q = st.q.toLowerCase();
     if (st.netTab === "connections") {
-      const list = st.m.network.filter(n => !q || (n.name + " " + n.headline).toLowerCase().includes(q));
-      return tabs() + `<table class="ftable"><thead><tr><th>Name</th><th>Headline</th><th>Category</th><th>Role</th><th>Status</th></tr></thead><tbody>` +
-        list.slice(0, 200).map(n => `<tr><td class="b">${esc(n.name)}</td><td>${esc(n.headline.slice(0, 90))}</td><td>${esc(n.category.replace(/^(.)\s–.*/, "$1"))}</td><td>P${n.lvl}</td>
-          <td><span class="fstat ${n.messaged === "Yes" ? "on" : ""}">${esc(n.messaged === "Yes" ? "Messaged" : n.status)}</span></td></tr>`).join("") +
+      // every LinkedIn connection you don't track: only the LinkedIn conversation is kept for them
+      const lastAt = p => (p.st.s.lastRecv || {}).at || (p.st.s.lastSent || {}).at || "";
+      const list = passiveP().filter(p => !q || (p.name + " " + p.title).toLowerCase().includes(q))
+        .sort((a, b) => a.st.prio - b.st.prio || lastAt(b).localeCompare(lastAt(a)) || a.name.localeCompare(b.name));
+      return tabs() + `<div class="hint">People you don't track. Only their LinkedIn conversation is kept. Click someone to see it, or to start tracking them.</div>
+        <table class="ftable"><thead><tr><th>Name</th><th>Headline</th><th>Last message</th><th>Status</th></tr></thead><tbody>` +
+        list.slice(0, 200).map(p => `<tr data-person="${esc(p.id)}" class="click"><td class="b">${esc(p.name)}</td><td>${esc((p.title || "").slice(0, 90))}</td><td>${esc(fmt(lastAt(p)))}</td>
+          <td><span class="fstat ${p.st.stage === "other_msg" ? "on" : ""}">${esc(p.st.stage === "other_msg" ? "Wrote to you" : "Connection")}</span></td></tr>`).join("") +
         `</tbody></table>${list.length > 200 ? `<div class="hint center">Showing 200 of ${list.length}. Use the search.</div>` : ""}`;
     }
-    const stages = [...new Set(st.m.P.map(p => p.st.label))];
-    const list = st.m.P.filter(p => (!st.stageF || p.st.label === st.stageF) && (!q || (p.name + " " + p.firm + " " + p.title).toLowerCase().includes(q)))
+    const TP = trackedP(), stages = [...new Set(TP.map(p => p.st.label))];
+    const list = TP.filter(p => (!st.stageF || p.st.label === st.stageF) && (!q || (p.name + " " + p.firm + " " + p.title).toLowerCase().includes(q)))
       .sort((a, b) => a.st.prio - b.st.prio || (b.st.lastContactAt || "").localeCompare(a.st.lastContactAt || ""));
     let hist = []; try { hist = JSON.parse(localStorage.getItem("myapp.netq") || "[]"); } catch {}
-    return tabs() + (hist.length ? `<div class="qhist"><span class="muted small">Recent searches:</span>${hist.map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : "") + `<div class="seg wrap"><button class="seg-b ${!st.stageF ? "on" : ""}" data-stage="">All <span>${st.m.P.length}</span></button>${stages.map(s => `<button class="seg-b ${st.stageF === s ? "on" : ""}" data-stage="${esc(s)}">${esc(s)} <span>${st.m.P.filter(p => p.st.label === s).length}</span></button>`).join("")}</div>
+    return tabs() + (hist.length ? `<div class="qhist"><span class="muted small">Recent searches:</span>${hist.map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : "") + `<div class="seg wrap"><button class="seg-b ${!st.stageF ? "on" : ""}" data-stage="">All <span>${TP.length}</span></button>${stages.map(s => `<button class="seg-b ${st.stageF === s ? "on" : ""}" data-stage="${esc(s)}">${esc(s)} <span>${TP.filter(p => p.st.label === s).length}</span></button>`).join("")}</div>
       <table class="ftable"><thead><tr><th>Name</th><th>Firm</th><th>Stage</th><th>Next</th><th>Last contact</th><th>Channel</th></tr></thead><tbody>` +
       list.map(p => `<tr data-person="${esc(p.id)}" class="click"><td class="b">${esc(p.name)}</td><td>${esc(p.firm || "")}</td><td><span class="stage-chip">${esc(p.st.label)}</span>${p.st.paused ? ' <span class="muted small">paused</span>' : ""}</td>
         <td>${when(p.st.due)}</td><td>${esc(fmt(p.st.lastContactAt))}</td><td>${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</td></tr>`).join("") + `</tbody></table>`;
   };
-  const tabs = () => `<div class="tabs net-tabs"><button class="tab ${st.netTab === "people" ? "on" : ""}" data-nettab="people">People you track <span>${st.m.P.length}</span></button><button class="tab ${st.netTab === "connections" ? "on" : ""}" data-nettab="connections">LinkedIn connections <span>${st.m.network.length}</span></button></div>`;
+  const tabs = () => `<div class="tabs net-tabs"><button class="tab ${st.netTab === "people" ? "on" : ""}" data-nettab="people">People you track <span>${trackedP().length}</span></button><button class="tab ${st.netTab === "connections" ? "on" : ""}" data-nettab="connections">LinkedIn connections <span>${passiveP().length}</span></button></div>`;
+  const trackedP = () => st.m.P.filter(p => !p.passive), passiveP = () => st.m.P.filter(p => p.passive);
 
   P.prompts = () => {
     const list = st.prompts.prompts || [], cur = list.find(p => p.id === st.promptSel) || list[0];
@@ -931,6 +948,7 @@ const Networking = (() => {
   }
   // one main button, depending on where you are with this person
   function mainAction(p) {
+    if (p.passive) return `<button class="btn mini primary" data-act="track" data-pid="${esc(p.id)}">Track this person</button>`;
     const go = (kind, label) => `<button class="btn mini primary" data-gowrite="${esc(p.id)}:${kind}">${label}</button>`;
     const stg = p.st.stage;
     if (stg === "reply") return go("reply", "Reply");
@@ -983,6 +1001,14 @@ const Networking = (() => {
       ${e.text ? (["recap", "call_sheet"].includes(e.kind) || e.text.length > 600
         ? `<details class="tl-doc"><summary>${e.kind === "recap" ? "Call recap" : e.kind === "call_sheet" ? "Call sheet" : "Full text"}${e.file ? ` · ${esc(e.file)}` : ""}</summary><div class="tl-t">${recapHtml(e.text)}</div></details>`
         : `<div class="tl-t">${esc(e.text)}</div>`) : ""}</div>${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>`).join("");
+    if (p.passive) {
+      $("person").innerHTML = `<button class="pclose" data-close>×</button>
+        <div class="phead"><div><div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title || "")}</div></div><div class="pmain">${mainAction(p)}</div></div>
+        <div class="pstage">LinkedIn connection you don't track · only the LinkedIn conversation is kept</div>
+        <div class="pcontact"><a class="pc" href="${esc(p.linkedin || liUrl(p, "reply"))}" target="_blank" rel="noopener">in LinkedIn ↗</a></div>
+        ${convSection(p) || empty("No LinkedIn messages with this person yet.")}`;
+      $("person-wrap").hidden = false; $("person").dataset.pid = id; return;
+    }
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
       <div class="phead"><div><div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title)}${p.firm ? " · " + esc(p.firm) : ""}</div></div>
         <div class="pmain">${mainAction(p)}<details class="pmenu"><summary class="btn mini ghost" title="More actions">⋯</summary><div class="pmenu-list">
@@ -1135,6 +1161,8 @@ const Networking = (() => {
     const a = t.closest("[data-act]"); if (!a) return;
     const pid = a.dataset.pid, p = pid && person(pid);
     switch (a.dataset.act) {
+      case "track": return trackPerson(pid);
+      case "other-x": return addEvents([ev(pid, "handled", { channel: "linkedin" })], "seen: " + p.name);
       case "confirm": { const c = p.st.s.copied; return addEvents([ev(pid, "message_sent", { kind: c.kind, channel: "linkedin", text: c.text })], "sent"); }
       case "notsent": return addEvents([ev(pid, "not_sent")], "not sent");
       case "req-sent": return addEvents([ev(pid, "request_sent", { channel: "linkedin" })], "request " + p.name);
@@ -1220,8 +1248,8 @@ const Networking = (() => {
   function badges() {
     const t = st.m.today;
     const n = { today: t.replies.length + t.callLog.length + t.copies.length + t.interviews.filter(x => !x.at).length
-                  + Math.min(t.followups.length + t.first.length + t.dormant.length, st.m.counters.msgLeft),
-                requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length,
+                  + otherMsgs().length + Math.min(t.followups.length + t.first.length + t.dormant.length, st.m.counters.msgLeft),
+                requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length, others: otherMsgs().length,
                 cold: t.first.length + t.followups.length + t.keepWarm.length,
                 calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length,
                 retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
@@ -1296,6 +1324,7 @@ const Networking = (() => {
     $("person-wrap").addEventListener("click", e => {
       if (e.target.id === "person-wrap" || e.target.closest("[data-close]")) { $("person-wrap").hidden = true; return; }
       const pa = e.target.closest("[data-pact]"); if (pa) return personAction(pa.dataset.pact);
+      const tr = e.target.closest('[data-act="track"]'); if (tr) return trackPerson(tr.dataset.pid);
       const un = e.target.closest("[data-undo]"); if (un) { const id = un.dataset.undo; st.ov.deleted_events = [...(st.ov.deleted_events || []), id]; model(); render(); openPerson($("person").dataset.pid); return save(OVR, d => ({ ...d, deleted_events: [...(d.deleted_events || []), id] }), "undo"); }
     });
     $("person-wrap").addEventListener("click", e => { const x = e.target.closest(".pabout, .pb-d"); if (x) x.classList.toggle("open"); });
@@ -1362,7 +1391,7 @@ const Networking = (() => {
     render(); openPerson(p.id);
     toast(`Profile saved for ${p.name}. Claude will use it at the next run.`, true);
   }
-  const signature = () => st.base ? `${(st.inbox && st.inbox.device || {}).last_run}|${st.base.generated_at}|${(st.base.linkedin_import || {}).at}|${st.base.events.length}|${(st.ov.events || []).length}|${JSON.stringify(st.ov).length}|${JSON.stringify(st.threads || {}).length}` : "";
+  const signature = () => st.base ? `${(st.inbox && st.inbox.device || {}).last_run}|${st.base.generated_at}|${(st.base.linkedin_import || {}).at}|${st.base.events.length}|${(st.ov.events || []).length}|${JSON.stringify(st.ov).length}|${JSON.stringify(st.threads || {}).length}|${Object.keys(st.others || {}).length}` : "";
   (() => {
     const t = $("nav-more-t"), box = $("nav-more"), c = $("nav-more-c"); if (!t) return;
     const set = open => { box.hidden = !open; c.textContent = open ? "▾" : "▸"; try { localStorage.setItem("navMore", open ? "1" : ""); } catch {} };

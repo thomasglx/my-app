@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 13
+VERSION = 14
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -131,6 +131,36 @@ def load_people(state):
     return slim
 
 
+def load_connections(people):
+    """LinkedIn connections you don't track (and friends/family): only their LinkedIn conversation is kept.
+       Ids "net-<name>" match the app. Cached 30 min."""
+    cache = os.path.join(DIR, "connections.json")
+    if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 1800:
+        return json.load(open(cache))
+    base = gh("export/networking.json", raw=True) or {}
+    ov = gh("state/networking_overrides.json", raw=True) or {}
+    others = gh("state/networking_linkedin_others.json", raw=True) or {}
+    tracked = {key(p["name"]) for p in people}
+    out, seen = [], set()
+    allp = list(base.get("people", [])) + [{**v, "id": k} for k, v in (ov.get("people_new") or {}).items()]
+    patch = ov.get("people") or {}
+    for p in allp:   # friends / family you keep in MyApp: LinkedIn only
+        p = {**p, **patch.get(p.get("id"), {})}
+        if p.get("relationship") in ("friend", "family") and key(p.get("name")) and key(p["name"]) not in seen:
+            seen.add(key(p["name"])); out.append({"id": p["id"], "name": p["name"], "linkedin": p.get("linkedin", "")})
+    for k, o in others.items():
+        n = key(o.get("name"))
+        if n and n not in tracked and n not in seen and n != "linkedin member":
+            seen.add(n); out.append({"id": k, "name": o["name"], "linkedin": o.get("url", "")})
+    for c in base.get("network") or []:
+        n = key(c.get("name"))
+        if n and n not in tracked and n not in seen and n != "linkedin member":
+            seen.add(n); out.append({"id": "net-" + n.replace(" ", "-"), "name": c["name"], "linkedin": c.get("url", "")})
+    os.makedirs(DIR, exist_ok=True)
+    json.dump(out, open(cache, "w"))
+    return out
+
+
 class Matcher:
     def __init__(self, people, contacts):
         self.by_name, self.by_phone, self.by_slug, self.by_email = {}, {}, {}, {}
@@ -142,6 +172,14 @@ class Matcher:
         for ph, nm in contacts.items():  # phone -> contact name -> tracked person
             pid = self.by_name.get(key(nm))
             if pid and ph not in self.by_phone: self.by_phone[ph] = pid
+
+    def set_connections(self, conns):
+        self.c_name = {key(c["name"]): c["id"] for c in conns if key(c["name"])}
+        self.c_slug = {slug(c["linkedin"]): c["id"] for c in conns if slug(c["linkedin"])}
+
+    def find_conn(self, name=None, url=None):
+        """LinkedIn only: someone you don't track (never used for SMS, WhatsApp, calls or e-mail)."""
+        return (getattr(self, "c_slug", {}).get(slug(url)) if url else None) or getattr(self, "c_name", {}).get(key(name))
 
     def find(self, name=None, phone=None, url=None):
         return (self.by_slug.get(slug(url)) if url else None) or (self.by_phone.get(phone_key(phone)) if phone else None) \
@@ -263,7 +301,7 @@ def parse_linkedin_mail(raw, m):
     if "messaging-digest" in sender:
         # "Name (headline)\n(https://…/in/slug)\n\nView message: https://www.linkedin.com/comm/messaging/thread/…"
         for name, url, thread in re.findall(r"\n([^\n()]{2,80}) \([^\n]*\)\n\((https://[^)\s]*linkedin\.com/in/[^)\s]+)\)\s*\n\s*View message: (\S+)", "\n" + plain):
-            pid = m.find(name=name.strip(), url=url)
+            pid = m.find(name=name.strip(), url=url) or m.find_conn(name=name.strip(), url=url)
             if not pid: unmatched.append({"channel": "linkedin", "who": name.strip()[:40], "at": iso(at)}); continue
             evs.append({"id": eid("li", mid, slug(url)), "person": pid, "type": "message_received", "at": iso(at), "channel": "linkedin",
                         "text": "", "digest": True, "thread_url": thread.split("?")[0]})
@@ -533,7 +571,7 @@ def read_linkedin_mail(m, since, state):
     user = os.environ.get("MYAPP_GMAIL_USER") or secret("myapp-gmail-user")
     if not pw or not user: raise RuntimeError("Gmail address or app password missing in the Keychain")
     cache = state.get("mail") or {}
-    if cache.get("v") != 2: cache = {"v": 2, "uids": [], "events": [], "unmatched": []}  # parser changed: read again
+    if cache.get("v") != 3: cache = {"v": 3, "uids": [], "events": [], "unmatched": []}  # parser changed: read again
     state["mail"] = cache
     seen = set(cache["uids"])
     imap = imaplib.IMAP4_SSL("imap.gmail.com")
@@ -1055,10 +1093,12 @@ def thread_phones(people):
             if m and len(re.sub(r"\D", "", m.group(0))) >= 9: p["phone"] = m.group(0).strip()
 
 
-def publish_tracked(state, people):
-    """Small list of the people you track (names + LinkedIn slugs) for the Safari script, so it knows whose conversations to save."""
-    names = sorted({key(p["name"]) for p in people if key(p["name"])})
-    slugs = sorted({slug(p.get("linkedin")) for p in people if slug(p.get("linkedin"))})
+def publish_tracked(state, people, conns=()):
+    """Small list of the people whose LinkedIn conversations the Safari script may save: people you track,
+       plus your other LinkedIn connections (for them only the LinkedIn conversation is kept)."""
+    allp = list(people) + list(conns)
+    names = sorted({key(p["name"]) for p in allp if key(p["name"])})
+    slugs = sorted({slug(p.get("linkedin")) for p in allp if slug(p.get("linkedin"))})
     doc = json.dumps({"names": names, "slugs": slugs}, ensure_ascii=False)
     h = hashlib.sha1(doc.encode()).hexdigest()
     if state.get("tracked_hash") == h or DRY: return
@@ -1070,13 +1110,16 @@ def publish_tracked(state, people):
     state["tracked_hash"] = h
 
 
-def process_captures(state, people):
+def process_captures(state, people, conns=()):
     """Profiles saved by the Safari script (state/captures/*.json): put each on the right person's card, then delete the file.
        Profiles of people you don't track are just deleted (nothing kept)."""
     files = gh("state/captures") or []
     if not isinstance(files, list) or not files: return "ok"
     by_slug = {slug(p.get("linkedin")): p["id"] for p in people if slug(p.get("linkedin"))}
     by_name = {key(p["name"]): p["id"] for p in people if key(p["name"])}
+    # other connections: conversations only (their profile is never kept)
+    c_slug = {slug(p.get("linkedin")): p["id"] for p in conns if slug(p.get("linkedin"))}
+    c_name = {key(p["name"]): p["id"] for p in conns if key(p["name"])}
     cur = gh("state/networking_profiles.json") or {}
     profiles = json.loads(base64.b64decode(cur["content"]).decode()) if cur.get("content") else {}
     curt = gh("state/networking_threads.json") or {}
@@ -1089,6 +1132,8 @@ def process_captures(state, people):
         except Exception:
             c = {}
         pid = by_slug.get(slug(c.get("u", ""))) or by_name.get(key(c.get("n", "")))
+        if not pid and c.get("kind") == "thread":
+            pid = c_slug.get(slug(c.get("u", ""))) or c_name.get(key(c.get("n", "")))
         if c.get("kind") == "ping":
             if c.get("status") == "same": done_names.append(("same", c.get("n", "")[:40], True))
             elif c.get("status") == "not_tracked": done_names.append(("not_tracked", "", False))
@@ -1148,7 +1193,11 @@ def main():
     since = datetime.now(timezone.utc) - timedelta(days=DAYS if not state.get("seen") else 3)
     people = load_people(state)
     try:
-        publish_tracked(state, people)
+        conns = load_connections(people)
+    except Exception as e:
+        conns = []; log("connections failed:", repr(e))
+    try:
+        publish_tracked(state, people, conns)
     except Exception as e:
         log("tracked list failed:", repr(e))
     names = {p["id"]: p["name"] for p in people}
@@ -1158,6 +1207,7 @@ def main():
     except Exception as e:
         contacts = {}; sources["contacts"] = "error: " + str(e)[:120]
     m = Matcher(people, contacts)
+    m.set_connections(conns)
     for name, fn in (("linkedin", lambda m, since: read_linkedin_mail(m, since, state)), ("sms", read_messages),
                      ("whatsapp", read_whatsapp), ("calls", read_calls),
                      ("gmail", lambda m, since: read_gmail_people(m, since, state)), ("outlook", lambda m, since: read_apple_mail(m, since, state))):
@@ -1205,7 +1255,7 @@ def main():
         try: sources["contacts_sync"] = sync_contacts(state, people, contacts)
         except Exception as e: sources["contacts_sync"] = "error: " + str(e)[:120]
     try:
-        sources["captures"] = process_captures(state, people)
+        sources["captures"] = process_captures(state, people, conns)
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     try:

@@ -19,7 +19,8 @@ const NetEngine = (() => {
     .replace(/\b(asset management|investment managers?|investment management|gestion)\b/g, " am ")
     .replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
   const GENERIC = /\b(paris|geneve|geneva|luxembourg|lux|france|europe|suisse|switzerland|schweiz|belgique|belgium|bruxelles|brussels|london|londres|uk|international|s a|sa)\b/g;
-  const firmKey = s => norm(s).replace(GENERIC, " ").replace(/\s+/g, " ").trim();
+  const _fk = new Map();
+  const firmKey = s => { const k = String(s || ""); let v = _fk.get(k); if (v === undefined) { v = norm(k).replace(GENERIC, " ").replace(/\s+/g, " ").trim(); if (_fk.size > 20000) _fk.clear(); _fk.set(k, v); } return v; };
   const firmMatch = (a, b) => { const x = firmKey(a), y = firmKey(b); return !!x && x === y; };
   const nameKey = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]+/g, " ").trim();
 
@@ -77,17 +78,32 @@ const NetEngine = (() => {
     flush();
     return out;
   }
-  function merge(base, ov, inbox, threads) {
+  const pkey = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\(.*?\)|,\s*(cfa|caia|frm|phd|msc).*$/g, " ").replace(/[^a-z]+/g, " ").trim();
+  const slugOf = u => ((String(u || "").match(/\/in\/([^/?#]+)/) || [])[1] || "").toLowerCase();
+  function merge(base, ov, inbox, threads, others) {
     const people = new Map();
     (base.people || []).forEach(p => people.set(p.id, { ...p, origin: p.origin || "excel" }));
     Object.entries(ov.people_new || {}).forEach(([id, p]) => people.set(id, { ...p, id }));
     Object.entries(ov.people || {}).forEach(([id, patch]) => { if (people.has(id)) people.set(id, { ...people.get(id), ...patch }); });
+    // Every other LinkedIn connection (and anyone who wrote to you on LinkedIn): a contact you can read, not a target.
+    // Only their LinkedIn conversation is kept. "Track" turns them into a normal contact.
+    const tk = new Set([...people.values()].map(p => pkey(p.name))), ts = new Set([...people.values()].map(p => slugOf(p.linkedin)).filter(Boolean));
+    // ids "net-<name>" are built like the Mac and the archive import do (same key), so all three land on the same contact
+    const netId = n => "net-" + String(n || "").split(/\s[–—-]\s|,/)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\(.*?\)/g, " ").replace(/[^a-z]+/g, " ").trim().replace(/ /g, "-");
+    const addPassive = (id, name, url, headline) => {
+      if (people.has(id)) { const q = people.get(id); if (q.passive && headline && !q.title) q.title = headline; if (q.passive && url && !q.linkedin) q.linkedin = url; return; }
+      const k = pkey(name); if (!k || k === "linkedin member" || tk.has(k) || (url && ts.has(slugOf(url)))) return;
+      tk.add(k); people.set(id, { id, name, title: headline || "", firm: "", linkedin: url || "", lang: "FR", seniority: "", origin: "connection", passive: true, notes: [] });
+    };
+    Object.entries(others || {}).forEach(([id, o]) => addPassive(id, o.name, o.url, ""));
+    (base.network || []).forEach(n => { const id = netId(n.name); addPassive(id, n.name, n.url, n.headline); });
     const hidden = new Set(ov.deleted_events || []);
     const seen = new Set(), events = [];
     // Mac sync events: LinkedIn e-mail notices older than the last archive import are already covered by the archive
     const archUntil = (base.linkedin_import || {}).messages_until || "";
     const mac = ((inbox || {}).events || []).filter(e => !(e.digest && archUntil && e.at <= archUntil)).map(e => ({ ...e, source: e.source || "mac" }));
-    [...(base.events || []), ...mac, ...(ov.events || [])].forEach(e => { if (!seen.has(e.id) && !hidden.has(e.id)) { seen.add(e.id); events.push(e); } });
+    const arch = Object.entries(others || {}).flatMap(([pid, o]) => people.has(pid) ? (o.msgs || []).map(m => ({ id: m.id, person: pid, type: m.type, at: m.at, channel: "linkedin", text: m.text, source: "linkedin" })) : []);
+    [...(base.events || []), ...arch, ...mac, ...(ov.events || [])].forEach(e => { if (!seen.has(e.id) && !hidden.has(e.id)) { seen.add(e.id); events.push(e); } });
     // "X accepted your invitation" e-mails that the Mac could not match (first name only): match them to the one
     // person with that first name whose request was pending at that time. Ambiguous names stay unmatched.
     ((inbox || {}).unmatched || []).filter(u => u.channel === "linkedin-accept" && u.who).forEach(u => {
@@ -173,6 +189,10 @@ const NetEngine = (() => {
                 lastContactAt: s.lastContact ? day(s.lastContact.at) : null };
     let set = (stage, label, due, prio, info = "") => Object.assign(r, { stage, label, due, prio, info });
 
+    // someone you don't target (connection, friend, family) wrote on LinkedIn in the last 14 days and you haven't answered
+    const liOpen = s.lastRecv && s.lastRecv.channel === "linkedin" && !(s.lastSent && s.lastSent.at > s.lastRecv.at) && !(s.handled && s.handled.at >= s.lastRecv.at) && diff(s.lastRecv.at, today) <= 14;
+    if (p.passive) return liOpen ? set("other_msg", "Wrote to you on LinkedIn", day(s.lastRecv.at), 90, `They wrote ${sd(s.lastRecv.at)}`) : set("connection", "LinkedIn connection", null, 97);
+    if (PERSONAL.includes(p.relationship) && liOpen) return set("other_msg", "Wrote to you on LinkedIn", day(s.lastRecv.at), 90, `They wrote ${sd(s.lastRecv.at)}`);
     if (PERSONAL.includes(p.relationship)) return set("personal", `${p.relationship[0].toUpperCase() + p.relationship.slice(1)}: not tracked`, null, 98, p.relationship_note || "");
     if (s.closed) return set("closed", "Closed", null, 99, s.closed.reason || "");
     // basis = the event a draft answers to: a new reply / acceptance / call gives a new draft
@@ -218,8 +238,8 @@ const NetEngine = (() => {
   /* -------------------------------------------------------------- everything */
   /* Build, then apply on their own what the messages say (phone, e-mail, call time, people suggested): computed again on every
      build, never stored. Thomas undoes one with "Undo", which puts its id in ov.sugg_done. */
-  function build(base, ov, offersExp, today, inbox, threads) {
-    const m1 = buildOnce(base, ov, offersExp, today, inbox, threads);
+  function build(base, ov, offersExp, today, inbox, threads, others) {
+    const m1 = buildOnce(base, ov, offersExp, today, inbox, threads, others);
     const auto = suggestions(m1, today, ov.sugg_done || {});
     if (!auto.length) { m1.auto = []; return m1; }
     const people = { ...(ov.people || {}) }, added = { ...(ov.people_new || {}) }, evs = [...(ov.events || [])];
@@ -237,13 +257,13 @@ const NetEngine = (() => {
           added[id] = { id, name: x.value, title: "", firm: src.firm || "", lang: src.lang || "FR", seniority: "", origin: "app", introduced_by: x.name, introduced_at: x.at, linkedin: "", notes: [note + " Firme à confirmer."], auto: true }; }
       }
     });
-    const m2 = buildOnce(base, { ...ov, people, people_new: added, events: evs }, offersExp, today, inbox, threads);
+    const m2 = buildOnce(base, { ...ov, people, people_new: added, events: evs }, offersExp, today, inbox, threads, others);
     m2.auto = auto;
     return m2;
   }
-  function buildOnce(base, ov, offersExp, today, inbox, threads) {
+  function buildOnce(base, ov, offersExp, today, inbox, threads, others) {
     const S = { ...DEFAULTS, ...(ov.settings || {}) };
-    const { people, events, byPerson } = merge(base, ov, inbox, threads);
+    const { people, events, byPerson } = merge(base, ov, inbox, threads, others);
     const P = [];
     people.forEach(p => { const st = derive(p, byPerson.get(p.id) || [], today, S); P.push({ ...p, st, evs: byPerson.get(p.id) || [] }); });
 
@@ -269,7 +289,8 @@ const NetEngine = (() => {
     const offerFor = firm => offers.filter(o => o.active !== false && firmMatch(o.company, firm));
 
     // Firms to contact today
-    const peopleAt = firm => P.filter(p => p.firm && firmMatch(p.firm, firm));
+    const tracked = P.filter(p => !p.passive);
+    const peopleAt = firm => tracked.filter(p => p.firm && firmMatch(p.firm, firm));
     const firms = (base.firms || []).filter(f => f.status !== "Skipped").map(f => {
       const at = peopleAt(f.firm).filter(p => p.st.stage !== "closed");
       const active = at.filter(p => !["withdraw", "withdrawn", "third"].includes(p.st.stage));
@@ -286,7 +307,7 @@ const NetEngine = (() => {
       .sort((a, b) => b.boost - a.boost || (a.newWave - b.newWave) || (a.rank || 9999) - (b.rank || 9999));
 
     // Old connections to message today (by role priority)
-    const known = new Set(P.map(p => nameKey(p.name)));
+    const known = new Set(P.filter(p => !p.passive).map(p => nameKey(p.name)));
     const catRank = c => /^A/.test(c) ? 0 : /^B/.test(c) ? 1 : /^C/.test(c) ? 2 : 9;
     const network = (base.network || []).map(n => ({ ...n, key: nameKey(n.name), lvl: levelOf(n.headline), cr: catRank(n.category) }));
     const netCandidates = network.filter(n => n.status === "To message" && n.messaged !== "Yes" && !known.has(n.key) && n.cr < 9)
@@ -461,7 +482,7 @@ const NetEngine = (() => {
       if (!["pending", "withdraw"].includes(p.st.stage)) return;
       if (!inList.has(keyOf(p.name))) events.push({ id: uid(), person: p.id, type: "withdrawn", at: nowIso, source: "sync", reason: "not in LinkedIn's sent list" });
     });
-    const known = new Map(model.P.map(p => [keyOf(p.name), p]));
+    const known = new Map(model.P.filter(p => !p.passive).map(p => [keyOf(p.name), p]));
     list.forEach(x => {
       const p = known.get(keyOf(x.name)), at = addDays(today, -x.days);
       if (p && ["pending", "withdraw"].includes(p.st.stage)) return;
@@ -646,5 +667,5 @@ const NetEngine = (() => {
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
   return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
-           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, findWhen, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
+           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, findWhen, pkey, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();
