@@ -206,7 +206,8 @@ const Networking = (() => {
 
   /* Assisted tour: opens the next profile without a profile yet in your LinkedIn window, every 30-90 s (random), max 40 a day.
      The Safari script saves each page; your Mac files it on the card. You can stop at any time; it stops by itself if you close the LinkedIn window. */
-  const TOUR_MAX = 25;
+  // a different limit every day (8 to 20), fixed for the day: a constant number would itself be a pattern
+  const tourMax = () => { const d = todayIso(); let h = 0; for (const c of d + "myapp") h = (h * 31 + c.charCodeAt(0)) >>> 0; return 8 + (h % 13); };
   const tourCount = () => { try { const x = JSON.parse(localStorage.getItem("myapp.tour") || "{}"); return x.day === todayIso() ? x.n : 0; } catch { return 0; } };
   const tourBump = () => { try { localStorage.setItem("myapp.tour", JSON.stringify({ day: todayIso(), n: tourCount() + 1 })); } catch {} };
   function tourQueue() {
@@ -217,7 +218,7 @@ const Networking = (() => {
   function tourStep() {
     const t = st.tour; if (!t) return;
     if (!t.win || t.win.closed) return tourStop("LinkedIn window closed: tour stopped.");
-    if (tourCount() >= TOUR_MAX) return tourStop(`Daily limit reached (${TOUR_MAX} profiles). Back tomorrow.`);
+    if (tourCount() >= tourMax()) return tourStop(`Daily limit reached (${tourMax()} profiles). Back tomorrow.`);
     const next = tourQueue()[0]; if (!next) return tourStop("Every profile is done.");
     st.tourSeen.add(next.id); tourBump();
     try { t.win.location.href = next.linkedin; } catch { return tourStop("Couldn't open the next profile."); }
@@ -227,7 +228,7 @@ const Networking = (() => {
     render();
   }
   function tourStart() {
-    if (tourCount() >= TOUR_MAX) return toast(`Daily limit reached (${TOUR_MAX}).`, false);
+    if (tourCount() >= tourMax()) return toast(`Daily limit reached (${tourMax()}).`, false);
     const first = tourQueue()[0]; if (!first) return toast("Every profile is done.", true);
     const win = window.open(first.linkedin, "li");                    // your click opens the window; the tour then moves it along
     if (!win) return toast("Safari blocked the window: allow pop-ups for MyApp.", false);
@@ -240,9 +241,9 @@ const Networking = (() => {
   function tourStop(msg) { if (!st.tour) return; clearTimeout(st.tour.timer); clearInterval(st.tour.tick); st.tour = null; render(); if (msg) toast(msg, true); }
   const tourCard = () => {
     const n = tourQueue().length, done = tourCount();
-    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${st.tour.count} opened this tour · ${done}/${TOUR_MAX} today<br><span class="muted small">Now: ${esc(st.tour.cur ? st.tour.cur.name : "")} · next profile in <b id="tour-next">…</b></span></div><button class="btn mini" data-tour="stop">Stop</button></div>`);
-    return card("Assisted tour", null, `<div class="tour"><div>Opens the next profile in your LinkedIn window every 30–90 s (random), ${TOUR_MAX} a day at most. The Safari script saves each one; your Mac files it within 2 minutes.<br><span class="muted small">${n} profiles to go · ${done}/${TOUR_MAX} today. Needs the "MyApp – capture" script in Safari (Userscripts app).</span></div>
-      <button class="btn mini primary" data-tour="start" ${done >= TOUR_MAX || !n ? "disabled" : ""}>Start the tour</button></div>`);
+    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${st.tour.count} opened this tour · ${done}/${tourMax()} today<br><span class="muted small">Now: ${esc(st.tour.cur ? st.tour.cur.name : "")} · next profile in <b id="tour-next">…</b></span></div><button class="btn mini" data-tour="stop">Stop</button></div>`);
+    return card("Assisted tour", null, `<div class="tour"><div>Opens the next profile in your LinkedIn window every 30–90 s (random), ${tourMax()} a day at most. The Safari script saves each one; your Mac files it within 2 minutes.<br><span class="muted small">${n} profiles to go · ${done}/${tourMax()} today. Needs the "MyApp – capture" script in Safari (Userscripts app).</span></div>
+      <button class="btn mini primary" data-tour="start" ${done >= tourMax() || !n ? "disabled" : ""}>Start the tour</button></div>`);
   };
 
   P.retrieve = () => {
