@@ -306,7 +306,7 @@ const Networking = (() => {
   P.requests = () => {
     const t = st.m.today, c = st.m.counters;
     const pend = st.m.P.filter(p => p.st.stage === "pending").sort((a, b) => (a.st.s.req.at || "").localeCompare(b.st.s.req.at || ""));
-    return counters() + `<div class="net-grid"><div class="net-col">` +
+    return line() + `<div class="net-grid"><div class="net-col">` +
       card("Firms for today", t.firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped.</div>` + t.firms.map(firmBlock).join("")) +
       card("Someone else", null, `<button class="btn mini ${st.open === "firm:" ? "" : "primary"}" data-open="firm:">${st.open === "firm:" ? "Close" : "Add a request"}</button>${st.open === "firm:" ? addForm(null) : ""}`) +
       `</div><div class="net-col">` +
@@ -314,7 +314,6 @@ const Networking = (() => {
       card("Sync with LinkedIn", null, `<form id="sent-sync" class="addp"><div class="addp-hint">LinkedIn → My Network → Manage → <b>Sent</b>: select the whole page (Cmd+A), copy, paste here. Anyone missing from that page is marked withdrawn; anyone new is added.</div>
         <textarea name="text" rows="3" placeholder="Paste the Sent invitations page"></textarea><div class="comp-btns"><span class="muted small">${st.ov.sent_sync_at ? "Last sync " + fmtT(st.ov.sent_sync_at) : "Never synced"}</span><span class="grow"></span><button class="btn mini primary">Sync</button></div></form>`) +
       card("Withdraw (3+ weeks)", st.m.P.filter(p => p.st.stage === "withdraw").length, st.m.P.filter(p => p.st.stage === "withdraw").map(p => prow(p, esc(p.st.info), `<button class="btn mini" data-act="withdrawn" data-pid="${esc(p.id)}">Withdrawn ✓</button>`)).join("") || empty("None.")) +
-      card("Waiting for acceptance", pend.length, pend.map(p => prow(p, esc(p.st.info), `<button class="btn mini ghost" data-act="accepted" data-pid="${esc(p.id)}">Accepted ✓</button>`)).join("") || empty("None.")) +
       `</div></div>`;
   };
 
