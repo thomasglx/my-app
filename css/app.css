@@ -523,3 +523,21 @@ tr.click:hover td { background: rgba(82,109,117,.06); }
 .rc-keyt { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #C0392B; margin-bottom: 3px; }
 .rc-keybox .rc-keys { margin: 0 0 0 16px; color: var(--fg); font-size: 12.5px; }
 .rc-keybox .rc-keys li::marker { color: #C0392B; }
+.limits-line { font-size: 13px; color: var(--muted); margin: -4px 0 14px; }
+.limits-line b { color: var(--fg); }
+.more-btn { margin: 8px 0 2px; }
+.chan { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; margin-right: 6px; background: var(--limestone); }
+.chan-whatsapp { background: #DCF3E3; color: #1E7A41; } .chan-sms, .chan-imessage { background: #DDEBFB; color: #2462A8; } .chan-linkedin { background: #E1E9F2; color: #2D5B85; } .chan-email { background: #F2E8D6; color: #8A6A3B; }
+.day-bubble { border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; margin-bottom: 12px; background: var(--bg); }
+.day-h { font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--ocean); margin-bottom: 6px; display: flex; justify-content: space-between; }
+.day-h span { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.call-card { display: flex; gap: 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.call-card:first-of-type { border-top: 0; }
+.call-time { font-family: var(--serif); font-size: 24px; min-width: 64px; color: var(--fg); }
+.call-main { flex: 1; min-width: 0; }
+.call-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+.rec-big { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #C0392B; background: #fff; color: #C0392B; font-weight: 700; font-size: 12px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; }
+.rec-big span { width: 18px; height: 18px; border-radius: 50%; background: #C0392B; }
+.rec-big.on { background: #C0392B; color: #fff; } .rec-big.on span { border-radius: 3px; background: #fff; animation: recblink 1s infinite; }
+.rec-big:disabled { opacity: .35; cursor: default; }

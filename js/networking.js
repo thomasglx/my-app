@@ -8,7 +8,7 @@ const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
         PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json";
   const PAGES = [["today", "Today"], ["requests", "Connection requests"], ["replies", "Replies"], ["cold", "Cold messages"],
-                 ["thanks", "Thank-you & keep warm"], ["calls", "Calls"], ["advice", "Call advice"], ["network", "Network"],
+                 ["calls", "Calls"], ["advice", "Call advice"], ["network", "Network"],
                  ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
   const KIND = { first: "first_message", followup: "followup", reply: "reply", thanks: "thanks", keep_warm: "keep_warm" };
   const st = { base: null, ov: {}, inbox: null, prompts: null, profiles: null, offers: null, m: null, page: "today", q: "",
@@ -178,6 +178,32 @@ const Networking = (() => {
   }
 
   /* Retrieve data: everyone active who still has no profile, most urgent first, with what People Data Labs will do for them. */
+  /* "See more": the first n rows, the rest behind a button */
+  const more = (key, rows, n = 5) => rows.length <= n || (st.more || {})[key] ? rows.join("") + (rows.length > n ? `<button class="btn mini ghost more-btn" data-more="${key}">Show less</button>` : "")
+    : rows.slice(0, n).join("") + `<button class="btn mini ghost more-btn" data-more="${key}">See ${rows.length - n} more…</button>`;
+  /* What you promised during calls: section C ("À faire") of each recap, last 30 days, minus thank-yous (handled apart) */
+  function promises() {
+    const done = st.ov.promises_done || {}, T = todayIso(), out = [];
+    st.m.P.forEach(p => recapsOf(p).slice(0, 1).forEach(r => {
+      if (NetEngine.diff(NetEngine.day(r.at), T) > 30) return;
+      const L = String(r.text || "").split("\n").map(x => x.trim());
+      const i = L.findIndex(x => /^#*\s*C\.\s*(À faire|A faire)/i.test(x)); if (i < 0) return;
+      let cur = null;
+      for (const x of L.slice(i + 1)) {
+        if (/^#*\s*[D-H]\.\s/.test(x) || /^Calls ·/.test(x)) break;
+        if (x.startsWith("→")) { cur = x.slice(1).trim(); out.push({ id: r.id + ":" + out.length, pid: p.id, text: cur }); }
+        else if (cur && x) out[out.length - 1].text += " " + x;
+      }
+    }));
+    return out.map(o => ({ ...o, text: o.text.replace(/\{\/?[rgb]\}|\*\*/g, "") }))
+      .filter(o => !done[o.id] && !/remerciement|thank-you|merci/i.test(o.text)
+        && /envoy|cv\b|contact|écri|ecri|mise en relation|présent|postul|candidat|relanc|rencontr|demand|appel|e-mail|mail|linkedin|prévenir|recontact|transmett/i.test(o.text));
+  }
+  const promiseRow = o => { const p = person(o.pid); return `<div class="row"><div class="row-main click" data-recapof="${esc(o.pid)}"><div class="row-title">${esc(o.text)}</div><div class="row-sub">${esc(p ? p.name : "")}${p && p.firm ? " · " + esc(p.firm) : ""}</div></div>
+      <div class="row-side"><button class="btn mini" data-promise="${esc(o.id)}">Done ✓</button></div></div>`; };
+  const line = () => { const c = st.m.counters, S = st.m.S;
+    return `<div class="limits-line">Cold messages <b>${c.sentToday}/${S.messagesDayMax}</b> today · Requests <b>${c.reqToday}/${S.requestsDayMax}</b> today, <b>${c.req7d}/${S.requests7dMax}</b> over 7 days</div>`; };
+
   P.retrieve = () => {
     const prof = st.profiles || {}, t = st.m.today;
     const urgentSet = new Set([...t.replies, ...t.nudges, ...t.first, ...t.dormant, ...t.followups, ...t.keepWarm, ...st.m.P.filter(p => p.st.stage === "thanks")].map(p => p.id));
@@ -206,42 +232,23 @@ const Networking = (() => {
   };
 
   P.today = () => {
-    const t = st.m.today, c = st.m.counters, out = [];
-    out.push(deviceBar());
-    out.push(counters());
-    const now = [];
-    t.copies.forEach(p => now.push(prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}. Did you send it?`,
-      `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)));
-    t.replies.forEach(p => now.push(msgRow(p, "reply", `${esc(CH[p.st.s.lastRecv.channel] || "LinkedIn")} · ${esc(p.st.info)}${p.st.s.lastRecv.approx ? "" : ""}`)));
-    t.callLog.forEach(p => now.push(prow(p, `Call planned ${fmtT(p.st.s.callBooked.call_at)}`, `<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)));
-    t.interviews.forEach(x => now.push(`<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div>
-      <div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
-      ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}: ask them for tips before the interview.</div>` : ""}</div>
-      <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`));
-    out.push(card("Needs you now", now.length, now.join("") || empty("Nothing urgent. Replies appear here as soon as they arrive."), "accent"));
-
-    const calls = [...t.calls.map(p => prow(p, `${p.st.s.callBooked.call_at ? fmtT(p.st.s.callBooked.call_at) : ""} · prepare the call sheet 10 min before`, `<a class="btn mini ghost" href="#networking/calls">Prepare →</a>`)),
-                   ...t.thanks.map(p => msgRow(p, "thanks", esc(p.st.info)))];
-    if (calls.length) out.push(card("Calls & thank-yous", calls.length, calls.join("")));
-
-    const msgs = [...t.first.map(p => msgRow(p, "first", esc(p.st.info))), ...t.followups.map(p => msgRow(p, "followup", esc(p.st.info))),
-                  ...t.keepWarm.map(p => msgRow(p, "keep_warm", `Keep warm · ${esc(p.st.info)}`)),
-                  ...t.nudges.map(p => msgRow(p, "reply", `No answer since your last message · ${esc(p.st.info)}`, "talking"))];
-    const dorm = t.dormant.map(p => msgRow(p, "first", `${esc(p.st.info)} · never messaged`, "dormant"));
-    const net = t.network.map(netRow);
-    out.push(card(`Messages to send <span class="muted small">· ${c.msgLeft} left today</span>`, msgs.length + dorm.length + net.length,
-      (msgs.join("") || "") + (dorm.length + net.length ? `<div class="sub-head">Old connections (${st.m.S.networkPerDay} a day, best roles first)</div>` + dorm.join("") + net.join("") : "") || empty("No message due today.")));
-
-    const reqs = [...t.referred.map(p => prow(p, `Referred by ${esc(p.introduced_by)} · priority`, `${needBtn(p, "referred")}<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button>`) + (st.open === p.id + ":referred:skip" ? needForm(p, "referred") : ""))];
-    out.push(card(`Connection requests <span class="muted small">· ${c.reqLeft} left today</span>`, null,
-      (reqs.length ? `<div class="sub-head">Referred in calls</div>` + reqs.join("") : "") +
-      (c.reqLeft ? `<div class="sub-head">Firms for today</div>` + t.firms.map(firmBlock).join("") : empty(`Limit reached (${c.req7d}/${st.m.S.requests7dMax} over 7 days). Requests come back tomorrow.`))));
-
-    const house = [...t.tasks.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.contact)} <span class="muted">· ${esc(x.firm)}</span></div><div class="row-sub">${esc(x.task)}</div><div class="row-sub small">${esc(x.origin)}</div></div><div class="row-side">${when(x.due)}<button class="btn mini" data-task="${esc(x.id)}">Done ✓</button></div></div>`),
-                   ...t.withdraw.map(p => prow(p, esc(p.st.info) + " · withdraw it on LinkedIn (My Network → Manage → Sent)", `<button class="btn mini" data-act="withdrawn" data-pid="${esc(p.id)}">Withdrawn ✓</button>`))];
-    if (house.length) out.push(card("Tasks from calls & housekeeping", house.length, house.join("")));
+    const t = st.m.today, out = [deviceBar(), line()];
+    const rep = [...t.copies.map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}. Did you send it?`,
+      `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
+      ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
+    out.push(card("Replies to send", rep.length, rep.join("") || empty("Nobody waiting for your answer."), "accent"));
+    const calls = [...t.callLog.map(p => prow(p, `Call planned ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `${recBtn(p)}<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)),
+      ...t.calls.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<a class="btn mini ghost" href="#networking/calls">Calls →</a>`)),
+      ...t.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
+        ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
+        <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`),
+      ...t.thanks.map(p => msgRow(p, "thanks", esc(p.st.info)))];
+    out.push(card("Calls & thank-yous", calls.length, calls.join("") || empty("No call today.")));
+    const pr = promises();
+    if (pr.length) out.push(card("Promised during calls", pr.length, more("today-prom", pr.map(promiseRow), 5)));
     return out.join("");
   };
+  const chan = c => `<span class="chan chan-${esc(c || "linkedin")}">${esc(CH[c] || "LinkedIn")}</span>`;
 
   function netRow(n) {
     const k = "net:" + n.key, fake = netPerson(n), ks = fake.id + ":dormant:skip";
@@ -271,72 +278,60 @@ const Networking = (() => {
   };
 
   P.replies = () => {
-    const r = st.m.P.filter(p => p.st.stage === "reply");
-    return `<div class="page-intro">People who answered, on any channel. Reply and ask when they're available (never propose slots).</div>` +
-      card("Replies to send", r.length, r.map(p => msgRow(p, "reply", `${esc(CH[p.st.s.lastRecv.channel] || "LinkedIn")} · ${esc(p.st.info)}`)).join("") || empty("No reply waiting.")) +
-      card("In conversation", null, st.m.P.filter(p => p.st.stage === "talking").sort((a, b) => (a.st.due || "9").localeCompare(b.st.due || "9")).map(p => prow(p, esc(p.st.info), when(p.st.due))).join("") || empty("None.")) +
-      card("Log a reply", null, `<div class="hint">LinkedIn: import your data archive (messages.csv) and everything is exact. Between two archives, or for WhatsApp / SMS / e-mail: open the person → "They replied" and paste their message.</div>`);
+    const r = st.m.P.filter(p => p.st.stage === "reply").sort((a, b) => (b.st.s.lastRecv.at || "").localeCompare(a.st.s.lastRecv.at || ""));
+    const before = r.filter(p => !p.st.s.callDone), after = r.filter(p => p.st.s.callDone);
+    const row = p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`);
+    return `<div class="page-intro">Everyone who answered you, on any app, newest first. Open one: their message is above Claude's draft.</div>` +
+      card("Replies to send", before.length, before.map(row).join("") || empty("Nobody waiting for your answer.")) +
+      (after.length ? card("After a call", after.length, after.map(row).join("")) : "");
   };
 
   P.cold = () => {
     const all = st.m.P, T = todayIso();
-    const first = all.filter(p => p.st.stage === "first"), fu = all.filter(p => p.st.stage === "followup");
-    const paused = [...first, ...fu].filter(p => p.st.paused);
-    const third = all.filter(p => p.st.stage === "third");
-    const t = st.m.today;
-    t.network = t.network || [];
-    return `<div class="page-intro">First messages (24 h after acceptance), the one follow-up on LinkedIn after ${st.m.S.followupDays} days, then "3rd outreach" (e-mail, on hold).</div>
-      <div class="net-grid"><div class="net-col">` +
-      card("First messages", first.filter(p => !p.st.paused).length, first.filter(p => !p.st.paused).map(p => msgRow(p, "first", esc(p.st.info) + (p.st.due > T ? ` · from ${fmt(p.st.due)}` : ""))).join("") || empty("Nobody new.")) +
-      card(`Follow-ups (day ${st.m.S.followupDays})`, fu.filter(p => !p.st.paused && p.st.due <= T).length,
-        fu.filter(p => !p.st.paused && p.st.due <= T).map(p => msgRow(p, "followup", esc(p.st.info))).join("") || empty("None due.")) +
-      (paused.length ? card("Paused: a colleague already answered", paused.length, paused.map(p => prow(p, esc(p.st.paused))).join("")) : "") +
+    const first = all.filter(p => p.st.stage === "first" && !p.st.paused);
+    const fu = all.filter(p => p.st.stage === "followup" && !p.st.paused), fuDue = fu.filter(p => p.st.due <= T), fuNext = fu.filter(p => p.st.due > T).sort((a, b) => a.st.due.localeCompare(b.st.due));
+    const dorm = all.filter(p => p.st.stage === "dormant").sort((a, b) => NetEngine.levelOf(a.title) - NetEngine.levelOf(b.title));
+    const kw = all.filter(p => p.st.stage === "keep_warm").sort((a, b) => (a.st.due || "9").localeCompare(b.st.due || "9"));
+    return line() + `<div class="net-grid"><div class="net-col">` +
+      card("First messages", first.length, more("cold-first", first.map(p => msgRow(p, "first", esc(p.st.info) + (p.st.due > T ? ` · from ${fmt(p.st.due)}` : ""))), 8) || empty("Nobody new.")) +
+      card(`Follow-ups due`, fuDue.length, more("cold-fu", fuDue.map(p => msgRow(p, "followup", esc(p.st.info)))) || empty("None due.")) +
+      card("Keep warm", kw.filter(p => p.st.due <= T).length, more("cold-kw", kw.map(p => p.st.due <= T ? msgRow(p, "keep_warm", esc(p.st.info)) : prow(p, esc(p.st.info), when(p.st.due))))) +
       `</div><div class="net-col">` +
-      card("Old connections today", t.network.length, t.network.map(netRow).join("") || empty("Done for today.")) +
-      card("Waiting for the follow-up date", fu.filter(p => p.st.due > T).length, fu.filter(p => p.st.due > T).slice(0, 30).map(p => prow(p, esc(p.st.info), when(p.st.due))).join("")) +
-      card("Connected, never messaged", all.filter(p => p.st.stage === "dormant").length, all.filter(p => p.st.stage === "dormant").sort((a, b) => NetEngine.levelOf(a.title) - NetEngine.levelOf(b.title)).slice(0, 40).map(p => msgRow(p, "first", esc(p.st.info))).join("") || empty("None.")) +
-      card("3rd outreach (e-mail, on hold)", third.length, third.map(p => prow(p, esc(p.st.info) + (p.email ? " · " + esc(p.email) : ""))).join("") || empty("None.")) +
-      `</div></div>`;
-  };
-
-  P.thanks = () => {
-    const T = todayIso(), all = st.m.P;
-    const th = all.filter(p => p.st.stage === "thanks"), kw = all.filter(p => p.st.stage === "keep_warm").sort((a, b) => (a.st.due || "9").localeCompare(b.st.due || "9"));
-    return `<div class="page-intro">Thank-you the day after the call. Keep warm at least ${Math.round(st.m.S.keepWarmDays / 7)} weeks after the last contact, on any channel.</div>
-      <div class="net-grid"><div class="net-col">` +
-      card("Thank-you", th.length, th.map(p => msgRow(p, "thanks", esc(p.st.info) + (p.st.due > T ? ` · send ${fmt(p.st.due)}` : ""))).join("") || empty("None.")) +
-      `</div><div class="net-col">` +
-      card("Keep warm", kw.length, kw.map(p => p.st.due <= T ? msgRow(p, "keep_warm", esc(p.st.info)) : prow(p, esc(p.st.info), when(p.st.due))).join("") || empty("Nobody yet.")) +
+      card("Connected, never messaged", dorm.length, more("cold-dorm", dorm.map(p => msgRow(p, "first", esc(p.st.info))))) +
+      card("Next follow-ups", fuNext.length, more("cold-fun", fuNext.map(p => prow(p, esc(p.st.info), when(p.st.due))))) +
       `</div></div>`;
   };
 
   P.calls = () => {
-    const all = st.m.P;
+    const all = st.m.P, T = todayIso();
     const up = all.filter(p => p.st.stage === "call").sort((a, b) => (a.st.s.callBooked.call_at || "9").localeCompare(b.st.s.callBooked.call_at || "9"));
     const log = all.filter(p => p.st.stage === "call_log");
+    const th = all.filter(p => p.st.stage === "thanks");
     const done = all.filter(p => p.st.s.callDone).sort((a, b) => b.st.s.callDone.at.localeCompare(a.st.s.callDone.at));
-    const callRow = p => {
-      const at = p.st.s.callBooked.call_at, same = at ? up.filter(o => o.id !== p.id && NetEngine.day(o.st.s.callBooked.call_at) === NetEngine.day(at)) : [];
-      return `<div class="row stack"><div class="row-main"><div class="row-title">${pname(p)} <span class="muted">· ${esc(p.firm || p.title)}</span></div>
-        <div class="row-sub">${at ? fmtT(at) : `<span class="late">date to set</span>`}${p.phone ? " · " + esc(p.phone) : ""} · best channel ${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</div>
-        ${same.length ? `<div class="row-sub small">Same day: ${same.map(o => esc(o.name) + " " + fmtT(o.st.s.callBooked.call_at).split(" ").pop()).join(", ")}</div>` : ""}
-        </div>
-        <div class="row-side"><input type="datetime-local" class="dt" data-calldt="${esc(p.id)}" value="${esc((at || "").slice(0, 16))}">
-          ${at ? `<button class="btn mini ghost" data-act="ics" data-pid="${esc(p.id)}">Calendar</button>` : ""}
-          <button class="btn mini ghost" data-act="vcard" data-pid="${esc(p.id)}">iPhone contact</button>
-          ${recBtn(p)}
-          <button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button></div></div>`;
-    };
-    return `<div class="page-intro">Before: the contact card for your iPhone, the calendar event with a 30-min reminder, the call sheet. After: "Done", then your recap.</div>
-      <div class="net-grid"><div class="net-col">` +
-      card("Upcoming", up.length, up.map(callRow).join("") || empty("No call booked.")) +
+    const time = at => /T\d\d:\d\d/.test(at || "") ? new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "time to set";
+    const callCard = p => { const at = p.st.s.callBooked.call_at;
+      return `<div class="call-card"><div class="call-time">${esc(time(at))}</div>
+        <div class="call-main"><div class="row-title">${pname(p)} <span class="muted">· ${esc(p.firm || p.title)}</span></div>
+          <div class="row-sub">${p.phone ? esc(p.phone) + " · " : ""}best channel ${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</div>
+          <div class="call-btns"><input type="datetime-local" class="dt" data-calldt="${esc(p.id)}" value="${esc((at || "").slice(0, 16))}">
+            ${at ? `<button class="btn mini ghost" data-act="ics" data-pid="${esc(p.id)}">Calendar</button>` : ""}
+            <button class="btn mini ghost" data-act="vcard" data-pid="${esc(p.id)}">iPhone contact</button>
+            <button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button></div></div>
+        ${recBtn(p, true)}</div>`; };
+    const days = {}; up.forEach(p => { const d = NetEngine.day(p.st.s.callBooked.call_at) || "To set"; (days[d] = days[d] || []).push(p); });
+    const dayLabel = d => d === "To set" ? "Date to set" : d === T ? "Today" : NetEngine.diff(T, d) === 1 ? "Tomorrow" : new Date(d + "T12:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
+    const pr = promises();
+    return `<div class="net-grid"><div class="net-col">` +
+      card("Upcoming", up.length, Object.entries(days).map(([d, ps]) => `<div class="day-bubble"><div class="day-h">${esc(dayLabel(d))}<span>${ps.length} call${ps.length > 1 ? "s" : ""}</span></div>${ps.map(callCard).join("")}</div>`).join("") || empty("No call booked.")) +
       (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
+      card("Thank-yous to send", th.length, th.map(p => msgRow(p, "thanks", esc(p.st.info) + (p.st.due > T ? ` · send ${fmt(p.st.due)}` : ""))).join("") || empty("None.")) +
+      (pr.length ? card("Promised during calls", pr.length, more("calls-prom", pr.map(promiseRow), 6)) : "") +
       `</div><div class="net-col">` +
-      card("Calls done", done.length, done.map(p => {
-        const recap = recapsOf(p)[0], keys = recap ? recapKeys(recap.text).slice(0, 2) : [];
-        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)} · ${recap ? `<span class="rc-ok">✓ Recap</span>` : `<span class="muted">No recap yet</span>`}${keys.length ? `<br><span class="note">${keys.map(esc).join(" · ")}</span>` : ""}`,
+      card("Calls done", done.length, more("calls-done", done.map(p => {
+        const recap = recapsOf(p)[0], keys = recap ? recapKeys(recap.text).slice(0, 1) : [];
+        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)} · ${recap ? `<span class="rc-ok">✓ Recap</span>` : `<span class="muted">No recap</span>`}${keys.length ? `<br><span class="note">${esc(short(keys[0]))}</span>` : ""}`,
           `<button class="btn mini ${recap ? "" : "ghost"}" data-recapof="${esc(p.id)}">${recap ? "Open recap" : "Add recap"}</button>`);
-      }).join("") || empty("None yet.")) + `</div></div>`;
+      }), 10) || empty("None yet.")) + `</div></div>`;
   };
 
   /* Advice from the call recaps: the "Retour Conseils" block ([Catégorie] lines), else the "Conseils" bullets */
@@ -511,7 +506,9 @@ const Networking = (() => {
      iPhone on speaker, the Mac's microphone records. On Stop the file goes to Downloads as
      MyApp-call__<person id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a; the Mac program transcribes it locally (Whisper),
      then the next run writes the recap and the thank-you draft. Nothing is uploaded before transcription. */
-  const recBtn = p => st.rec && st.rec.pid === p.id
+  const recBtn = (p, big) => big
+    ? `<button class="rec-big ${st.rec && st.rec.pid === p.id ? "on" : ""}" data-rec="${esc(p.id)}" ${st.rec && st.rec.pid !== p.id ? "disabled" : ""} title="Record the call (iPhone on speaker)"><span></span>${st.rec && st.rec.pid === p.id ? "Stop" : "Record"}</button>`
+    : st.rec && st.rec.pid === p.id
     ? `<button class="btn mini rec on" data-rec="${esc(p.id)}">■ Stop</button>`
     : `<button class="btn mini rec" data-rec="${esc(p.id)}" ${st.rec ? "disabled" : ""} title="Record the call (iPhone on speaker)">● Record call</button>`;
   function recBar() {
@@ -761,6 +758,9 @@ const Networking = (() => {
     const sg = t.closest("[data-stage]"); if (sg) { st.stageF = sg.dataset.stage; return render(); }
     const pr = t.closest("[data-prompt]"); if (pr) { st.promptSel = pr.dataset.prompt; return render(); }
     const rs = t.closest("[data-restore]"); if (rs) { const cur = st.prompts.prompts.find(p => p.id === st.promptSel); $("prompt-text").value = cur.versions[+rs.dataset.restore].text; return toast("Loaded. Press Save to make it the current version.", true); }
+    const mo = t.closest("[data-more]"); if (mo) { st.more = { ...(st.more || {}), [mo.dataset.more]: !(st.more || {})[mo.dataset.more] }; return render(); }
+    const pm = t.closest("[data-promise]");
+    if (pm) { const cur = { ...(st.ov.promises_done || {}), [pm.dataset.promise]: nowIso() }; st.ov.promises_done = cur; render(); return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "promise done"); }
     const ad = t.closest("[data-advice]");
     if (ad && ad.dataset.auto) { const id = ad.dataset.advice, cur = { ...(st.ov.advice_todo || {}) }; cur[id] ? delete cur[id] : (cur[id] = nowIso()); st.ov.advice_todo = cur; render(); return save(OVR, d => ({ ...d, advice_todo: cur }), "advice to do"); }
     if (ad) { const list = (st.ov.advice || []).map(a => a.id === ad.dataset.advice ? { ...a, to_todo: !a.to_todo } : a); st.ov.advice = list; render(); return save(OVR, d => ({ ...d, advice: list }), "advice"); }
@@ -836,8 +836,8 @@ const Networking = (() => {
     const t = st.m.today;
     const n = { today: t.replies.length + t.callLog.length + t.copies.length + t.interviews.filter(x => !x.at).length,
                 requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length,
-                cold: t.first.length + t.followups.length + t.network.length, thanks: t.thanks.length + t.keepWarm.length,
-                calls: st.m.P.filter(p => p.st.stage === "call" || p.st.stage === "call_log").length,
+                cold: t.first.length + t.followups.length + t.keepWarm.length,
+                calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length,
                 retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
     Object.entries(n).forEach(([k, v]) => { const el = $("nb-" + k); if (el) el.textContent = v || ""; });
   }

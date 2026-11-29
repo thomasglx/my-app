@@ -9,7 +9,7 @@ const NetEngine = (() => {
   const day = s => String(s || "").slice(0, 10);
   const sd = s => D(s).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-  const DEFAULTS = { requestsDayMax: 12, requests7dMax: 80, messagesDayMax: 18, networkPerDay: 5,
+  const DEFAULTS = { requestsDayMax: 20, requests7dMax: 100, messagesDayMax: 15, networkPerDay: 5,
                      followupDays: 10, keepWarmDays: 56, withdrawDays: 21, perFirm: 2 };
 
   /* Firm names written in different ways must match ("ODDO BHF AM" / "ODDO BHF Asset Management") */
@@ -163,7 +163,8 @@ const NetEngine = (() => {
     });
 
     // Counters
-    const sentToday = events.filter(e => e.type === "message_sent" && !e.approx && day(e.at) === today && (e.channel || "linkedin") === "linkedin").length;
+    // only cold approaches count against the daily limit (1st message, follow-up, 3rd outreach); replies and thank-yous don't
+    const sentToday = events.filter(e => e.type === "message_sent" && !e.approx && day(e.at) === today && (e.channel || "linkedin") === "linkedin" && ["first", "followup", "third"].includes(e.kind)).length;
     const reqToday = events.filter(e => e.type === "request_sent" && day(e.at) === today).length;
     const req7d = events.filter(e => e.type === "request_sent" && diff(e.at, today) < 7 && diff(e.at, today) >= 0).length;
     const reqLeft = Math.max(0, Math.min(S.requestsDayMax - reqToday, S.requests7dMax - req7d));
