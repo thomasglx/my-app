@@ -404,7 +404,8 @@ const Networking = (() => {
     const stages = [...new Set(st.m.P.map(p => p.st.label))];
     const list = st.m.P.filter(p => (!st.stageF || p.st.label === st.stageF) && (!q || (p.name + " " + p.firm + " " + p.title).toLowerCase().includes(q)))
       .sort((a, b) => a.st.prio - b.st.prio || (b.st.lastContactAt || "").localeCompare(a.st.lastContactAt || ""));
-    return tabs() + `<div class="seg wrap"><button class="seg-b ${!st.stageF ? "on" : ""}" data-stage="">All <span>${st.m.P.length}</span></button>${stages.map(s => `<button class="seg-b ${st.stageF === s ? "on" : ""}" data-stage="${esc(s)}">${esc(s)} <span>${st.m.P.filter(p => p.st.label === s).length}</span></button>`).join("")}</div>
+    let hist = []; try { hist = JSON.parse(localStorage.getItem("myapp.netq") || "[]"); } catch {}
+    return tabs() + (hist.length ? `<div class="qhist"><span class="muted small">Recent searches:</span>${hist.map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : "") + `<div class="seg wrap"><button class="seg-b ${!st.stageF ? "on" : ""}" data-stage="">All <span>${st.m.P.length}</span></button>${stages.map(s => `<button class="seg-b ${st.stageF === s ? "on" : ""}" data-stage="${esc(s)}">${esc(s)} <span>${st.m.P.filter(p => p.st.label === s).length}</span></button>`).join("")}</div>
       <table class="ftable"><thead><tr><th>Name</th><th>Firm</th><th>Stage</th><th>Next</th><th>Last contact</th><th>Channel</th></tr></thead><tbody>` +
       list.map(p => `<tr data-person="${esc(p.id)}" class="click"><td class="b">${esc(p.name)}</td><td>${esc(p.firm || "")}</td><td><span class="stage-chip">${esc(p.st.label)}</span>${p.st.paused ? ' <span class="muted small">paused</span>' : ""}</td>
         <td>${when(p.st.due)}</td><td>${esc(fmt(p.st.lastContactAt))}</td><td>${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</td></tr>`).join("") + `</tbody></table>`;
@@ -426,12 +427,12 @@ const Networking = (() => {
   P.stats = () => {
     const f = NetEngine.funnel(st.m, todayIso()), S = st.m.S;
     const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
-    const rows = f.rows.map(r => `<tr><td class="b">${fmt(r.week)}</td><td>${r.requests}</td><td>${r.accepted} <span class="muted">${pct(r.accepted, r.requests)}</span></td><td>${r.first}</td><td>${r.replies} <span class="muted">${pct(r.replies, r.first)}</span></td><td>${r.booked}</td><td>${r.calls}</td></tr>`).join("");
+    const rows = f.rows.filter(r => r.week >= "2026-11-23").reverse().map(r => `<tr><td class="b">${fmt(r.week)} – ${fmt(NetEngine.addDays(r.week, 6))}</td><td>${r.requests}</td><td>${r.accepted} <span class="muted">${pct(r.accepted, r.requests)}</span></td><td>${r.first}</td><td>${r.replies} <span class="muted">${pct(r.replies, r.first)}</span></td><td>${r.booked}</td><td>${r.calls}</td></tr>`).join("");
     const seg = Object.entries(f.seg).map(([k, [n, a]]) => kpi(`Acceptance · ${k}`, pct(a, n), `${a} of ${n} requests`)).join("");
-    return `<div class="page-intro">Where people drop off, week by week. Dates imported from the Excel are partly estimated; from now on everything is exact.</div>` +
-      card("Weekly funnel", null, `<table class="ftable"><thead><tr><th>Week of</th><th>Requests</th><th>Accepted</th><th>First messages</th><th>Replies</th><th>Calls booked</th><th>Calls done</th></tr></thead><tbody>${rows}</tbody></table>`) +
+    return `<div class="page-intro">Where people drop off, week by week, since the week of 23 November (newest first).</div>` +
+      card("Weekly funnel", null, `<table class="ftable"><thead><tr><th>Week</th><th>Requests</th><th>Accepted</th><th>First messages</th><th>Replies</th><th>Calls booked</th><th>Calls done</th></tr></thead><tbody>${rows}</tbody></table>`) +
       `<div class="kpis three">${seg}</div><div class="hint">Senior / junior is recorded for every request you add from now on.</div>` +
-      card("Limits", null, `<form id="settings-form" class="settings">${[["requestsDayMax", "Requests per day"], ["requests7dMax", "Requests per 7 days"], ["messagesDayMax", "LinkedIn messages per day"], ["networkPerDay", "Old connections per day"], ["followupDays", "Follow-up after (days)"], ["keepWarmDays", "Keep warm after (days)"]]
+      card("Limits", null, `<form id="settings-form" class="settings">${[["requestsDayMax", "Requests per day"], ["requests7dMax", "Requests per 7 days"], ["messagesDayMax", "Cold LinkedIn messages per day"], ["followupDays", "Follow-up after (days)"], ["keepWarmDays", "Keep warm after (days)"]]
         .map(([k, l]) => `<label>${l}<input type="number" min="0" name="${k}" value="${S[k]}"></label>`).join("")}<button class="btn mini primary">Save</button></form>`) +
       card("Your hooks", null, `<form id="hooks-form"><div class="addp-hint">What you share with people: one per line, <b>Label: word, word</b>. Shown as "In common with you" on each contact card and given to Claude for drafts. Stays in your private repo.</div>
         <textarea class="ptext" name="hooks" rows="10" placeholder="SKEMA: skema">${esc(((st.ov.settings || {}).hooks || []).join("\n"))}</textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`);
@@ -774,6 +775,7 @@ const Networking = (() => {
     const sg = t.closest("[data-stage]"); if (sg) { st.stageF = sg.dataset.stage; return render(); }
     const pr = t.closest("[data-prompt]"); if (pr) { st.promptSel = pr.dataset.prompt; return render(); }
     const rs = t.closest("[data-restore]"); if (rs) { const cur = st.prompts.prompts.find(p => p.id === st.promptSel); $("prompt-text").value = cur.versions[+rs.dataset.restore].text; return toast("Loaded. Press Save to make it the current version.", true); }
+    const qh = t.closest("[data-q]"); if (qh) { st.q = qh.dataset.q; $("net-search").value = st.q; return render(); }
     const ac = t.closest("[data-advcat]"); if (ac) { st.advCat = ac.dataset.advcat; return render(); }
     const ir = t.closest("[data-ivrole]"); if (ir) { st.ivRole = ir.dataset.ivrole; return render(); }
     for (const [attr, key] of [["advhide", "advice_hidden"], ["ivhide", "iv_hidden"]]) {
@@ -913,6 +915,10 @@ const Networking = (() => {
   let bound = false;
   function bind() {
     $("net-search").addEventListener("input", e => { st.q = e.target.value; render(); });
+    $("net-search").addEventListener("change", e => {                // remember searches (this browser only)
+      const q = e.target.value.trim(); if (q.length < 2) return;
+      try { const h = JSON.parse(localStorage.getItem("myapp.netq") || "[]").filter(x => x !== q); h.unshift(q); localStorage.setItem("myapp.netq", JSON.stringify(h.slice(0, 8))); } catch {}
+    });
     $("net-body").addEventListener("click", onClick);
     $("net-body").addEventListener("change", onChange);
     $("net-body").addEventListener("submit", onSubmit);
