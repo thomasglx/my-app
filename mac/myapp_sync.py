@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 29
+VERSION = 30
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -120,6 +120,11 @@ def load_people(state):
         if p and not p.get("phone") and e.get("type") == "message_received" and e.get("text"):
             m = PH.search(e["text"].replace("\u202a", "").replace("\u202c", ""))
             if m and len(re.sub(r"\D", "", m.group(0))) >= 9: p["phone"] = m.group(0).strip()
+    for e in state.get("live_events") or []:   # messages your LinkedIn window just received
+        p = people.get(e.get("person"))
+        if p and not p.get("phone") and e.get("type") == "message_received" and e.get("text"):
+            m = PH.search(e["text"])
+            if m and len(re.sub(r"\D", "", m.group(0))) >= 9: p["phone"] = m.group(0).strip()
     try:
         thread_phones(list(people.values()))
     except Exception as e:
@@ -129,6 +134,12 @@ def load_people(state):
     os.makedirs(DIR, exist_ok=True)
     json.dump(slim, open(cache, "w"))
     return slim
+
+
+def people_stale():
+    """A new message may carry a phone number: rebuild the people list on the next run (it goes to Contacts at once)."""
+    try: os.remove(os.path.join(DIR, "people.json"))
+    except OSError: pass
 
 
 def load_connections(people):
@@ -1334,6 +1345,7 @@ def process_captures(state, people, conns=()):
                 lev.append({"id": i, "person": q, "type": "message_sent" if it.get("type") == "message_sent" else "message_received", "at": it.get("at") or iso(datetime.now(timezone.utc)),
                             "channel": "linkedin", "text": it["t"][:5000], **({"thread_url": it["thread"]} if it.get("thread") else {}), **({"partial": True} if it.get("partial") else {}), "live": True})
             state["live_at"] = iso(datetime.now(timezone.utc))
+            people_stale()
             cut = iso(datetime.now(timezone.utc) - timedelta(days=120))
             state["live_events"] = [e for e in lev if e["at"] >= cut][-3000:]
             if not DRY:
@@ -1380,6 +1392,7 @@ def process_captures(state, people, conns=()):
                 "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
         if curt.get("sha"): body["sha"] = curt["sha"]
         gh("state/networking_threads.json", "PUT", body)
+        people_stale()
     # Confirmation on the Mac (never on the LinkedIn page): what was just read
     uniq = list(dict(((k, n), (k, n, t)) for k, n, t in done_names).values())
     ok = [f"{n} ({k})" for k, n, t in uniq if t and k in ("profile", "conversation")]
