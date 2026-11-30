@@ -523,11 +523,17 @@ const NetEngine = (() => {
     for (let i = weeks - 1; i >= 0; i--) rows.push({ week: addDays(w0, -7 * i), requests: 0, accepted: 0, first: 0, replies: 0, booked: 0, calls: 0 });
     const idx = new Map(rows.map((r, i) => [r.week, i]));
     const replied = new Set();
+    // acceptance is counted in the week the request was sent (share of that week's requests accepted so far):
+    // acceptances read later from a paste or an e-mail carry the date they were seen, not a real date
+    const reqWeek = new Map();
+    model.events.forEach(e => { if (e.type === "request_sent") reqWeek.set(e.person, monday(e.at)); });
+    const accDone = new Set();
     model.events.forEach(e => {
+      if (e.type === "accepted" && reqWeek.has(e.person) && !accDone.has(e.person)) { const r = rows[idx.get(reqWeek.get(e.person))]; if (r) { r.accepted++; accDone.add(e.person); } }
       if (e.approx && e.type !== "request_sent" && e.type !== "message_sent") return;
       const r = rows[idx.get(monday(e.at))]; if (!r) return;
       if (e.type === "request_sent") r.requests++;
-      else if (e.type === "accepted") r.accepted++;
+      else if (e.type === "accepted") {}
       else if (e.type === "message_sent" && e.kind === "first") r.first++;
       else if (e.type === "message_received" && !replied.has(e.person + r.week)) { replied.add(e.person + r.week); r.replies++; }
       else if (e.type === "call_booked") r.booked++;

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 23
+VERSION = 24
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1259,6 +1259,11 @@ def process_captures(state, people, conns=()):
     saved = conv = 0
     done_names = []
     for f in files:
+        m_list = re.match(r"(\d{13})-(sent|connections)\.json$", f.get("name", ""))
+        if m_list:   # Sent / Connections pages: read by MyApp (requests sync), not here; removed after 2 days
+            if not DRY and time.time() * 1000 - int(m_list.group(1)) > 2 * 86400e3:
+                gh(f["path"], "DELETE", {"message": "Old list removed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            continue
         try:
             c = json.loads(gh_bytes(f["path"]).decode("utf-8"))
         except Exception:

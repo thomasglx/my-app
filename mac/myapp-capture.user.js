@@ -7,7 +7,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      16
+// @version      17
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -105,10 +105,10 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 16 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 17 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v16: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v17: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -196,7 +196,7 @@
     if (!items.length) return;
     items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 16 });
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 17 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -254,6 +254,28 @@
     // one line per page type in the Mac log, so a change in LinkedIn's page can be spotted and fixed
     const d = `list_${location.pathname.startsWith("/messaging") ? "msg" : "page"}_${list.length ? (parsed ? "ok" : "unparsed") : "none"}`;
     if (d !== listDiag && (list.length || location.pathname.startsWith("/messaging"))) { listDiag = d; log(d, list.length, parsed); if (!said.has(d)) { said.add(d); ping("debug_" + d + "_" + list.length + "_" + parsed); } }
+  }, 2000);
+
+  /* Your Sent invitations page and your Connections page: read when you open them (and again when you scroll and more loads),
+     so MyApp syncs your requests by itself (no copy-paste). Only your own lists, nothing is clicked. */
+  let listLen = {}, listT = 0;
+  setInterval(() => {
+    const kind = /\/mynetwork\/invitation-manager\/sent/.test(location.pathname) ? "sent" : /\/mynetwork\/invite-connect\/connections/.test(location.pathname) ? "connections" : "";
+    if (!kind) return;
+    const text = (document.querySelector("main") || document.body).innerText || "";
+    if (text.length < 300 || text.length < (listLen[kind] || 0) + 300) return;
+    clearTimeout(listT);
+    listT = setTimeout(async () => {
+      const now = (document.querySelector("main") || document.body).innerText || "";
+      if (now.length < (listLen[kind] || 0) + 300) return;
+      listLen[kind] = now.length;
+      const t = await token(); if (!t) return;
+      const body = JSON.stringify({ kind, t: now.slice(0, 300000), at: new Date().toISOString(), v: 17 });
+      gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-${kind}.json`,
+        headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "List: " + kind, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+        onload: r => log(kind, "list → GitHub", r.status) });
+    }, 2500);
   }, 2000);
 
   let pending = "";

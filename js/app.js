@@ -71,7 +71,7 @@
     setTimeout(() => { btn.className = "btn ghost refresh"; btn.innerHTML = `↻ Refresh <span class="rtime">${label.includes("Failed") ? "last try failed" : "checked " + hhmm()}</span>`; }, 3500);
   }
   $("btn-refresh").addEventListener("click", e => doRefresh(e.currentTarget, Offers.signature, () => Offers.show()));
-  $("btn-net-refresh").addEventListener("click", e => doRefresh(e.currentTarget, Networking.signature, () => Networking.refresh()));
+  $("btn-net-refresh")?.addEventListener("click", e => doRefresh(e.currentTarget, Networking.signature, () => Networking.refresh()));
   window.addEventListener("hashchange", start);
   // Refresh when coming back to the app, at most every 2 minutes
   document.addEventListener("visibilitychange", () => { if (!document.hidden && GH.getToken() && Date.now() - lastOk > 120000) start(); });
