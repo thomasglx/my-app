@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 20
+VERSION = 21
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1267,10 +1267,11 @@ def main():
     state = json.load(open(sp)) if os.path.exists(sp) else {}
     since = datetime.now(timezone.utc) - timedelta(days=DAYS if not state.get("seen") else 3)
     people = load_people(state)
+    conn_status = ""
     try:
         conns = load_connections(people)
     except Exception as e:
-        conns = []; log("connections failed:", repr(e))
+        conns = []; log("connections failed:", repr(e)); conn_status = "error: " + repr(e)[:150]
     if not conns:   # a failed download must never shrink the list (old copy kept until the next good one)
         try: conns = json.load(open(os.path.join(DIR, "connections_ok.json")))
         except Exception: pass
@@ -1280,7 +1281,7 @@ def main():
     try:
         publish_tracked(state, people, conns)
     except Exception as e:
-        log("tracked list failed:", repr(e))
+        log("tracked list failed:", repr(e)); conn_status = (conn_status + " | publish: " + repr(e)[:120]).strip(" |")
     names = {p["id"]: p["name"] for p in people}
     sources, events, unmatched = {}, [], []
     try:
@@ -1342,6 +1343,7 @@ def main():
     if not DRY:
         try: state["tab_status"] = keep_linkedin_app(state) or keep_linkedin_tab(state)
         except Exception as e: state["tab_status"] = "error: " + str(e)[:80]
+    sources["connections"] = conn_status or f"ok ({len(conns)})"
     events += state.get("live_events", [])
     ls = state.get("live_status") or ""
     sources["live"] = ("Safari closed: no live LinkedIn" if state.get("tab_status") == "safari closed" else f"ok ({ls})" if "_ok" in ls else ls or "waiting for the LinkedIn tab in Safari") + (f" · last message {state['live_at'][11:16]} UTC" if state.get("live_at") else "")
