@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 22
+VERSION = 23
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1096,6 +1096,84 @@ def keep_linkedin_tab(state):
     return state["tab_status"]
 
 
+DRAFT_MODEL = "claude-sonnet-5-5"
+DRAFT_RULES = """Tu écris pour Thomas Galoux (étudiant MSc FMI à SKEMA, vise l'equity research / l'analyse buy-side) la réponse à envoyer
+à une personne de son réseau. Suis exactement les consignes ci-dessous (son prompt « Reply »), le ton de la conversation et la même
+langue et le même tu/vous. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring. N'invente aucun fait : si une
+information manque (une date, une réponse à une question personnelle), mets-la entre crochets [à compléter].
+Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
+
+
+def anthropic_call(key, system, user, max_tokens=1200):
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
+                                 data=json.dumps({"model": DRAFT_MODEL, "max_tokens": max_tokens, "system": system,
+                                                  "messages": [{"role": "user", "content": user}]}).encode())
+    req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
+    with urllib.request.urlopen(req, timeout=90) as r:
+        d = json.loads(r.read())
+    return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+
+
+def process_draft_requests(state):
+    """Reply drafts asked by MyApp (state/networking_draft_requests.json) → written with your API key (Keychain, never leaves
+       this Mac) into state/networking_drafts.json. MyApp shows them in the composer; nothing is sent by itself."""
+    key = secret("myapp-anthropic")
+    if not key: return "no key"
+    if state.get("api_ok") != key[-6:]:   # first time with this key: one tiny call to check it works
+        try:
+            anthropic_call(key, "Answer with one word.", "Say OK.", max_tokens=5)
+            state["api_ok"] = key[-6:]; log("API key works")
+        except urllib.error.HTTPError as e:
+            return f"error: API key refused ({e.code})" if e.code in (401, 403) else f"error: API {e.code}"
+    cur = gh("state/networking_draft_requests.json") or {}
+    reqs = (json.loads(base64.b64decode(cur["content"]).decode()) if cur.get("content") else {}).get("requests") or {}
+    if not reqs: return "ok"
+    curd = gh("state/networking_drafts.json") or {}
+    drafts_doc = json.loads(base64.b64decode(curd["content"]).decode()) if curd.get("content") else {"drafts": {}}
+    prompts = gh("state/networking_prompts.json", raw=True) or {}
+    ptext = {x["id"]: x["versions"][-1]["text"] for x in prompts.get("prompts", [])}
+    tries = state.setdefault("draft_tries", {})
+    done, wrote = [], 0
+    for k, it in list(reqs.items())[:6]:
+        if k in drafts_doc.get("drafts", {}): done.append(k); continue
+        if tries.get(k, 0) >= 3: done.append(k); continue
+        tries[k] = tries.get(k, 0) + 1
+        system = DRAFT_RULES + "\n\n## Son prompt « " + it.get("prompt_id", "reply") + " »\n" + ptext.get(it.get("prompt_id", "reply"), "")
+        user = json.dumps({k2: it.get(k2) for k2 in ("person", "form", "channel", "reason", "profile", "conversation", "linkedin_thread", "agenda")}, ensure_ascii=False)
+        user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
+        try:
+            out = anthropic_call(key, system, user)
+            m = re.search(r"\{[\s\S]*\}", out)
+            j = json.loads(m.group(0)) if m else {"text": out.strip()}
+            if not j.get("text"): continue
+            drafts_doc.setdefault("drafts", {})[k] = {"text": j["text"].strip(), "form": j.get("form") or it.get("form", ""), "why": j.get("why", ""),
+                                                      "at": iso(datetime.now(timezone.utc)), "by": "claude-api"}
+            done.append(k); wrote += 1
+        except urllib.error.HTTPError as e:
+            log("draft API error:", e.code, e.read()[:300])
+            if e.code in (401, 403): return f"error: API key refused ({e.code})"
+            if e.code == 400: done.append(k)
+        except Exception as e:
+            log("draft failed:", repr(e))
+    if DRY: return f"ok ({wrote} drafts)"
+    if wrote:
+        drafts_doc["updated"] = iso(datetime.now(timezone.utc))
+        body = {"message": f"Drafts: {wrote} written by Claude (API)", "content": base64.b64encode(json.dumps(drafts_doc, ensure_ascii=False, indent=1).encode()).decode(),
+                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+        if curd.get("sha"): body["sha"] = curd["sha"]
+        gh("state/networking_drafts.json", "PUT", body)
+        notify("MyApp", f"{wrote} reply draft{'s' if wrote > 1 else ''} ready")
+    if done:
+        cur2 = gh("state/networking_draft_requests.json") or {}
+        doc = json.loads(base64.b64decode(cur2["content"]).decode()) if cur2.get("content") else {}
+        rq = {k: v for k, v in (doc.get("requests") or {}).items() if k not in done}
+        body = {"message": "Draft requests done", "content": base64.b64encode(json.dumps({"requests": rq}, ensure_ascii=False).encode()).decode(),
+                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+        if cur2.get("sha"): body["sha"] = cur2["sha"]
+        gh("state/networking_draft_requests.json", "PUT", body)
+    return f"ok ({wrote} written)" if wrote else "ok"
+
+
 def process_outbox(state):
     """iMessages you clicked "Send by iMessage" for in MyApp (state/networking_outbox.json). Sent 20 s after the click,
        so the Cancel button has time to work. The sent message then comes back by itself from Messages' history."""
@@ -1325,6 +1403,10 @@ def main():
         sources["offers_live"] = live_offers(state)
     except Exception as e:
         sources["offers_live"] = "error: " + str(e)[:120]; log("offers live failed:", repr(e))
+    try:
+        sources["drafts_api"] = process_draft_requests(state)
+    except Exception as e:
+        sources["drafts_api"] = "error: " + str(e)[:120]; log("drafts api failed:", repr(e))
     try:
         sources["outbox"] = process_outbox(state)
     except Exception as e:

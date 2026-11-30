@@ -6,7 +6,7 @@
    - state/networking_profiles.json    LinkedIn profile text pasted per person */
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
-        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json";
+        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", DREQ = "state/networking_draft_requests.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json";
   const PAGES = [["today", "Today"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Retrieve data"], ["prompts", "Prompts"], ["stats", "Stats"]];
@@ -178,7 +178,10 @@ const Networking = (() => {
   function promptOf(id) { const p = (st.prompts.prompts || []).find(x => x.id === id); return p ? p.versions[p.versions.length - 1].text : ""; }
   function draftFor(p, kind, form) {
     const key = p.id + ":" + kind;
-    if (st.drafts[key] && st.drafts[key].form === form) return st.drafts[key];
+    // AI draft prepared by the scheduled task for this exact situation (same reply / acceptance / call)
+    const dk0 = p.st && NetEngine.draftKey(p), ai0 = dk0 && dk0.split(":")[1] === kind && (st.ai || {})[dk0];
+    // a template shown before the AI draft arrived is replaced by it, unless you already edited it
+    if (st.drafts[key] && st.drafts[key].form === form && !(ai0 && !st.drafts[key].ai && st.drafts[key].text === st.drafts[key].original)) return st.drafts[key];
     // AI draft prepared by the scheduled task for this exact situation (same reply / acceptance / call)
     const dk = p.st && NetEngine.draftKey(p);
     let ai = dk && dk.split(":")[1] === kind && (st.ai || {})[dk];
@@ -240,7 +243,7 @@ const Networking = (() => {
     const recapBox = rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
     return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}">${theirs}${recapBox}
       <div class="comp-top"><div class="seg small">${["tu", "vous", "en"].map(f => `<button class="seg-b ${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f}</button>`).join("")}</div>
-        <span class="muted small">${d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
+        <span class="muted small">${d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
       ${miss.length ? `<div class="comp-miss">To fill: ${miss.map(esc).join(" · ")}</div>` : ""}
       <div class="comp-btns">
@@ -309,7 +312,7 @@ const Networking = (() => {
     const mins = Math.round((Date.now() - new Date(d.last_run)) / 6e4);
     const ago = mins < 2 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} days ago`;
     const good = v => /^(ok|no key)/.test(String(v));
-    const src = Object.entries(d.sources || {}).filter(([k]) => k !== "contacts" && !(k === "profiles" && String(d.sources[k]).startsWith("no key"))).map(([k, v]) => `<span class="${good(v) ? "ok" : "bad"}" title="${esc(v)}">${esc({ linkedin: "LinkedIn", sms: "SMS", whatsapp: "WhatsApp", calls: "Calls", profiles: "Profiles", live: "Live LinkedIn" }[k] || k)} ${good(v) ? "✓" : "⚠"}</span>`).join("");
+    const src = Object.entries(d.sources || {}).filter(([k]) => k !== "contacts" && !(k === "profiles" && String(d.sources[k]).startsWith("no key"))).map(([k, v]) => `<span class="${good(v) ? "ok" : "bad"}" title="${esc(v)}">${esc({ linkedin: "LinkedIn", sms: "SMS", whatsapp: "WhatsApp", calls: "Calls", profiles: "Profiles", live: "Live LinkedIn", drafts_api: "Reply drafts" }[k] || k)} ${good(v) ? "✓" : "⚠"}</span>`).join("");
     const stale = mins > 180;
     return `<div class="device ${stale ? "stale" : ""}">${stale ? "⚠ " : ""}Mac synced ${ago}${stale ? " (Mac off or asleep? New replies may be missing)" : ""} · ${src}</div>`;
   }
@@ -1364,6 +1367,43 @@ const Networking = (() => {
       if (signature() !== before) { render(); window.scrollTo(0, y); if (pid && $("person-wrap") && !$("person-wrap").hidden) openPerson(pid); }
     } catch {}
   }, 60000);
+
+  /* Reply drafts written by Claude (API) on your Mac: as soon as someone is waiting for your answer, MyApp asks for a draft
+     (state/networking_draft_requests.json, with the conversation, profile and your Reply prompt); your Mac writes it with your
+     API key (Keychain) into state/networking_drafts.json within a minute. Nothing is ever sent without you. */
+  const asked = new Set();
+  async function requestDrafts() {
+    if (!st.m || preview()) return;
+    const items = {};
+    for (const p of st.m.today.replies || []) {
+      const key = NetEngine.draftKey(p);
+      if (!key || asked.has(key) || (st.ai || {})[key]) continue;
+      const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "";
+      const conv = p.evs.filter(e => e.kind !== "call_sheet" && ["message_sent", "message_received", "call_done", "call_booked", "note", "contact_logged"].includes(e.type))
+        .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 9000 : 1500), ...(e.digest && !e.text ? { note: "LinkedIn notice: text not available" } : {}), ...(e.partial ? { note: "first lines only" } : {}) }));
+      const th = (st.threads || {})[p.id];
+      items[key] = { key, kind: "reply", prompt_id: "reply", form: NetEngine.form(p), channel: p.st.bestChannel, reason: p.st.info, at: nowIso(),
+        person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "" },
+        profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "",
+        agenda: st.m.P.filter(x => x.st.stage === "call" && x.st.s.callBooked).map(x => `${x.name}: call ${x.st.s.callBooked.call_at}`).slice(0, 10) };
+    }
+    const keys = Object.keys(items); if (!keys.length) return;
+    keys.forEach(k => asked.add(k));
+    try { await GH.updateJson(DREQ, d => ({ requests: { ...((d || {}).requests || {}), ...items } }), "Draft requests: " + keys.length); }
+    catch { keys.forEach(k => asked.delete(k)); }
+  }
+  // drafts written by the Mac: picked up every 15 s while some are on their way
+  async function pollDrafts() {
+    if (!st.m || preview() || ![...asked].some(k => !(st.ai || {})[k])) return;
+    const d = await GH.readJson(DRAFTS).catch(() => null); if (!d) return;
+    const fresh = Object.keys(d.drafts || {}).filter(k => !(st.ai || {})[k]);
+    if (!fresh.length) return;
+    st.ai = d.drafts || {};
+    if (!st.open && !(document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))) render();
+    toast("Reply draft ready" + (fresh.length > 1 ? `s (${fresh.length})` : ""), true);
+  }
+  setInterval(pollDrafts, 15000);
+  setInterval(requestDrafts, 20000);
 
   /* Live LinkedIn messages: the Safari tab drops a small file in state/captures (…-live.json) as soon as a message arrives.
      MyApp looks every 10 s and shows it at once; the Mac files it for good within the minute (same ids, no double). */
