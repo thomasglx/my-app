@@ -30,17 +30,26 @@ const GH = (() => {
       headers: { Authorization: `Bearer ${getToken()}`, "X-GitHub-Api-Version": "2022-11-28", ...(opts.headers || {}) },
     });
     if (res.status === 401) throw new GhError("Your access key was refused or has expired.", 401);
+    if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") throw new GhError("GitHub's hourly limit is reached: MyApp pauses until " + new Date(1000 * +res.headers.get("x-ratelimit-reset")).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + ".", 429);
     if (res.status === 403) throw new GhError("Your access key doesn't have permission for MyOffers.", 403);
     return res;
   }
 
-  // Raw JSON file (works for files up to 100 MB)
-  async function readJson(path) {
-    const res = await call(path, { headers: { Accept: "application/vnd.github.raw+json" } });
+  /* Conditional reads: GitHub answers "304 Not Modified" when nothing changed, and those answers don't count against the
+     5,000 calls/hour limit. MyApp checks often, so this keeps it far below the limit. */
+  const etags = new Map();
+  async function cached(path, accept, parse) {
+    const k = accept + " " + path, prev = etags.get(k);
+    const res = await call(path, { headers: { Accept: accept, ...(prev ? { "If-None-Match": prev.etag } : {}) } });
+    if (res.status === 304 && prev) return structuredClone(prev.data);
     if (res.status === 404) return null;
     if (!res.ok) throw new GhError(`GitHub error ${res.status} reading ${path}`, res.status);
-    return res.json();
+    const data = await parse(res), etag = res.headers.get("ETag");
+    if (etag) etags.set(k, { etag, data: structuredClone(data) });
+    return data;
   }
+  // Raw JSON file (works for files up to 100 MB)
+  async function readJson(path) { return cached(path, "application/vnd.github.raw+json", r => r.json()); }
 
   // JSON file + its sha (needed to update it)
   async function readWithSha(path) {
@@ -81,11 +90,6 @@ const GH = (() => {
     return res.blob();
   }
   // Folder listing ([{name, path, sha}]); null if the folder doesn't exist
-  async function list(path) {
-    const res = await call(path);
-    if (res.status === 404) return null;
-    if (!res.ok) throw new GhError(`GitHub error ${res.status} listing ${path}`, res.status);
-    return res.json();
-  }
+  async function list(path) { return cached(path, "application/vnd.github+json", r => r.json()); }
   return { getToken, setToken, readJson, readBlob, updateJson, list, GhError };
 })();
