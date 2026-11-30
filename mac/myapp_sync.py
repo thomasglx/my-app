@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 25
+VERSION = 26
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -222,6 +222,9 @@ def decode_attributed(blob):
     return b[i:i + n].decode("utf-8", "ignore")
 
 
+MSG_STATS = {}
+
+
 def read_messages(m, since):
     evs, unmatched = [], []
     c = ro(PATHS["messages"])
@@ -229,9 +232,13 @@ def read_messages(m, since):
     rows = c.execute("""SELECT m.ROWID, m.text, m.attributedBody, m.date, m.is_from_me, h.id, m.service, m.cache_roomnames
                         FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID
                         WHERE m.date > ? ORDER BY m.date""", (since_ns,)).fetchall()
+    stats = {"read": 0, "groups": 0, "matched": 0, "unknown": 0}
     for rowid, text, ab, date, mine, handle, service, room in rows:
-        if room or not handle: continue  # group chats ignored
-        pid = m.find(phone=handle) if "@" not in handle else None
+        stats["read"] += 1
+        if room or not handle: stats["groups"] += 1; continue  # group chats ignored
+        # a handle is a phone number, or the e-mail address of an Apple account
+        pid = m.find(phone=handle) if "@" not in handle else m.by_email.get(handle.strip().lower())
+        stats["matched" if pid else "unknown"] += 1
         text = text or decode_attributed(ab)
         if not pid:
             if not mine: unmatched.append({"channel": "sms", "at": iso(apple_time(date))})  # no name, no number: private
@@ -240,6 +247,7 @@ def read_messages(m, since):
         evs.append({"id": eid("msg", rowid), "person": pid, "type": "message_sent" if mine else "message_received",
                     "at": iso(apple_time(date)), "channel": ch, "text": text or "", **({"kind": "reply"} if mine else {})})
     c.close()
+    MSG_STATS.update(stats)
     return evs, unmatched
 
 
@@ -1387,6 +1395,8 @@ def main():
             ev, un = r if isinstance(r, tuple) else (r, [])
             if isinstance(ev, str): sources[name] = ev; continue
             events += ev; unmatched += un; sources[name] = "ok" if name not in ("gmail", "outlook") else f"ok ({len(ev)} e-mails)"
+            if name == "sms" and MSG_STATS:
+                sources[name] = f"ok ({MSG_STATS['read']} messages read since {since:%d %b}, {MSG_STATS['matched']} with people in MyApp, {MSG_STATS['unknown']} others, {MSG_STATS['groups']} in groups)"
         except Exception as e:
             sources[name] = "error: " + str(e)[:160]
             log(name, "failed:", e)
