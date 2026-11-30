@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 32
+VERSION = 33
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -991,8 +991,9 @@ pass AI detectors), change only what the offer requires. Always in English, even
 something is missing, leave it out and say so in "notes". Firm's full legal name only in the address block; in the text use the short,
 natural name. A stock pitch from his list may be cited only if its status is "in progress" or "done".
 
-You may search the web (a few searches at most) for ONE real, specific and recent fact about the firm or team that fits the role
-(a fund, a deal, a research note, a team move). Prefer a discreet fact over a famous one. If you find nothing solid, don't force it.
+"firm_facts_from_web_search" (when given) holds facts found on the web about the firm or team: use ONE of them for the hook if it fits
+the template (a research note or coverage for ER/buy-side; a discreet deal for IB/PE/credit/risk). Prefer a discreet fact over a
+famous one. Never use a fact that is not in that list or in the offer. If nothing fits, write the hook from the offer itself.
 
 Answer ONLY with one JSON object:
 {"template": "ER/buy-side" | "IB" | "credit" | other short name,
@@ -1003,6 +1004,13 @@ Answer ONLY with one JSON object:
  "paragraphs": ["...", "..."],
  "closing": "Kind regards,",
  "notes": "one or two sentences for Thomas: what to check (sources of the firm fact, anything missing, a requirement he may not meet)"}"""
+
+
+CL_RESEARCH = """You help write a cover letter. Search the web (3 searches at most) for real, specific and recent facts about this firm and,
+if possible, the team in the offer: for research / buy-side roles, a recent research note, rating change or initiation by the firm on a
+stock it covers (sector of the team); for IB / M&A / PE / credit / risk roles, a recent discreet deal or mandate (not a mega-deal, not a
+ranking). Also the firm's full legal entity name and postal address of the office in the offer's city.
+Answer in plain English, max 8 short bullet lines, each with the date and the source site. If you find nothing solid, say so."""
 
 
 def gh_doc(path):
@@ -1142,7 +1150,9 @@ def anthropic_msg(key, system, messages, max_tokens=4000, tools=None):
         if d.get("stop_reason") == "pause_turn":
             messages.append({"role": "assistant", "content": d.get("content", [])}); continue
         text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
-        return text, usage, d.get("stop_reason")
+        if not text.strip():
+            log("empty answer:", d.get("stop_reason"), [b.get("type") for b in d.get("content", [])][:12])
+        return text, usage, d.get("stop_reason") or "?"
     raise RuntimeError("Claude kept pausing (web search)")
 
 
@@ -1214,14 +1224,21 @@ def process_cl_requests(state):
             user["previous_letter"] = {k: prev.get(k) for k in ("template", "address", "salutation", "paragraphs", "closing")}
             user["change_requested_by_thomas"] = rq["note"]
         try:
+            # 1) research (web search): a few real facts about the firm/team; if it fails, the letter is written without them
+            facts = ""
             try:
-                out, usage, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
-                                                 tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
-            except urllib.error.HTTPError as e:
-                if e.code != 400: raise
-                log("web search refused, writing without it:", e.read()[:200])
-                out, usage, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}])
+                q = {"firm": offer.get("company"), "role": offer.get("title"), "location": offer.get("location"), "offer_excerpt": text[:3000]}
+                facts, u1, _ = anthropic_msg(key, CL_RESEARCH, [{"role": "user", "content": json.dumps(q, ensure_ascii=False)}],
+                                             max_tokens=1500, tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
+                usage = u1
+            except Exception as e:
+                log("cover letter research skipped:", repr(e)[:200]); usage = {}
+            if facts.strip(): user["firm_facts_from_web_search"] = facts.strip()[:4000]
+            # 2) writing (no tools): the letter as JSON
+            out, u2, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}])
+            usage = {k: (usage or {}).get(k, 0) + u2.get(k, 0) for k in ("input_tokens", "output_tokens")}
             if stop == "max_tokens": log("cover letter: answer cut at max_tokens")
+            if not out.strip(): raise ValueError(f"empty answer (stop: {stop})")
             j = letter_json(out)
             file = (prev or {}).get("file") or cl_filename(offer, j.get("short_role"), letters, oid)
             letters[oid] = {**{k: j.get(k) for k in ("template", "short_role", "address", "date", "salutation", "paragraphs", "closing", "notes")},
