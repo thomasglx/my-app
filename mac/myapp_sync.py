@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 17
+VERSION = 18
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1069,6 +1069,22 @@ end if
 """
 
 
+def keep_linkedin_app(state):
+    """The LinkedIn app in your Dock (made with Safari → Add to Dock) is the receiver: the MyApp script inside it sees new
+       messages. If it isn't running, open it hidden in the background (like a double-click, without the window). Every minute."""
+    app = next((p for p in (os.path.expanduser("~/Applications/LinkedIn.app"), os.path.expanduser("~/Applications/Safari/LinkedIn.app"), "/Applications/LinkedIn.app")
+                if os.path.exists(p)), None)
+    if not app:
+        found = glob.glob(os.path.expanduser("~/Applications/**/LinkedIn*.app"), recursive=True)
+        app = found[0] if found else None
+    if not app: return None
+    running = subprocess.run(["/usr/bin/pgrep", "-f", os.path.basename(app) + "/Contents/MacOS"], capture_output=True).returncode == 0
+    if running: return "ok"
+    subprocess.run(["/usr/bin/open", "-g", "-j", app], capture_output=True, timeout=20)
+    log("LinkedIn app reopened in the background")
+    return "ok (reopened)"
+
+
 def keep_linkedin_tab(state):
     """Your LinkedIn Messaging tab is what receives messages live. If Safari is open but that tab is gone, open it again
        (in the background, a normal page visit). Safari is never launched by MyApp. Checked every 5 minutes."""
@@ -1319,7 +1335,7 @@ def main():
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     if not DRY:
-        try: state["tab_status"] = keep_linkedin_tab(state)
+        try: state["tab_status"] = keep_linkedin_app(state) or keep_linkedin_tab(state)
         except Exception as e: state["tab_status"] = "error: " + str(e)[:80]
     events += state.get("live_events", [])
     ls = state.get("live_status") or ""
