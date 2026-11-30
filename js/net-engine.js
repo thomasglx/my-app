@@ -431,8 +431,20 @@ const NetEngine = (() => {
       if (h < 7 || h > 21) continue;   // "à 2h" is a duration, "23:59" a deadline: not call times
       out.push(`${isoDay(d)}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
     }
+    // A time with no day ("16h30 me convient", "dispo vers 18h ?") in a message about a call: that same day, if still ahead
+    if (!out.length && !new RegExp(dayRe).test(t) && CALLY.test(t)) {
+      const bare = /(?:^|[^\d:])(\d{1,2})(?:\s?h\s?(\d{2})?(?![a-z])|:(\d{2}))/g;
+      while ((m = bare.exec(t))) {
+        const h = +m[1], mi = +(m[2] || m[3] || 0);
+        if (h < 7 || h > 21 || mi > 59) continue;
+        const d = new Date(base); d.setHours(h, mi, 0, 0);
+        if (d <= base) continue;
+        out.push(`${isoDay(d)}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
+      }
+    }
     return out;
   }
+  const CALLY = /appel|appeler|joindre|call|dispo|convient|creneau|parler|echanger|t'?ecrire|talk|chat|available|works for me|suits me|tout a l'heure|a tout|speak/;
   const PHONE = /(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b|(?:\+41|0041|\b0)\s?(?:7[5-9]|[2-9]\d)[\s.-]?\d{3}(?:[\s.-]?\d{2}){2}\b|\+\d{1,3}[\s.-]?\d[\d\s.-]{6,13}\d/g;
   const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
   const REFER = /contact|ecri|de ma part|il s'agit de|s'agit de|en relation|present|recommand|reach out|introduc|get in touch|colleague|collegue|connect with|son nom|leurs? noms?|their names?|you could ask|tu peux demander|vous pouvez demander/;
@@ -445,6 +457,7 @@ const NetEngine = (() => {
       const msgs = p.evs.filter(e => ["message_received", "message_sent"].includes(e.type) && e.text);
       const booked = new Set(p.evs.filter(e => e.type === "call_booked" && e.call_at).map(e => e.call_at.slice(0, 16)));
       const lastBook = p.evs.filter(e => e.type === "call_booked").pop(), callDone = p.st.s.callDone;
+      let lastCallMsg = "";   // only the times from the latest message that names one count (the time finally agreed)
       const add = (kind, value, label, e, extra = {}) => {
         const id = `${kind}:${p.id}:${deacc(value).replace(/[^a-z0-9@.+]/g, "")}`;
         if (seen.has(id)) return; seen.add(id);
@@ -473,8 +486,10 @@ const NetEngine = (() => {
           }
         }
         if (day(e.at) < lo) return;
-        if (mine && !msgs.some(r => r.type === "message_received" && r.at > e.at)) return;   // his own proposal, not answered yet
-        findWhen(e.text, e.at).forEach(w => {
+        const when = findWhen(e.text, e.at);
+        if (when.length && e.at > lastCallMsg) { lastCallMsg = e.at; out.splice(0, out.length, ...out.filter(o => !(o.kind === "call" && o.pid === p.id))); }
+        if (mine && !msgs.some(r => r.type === "message_received" && r.at > e.at)) return;   // his own proposal, not answered yet ("To be confirmed")
+        when.forEach(w => {
           if (w.slice(0, 10) < today || booked.has(w) || (callDone && callDone.at >= e.at)) return;
           if (lastBook && lastBook.at > e.at && !booked.has(w)) return;   // a call was booked after this message
           add("call", w, `Booked the call ${new Date(w).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${w.slice(11)}`, e);
