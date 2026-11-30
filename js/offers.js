@@ -1,6 +1,8 @@
 /* MyOffers section: reads export/offers.json, shows offer blocks, writes manual changes to state/overrides.json */
 const Offers = (() => {
   const EXPORT = "export/offers.json", OVERRIDES = "state/overrides.json";
+  // Cover letters: MyApp asks (cl_requests.json), your Mac writes them with Claude (cover_letters.json + PDF in state/cover_letters/)
+  const CL_FILE = "state/cover_letters.json", CL_REQ = "state/cl_requests.json";
   const STALE_HOURS = 24;
 
   const STATUS = {
@@ -32,8 +34,9 @@ const Offers = (() => {
   async function load() {
     const injected = window.__MYAPP_PREVIEW__; // local preview only, never in the published app
     if (injected) { state.exp = injected.exp; state.overrides = injected.overrides || {}; return; }
-    const [exp, ov, live] = await Promise.all([GH.readJson(EXPORT), GH.readJson(OVERRIDES), GH.readJson("state/offers_live.json").catch(() => null)]);
-    state.live = live || {};
+    const [exp, ov, live, cl, clr] = await Promise.all([GH.readJson(EXPORT), GH.readJson(OVERRIDES), GH.readJson("state/offers_live.json").catch(() => null),
+      GH.readJson(CL_FILE).catch(() => null), GH.readJson(CL_REQ).catch(() => null)]);
+    state.live = live || {}; state.cl = cl || {}; state.clReq = (clr || {}).requests || {};
     if (!exp) throw new Error("export/offers.json not found in MyOffers yet.");
     if ((exp.schema_version || 1) < 3) console.warn("MyOffers export is an older version: priorities are estimated, no actions.");
     state.exp = exp; state.overrides = ov || {};
@@ -184,6 +187,7 @@ const Offers = (() => {
         ${isNew ? `<span class="tag new">New</span>` : ""}
         ${v.republished ? `<span class="tag" title="Republished">🔁</span>` : ""}
         ${v.review ? `<span class="tag review">Needs review</span>` : ""}
+        ${clOf(v.offer_id) ? `<button class="icon-btn cl-icon" title="Your cover letter (click to read)" data-clview="${esc(v.offer_id)}">📄</button>` : ""}
         <button class="icon-btn edit" title="Edit firm / role name" data-edit="${esc(v.offer_id)}">✎</button>
       </div>
       <div class="company">${esc(v.company || "Unknown firm")}</div>
@@ -192,11 +196,111 @@ const Offers = (() => {
       <div class="card-bottom">
         <select class="status-pill ${st.cls}" data-status="${esc(v.offer_id)}" aria-label="Status (click to change)">${options}</select>
         <span class="info" tabindex="0" data-tip="${esc(v.offer_id)}" aria-label="Where this status comes from" title="${v.pending ? "Saved, syncing at the next bot run" : ""}">?</span>
-        <span></span>
+        <span class="cl-slot">${clButton(v)}</span>
         <span class="right">${v.apply_url ? `<a class="btn open" href="${esc(v.apply_url)}" target="_blank" rel="noopener">Open offer ↗</a>` : ""}</span>
       </div>
     </article>`;
   }
+
+  // ------------------------------------------------------------ cover letters
+  const clOf = id => ((state.cl || {}).letters || {})[id];
+  const clState = id => {
+    const r = (state.clReq || {})[id], s = ((state.cl || {}).status || {})[id], l = clOf(id);
+    if (r && (!s || s.at < r.at)) return { k: "writing" };
+    if (s && s.state === "need_text" && (!l || s.at > l.at)) return { k: "need_text", s };
+    if (s && s.state === "error" && (!l || s.at > l.at)) return { k: "error", s };
+    if (s && s.state === "writing" && (!l || s.at > l.at)) return { k: "writing" };
+    return { k: l ? "done" : "none" };
+  };
+  function clButton(v) {
+    if (!["apply", "applied"].includes(v.status) && !clOf(v.offer_id)) return "";
+    const c = clState(v.offer_id), id = esc(v.offer_id);
+    if (c.k === "writing") return `<span class="cl-wait" title="Your Mac is writing it with Claude (about 1–2 min)">Writing…</span>`;
+    if (c.k === "need_text") return `<button class="btn mini cl-btn warn" data-clpaste="${id}" title="${esc(c.s.msg || "")}">Offer text needed</button>`;
+    if (c.k === "error") return `<button class="btn mini cl-btn warn" data-clnew="${id}" title="${esc(c.s.msg || "")}">Retry letter</button>`;
+    if (c.k === "done") return "";
+    return `<button class="btn mini cl-btn" data-clnew="${id}" title="Write the cover letter for this offer">+ Cover letter</button>`;
+  }
+  async function clRequest(id, extra, label) {
+    const req = { at: new Date().toISOString(), ...extra };
+    state.clReq = { ...(state.clReq || {}), [id]: req }; render();
+    if (window.__MYAPP_PREVIEW__) return toast("Preview: not saved");
+    try {
+      await GH.updateJson(CL_REQ, d => ({ ...d, requests: { ...((d || {}).requests || {}), [id]: req } }), "MyApp: cover letter " + label);
+      toast("Writing your letter… about 1–2 min");
+      clPoll();
+    } catch (e) { delete state.clReq[id]; render(); toast("Not saved: " + e.message, true); }
+  }
+  let clTimer = 0;
+  function clPoll() {   // every 15 s while a letter is being written
+    clearTimeout(clTimer);
+    clTimer = setTimeout(async () => {
+      try {
+        const [cl, clr] = await Promise.all([GH.readJson(CL_FILE).catch(() => null), GH.readJson(CL_REQ).catch(() => null)]);
+        const before = JSON.stringify([state.cl, state.clReq]);
+        state.cl = cl || {}; state.clReq = (clr || {}).requests || {};
+        if (JSON.stringify([state.cl, state.clReq]) !== before) {
+          render();
+          const dlg = $("cl-dialog"); if (dlg && dlg.open && dlg.dataset.id) fillCl(dlg.dataset.id);
+        }
+      } catch {}
+      if (Object.keys(state.clReq || {}).length || Object.values((state.cl || {}).status || {}).some(x => x.state === "writing")) clPoll();
+    }, 15000);
+  }
+  function clDialog() {
+    let d = $("cl-dialog"); if (d) return d;
+    d = document.createElement("dialog"); d.id = "cl-dialog"; d.className = "cl-dialog";
+    document.body.appendChild(d);
+    d.addEventListener("click", async e => {
+      if (e.target === d || e.target.closest("[data-clclose]")) return d.close();
+      const id = d.dataset.id, o = state.exp.offers.find(x => x.offer_id === id), name = o ? o.company : "";
+      if (e.target.closest("[data-clredo]")) {
+        const note = d.querySelector("#cl-note").value.trim(); if (!note) return toast("Write what to change first", true);
+        clRequest(id, { note, permanent: d.querySelector("#cl-perm").checked }, "redo " + name); d.close();
+      }
+      if (e.target.closest("[data-clsend]")) {
+        const text = d.querySelector("#cl-text").value.trim(); if (text.length < 200) return toast("Paste the whole offer (description, missions, profile)", true);
+        clRequest(id, { text }, "pasted " + name); d.close();
+      }
+      if (e.target.closest("[data-clpdf]")) {
+        const l = clOf(id);
+        try { const b = await GH.readBlob("state/cover_letters/" + l.file.replace(/\.docx$/, ".pdf")); window.open(URL.createObjectURL(b), "_blank"); }
+        catch { toast("The PDF is still being made (about 1 min after the letter). Try again shortly.", true); }
+      }
+      if (e.target.closest("[data-clcopy]")) {
+        const l = clOf(id); navigator.clipboard.writeText([l.salutation, ...(l.paragraphs || []), l.closing, "Thomas Galoux"].filter(Boolean).join("\n\n")).then(() => toast("Letter copied"));
+      }
+    });
+    return d;
+  }
+  function fillCl(id) {
+    const d = clDialog(), l = clOf(id), o = state.exp.offers.find(x => x.offer_id === id), v = o ? view(o) : {};
+    d.dataset.id = id;
+    const c = clState(id);
+    const head = `<div class="cl-head"><div><div class="company">${esc(v.company || "")}</div><div class="title">${esc(cleanTitle(v.title, v.company))}</div></div><button class="icon-btn" data-clclose title="Close">✕</button></div>`;
+    if (!l || c.k === "need_text") {
+      const li = /linkedin/.test(hostOf(v.apply_url) || "") || (v.source || "").includes("LinkedIn");
+      d.innerHTML = head + `<p class="cl-msg">${esc((c.s && c.s.msg) || "MyApp couldn't read this offer by itself.")}</p>` +
+        (li ? `<p class="cl-hint">Easiest: click <b>Open offer ↗</b> and keep the LinkedIn page open a few seconds. Your Safari script reads it and the letter starts by itself.</p>` : "") +
+        `<p class="cl-hint">Or paste the whole offer here:</p><textarea id="cl-text" rows="10" placeholder="Paste the offer (title, missions, profile, location, start date…)"></textarea>
+        <div class="cl-btns"><button class="btn primary" data-clsend>Write my letter</button></div>`;
+      return d;
+    }
+    const busy = c.k === "writing";
+    d.innerHTML = head +
+      `<div class="cl-file">${esc(l.file.replace(/\.docx$/, ".pdf"))} · ${esc(fmtDateTime(l.at))}${l.version > 1 ? ` · version ${l.version}` : ""}${l.template ? ` · ${esc(l.template)} template` : ""}</div>` +
+      (busy ? `<div class="cl-busy">Rewriting with your note… about 1–2 min</div>` : "") +
+      `<div class="cl-letter">${(l.address || []).map(a => `<div class="cl-addr">${esc(a)}</div>`).join("")}` +
+      `<p>${esc(l.salutation || "")}</p>${(l.paragraphs || []).map(x => `<p>${esc(x)}</p>`).join("")}<p>${esc(l.closing || "")}</p><p>Thomas Galoux</p></div>` +
+      (l.notes ? `<div class="cl-notes"><b>To check:</b> ${esc(l.notes)}</div>` : "") +
+      `<div class="cl-btns"><button class="btn primary" data-clpdf>Open PDF</button><button class="btn" data-clcopy>Copy text</button></div>` +
+      `<div class="cl-redo"><label for="cl-note"><b>Redo with a note</b></label>
+        <textarea id="cl-note" rows="2" placeholder="e.g. shorter · stress my private debt internship · say I'm available from May"></textarea>
+        <label class="cl-perm"><input type="checkbox" id="cl-perm"> Apply to all future letters</label>
+        <button class="btn" data-clredo ${busy ? "disabled" : ""}>Redo</button></div>`;
+    return d;
+  }
+  function openCl(id) { const d = fillCl(id); if (!d.open) d.showModal(); }
 
   function renderList() {
     const items = filtered();
@@ -311,7 +415,9 @@ const Offers = (() => {
     $("list").addEventListener("focusout", hideTip);
     $("list").addEventListener("click", e => {
       const i = e.target.closest("[data-tip]"); if (i) { $("tooltip").hidden ? showTip(i) : hideTip(); return; } // tap on iPhone
-      const ed = e.target.closest("[data-edit]"); if (ed) openRename(ed.dataset.edit);
+      const ed = e.target.closest("[data-edit]"); if (ed) return openRename(ed.dataset.edit);
+      const cv = e.target.closest("[data-clview], [data-clpaste]"); if (cv) return openCl(cv.dataset.clview || cv.dataset.clpaste);
+      const cn = e.target.closest("[data-clnew]"); if (cn) { const o = state.exp.offers.find(x => x.offer_id === cn.dataset.clnew); return clRequest(cn.dataset.clnew, {}, o ? o.company : ""); }
     });
     window.addEventListener("scroll", hideTip, { passive: true });
   }
@@ -335,6 +441,7 @@ const Offers = (() => {
     if (!state.exp) $("list").innerHTML = `<div class="empty">Loading…</div>`;
     await load();
     render();
+    if (Object.keys(state.clReq || {}).length) clPoll();
   }
 
   const signature = () => state.exp ? `${state.exp.generated_at}|${state.exp.offers.length}|${JSON.stringify(state.overrides).length}` : "";

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 30
+VERSION = 31
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -982,6 +982,276 @@ def fetch_callsheets(state):
     return state["sheet_status"]
 
 
+# ------------------------------------------------------------------ Cover letters (asked from the offer cards in MyApp)
+CL_DIR = os.environ.get("MYAPP_CLDIR", os.path.join(HOME, "Documents/SKEMA S3/Stage/My Cover Letters"))
+CL_MODEL = "claude-sonnet-5-5"
+CL_SYSTEM = """You write Thomas Galoux's cover letter for one job offer. Thomas is an MSc Financial Markets & Investments student at SKEMA
+Business School. Follow his rules and templates below EXACTLY: keep his base sentences and structure (they read as his own voice and
+pass AI detectors), change only what the offer requires. Always in English, even for a French offer. One A4 page at most (body about 520-600 words, as in his templates). Never mention his father's company or his scoring model. Never invent a fact about Thomas, the firm or the role: if
+something is missing, leave it out and say so in "notes". Firm's full legal name only in the address block; in the text use the short,
+natural name. A stock pitch from his list may be cited only if its status is "in progress" or "done".
+
+You may search the web (a few searches at most) for ONE real, specific and recent fact about the firm or team that fits the role
+(a fund, a deal, a research note, a team move). Prefer a discreet fact over a famous one. If you find nothing solid, don't force it.
+
+Answer ONLY with one JSON object:
+{"template": "ER/buy-side" | "IB" | "credit" | other short name,
+ "short_role": "2-4 words, CamelCase-free plain words, e.g. 'Equity Research Intern'",
+ "address": ["Full legal entity name", "street", "postcode city", "country if not France"],
+ "date": "Month D, YYYY",
+ "salutation": "Dear Hiring Team,",
+ "paragraphs": ["...", "..."],
+ "closing": "Kind regards,",
+ "notes": "one or two sentences for Thomas: what to check (sources of the firm fact, anything missing, a requirement he may not meet)"}"""
+
+
+def gh_doc(path):
+    cur = gh(path) or {}
+    if cur.get("content"):
+        return json.loads(base64.b64decode(cur["content"]).decode() or "{}"), cur.get("sha")
+    if cur.get("sha"):  # over 1 MB: the API sends no content, read it raw
+        return gh(path, raw=True) or {}, cur["sha"]
+    return None, None
+
+
+def gh_put(path, doc, message, sha=None, raw_bytes=None):
+    data = raw_bytes if raw_bytes is not None else json.dumps(doc, ensure_ascii=False, indent=1).encode()
+    body = {"message": message, "content": base64.b64encode(data).decode(), "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
+    if sha: body["sha"] = sha
+    return gh(path, "PUT", body)
+
+
+def gh_update(path, mutate, message):
+    """Read, change, write; on a conflict (someone wrote meanwhile) read again and redo."""
+    for _ in range(4):
+        doc, sha = gh_doc(path)
+        new = mutate(doc or {})
+        try:
+            gh_put(path, new, message, sha); return new
+        except urllib.error.HTTPError as e:
+            if e.code not in (409, 422): raise
+            time.sleep(1.5)
+
+
+def file_job(c):
+    """A LinkedIn job page your Safari script read → state/offer_texts/li-<id>.json (+ a small index for matching)."""
+    jid = re.sub(r"\D", "", str(c.get("job", "")))
+    if not jid or len(c.get("t", "")) < 300: return False
+    doc = {k: c.get(k, "") for k in ("u", "title", "company", "head", "t", "at")}
+    _, sha = gh_doc(f"state/offer_texts/li-{jid}.json")
+    gh_put(f"state/offer_texts/li-{jid}.json", doc, f"Offer text: {c.get('company','')} – {c.get('title','')}"[:120], sha)
+    gh_update("state/offer_texts/index.json",
+              lambda d: {**d, "li-" + jid: {"company": c.get("company", ""), "title": c.get("title", ""), "at": c.get("at", "")}},
+              "Offer texts index")
+    return True
+
+
+def html_text(html):
+    """Readable text of a job page: the JobPosting data in the page if there is one, else the visible text."""
+    for m in re.finditer(r'<script[^>]+application/ld\+json[^>]*>([\s\S]*?)</script>', html, re.I):
+        try:
+            j = json.loads(m.group(1).strip())
+        except Exception:
+            continue
+        for x in (j if isinstance(j, list) else j.get("@graph", [j]) if isinstance(j, dict) else []):
+            if isinstance(x, dict) and x.get("@type") == "JobPosting" and x.get("description"):
+                d = re.sub(r"<[^>]+>", "\n", x["description"])
+                t = "\n".join([str(x.get("title", "")), str((x.get("hiringOrganization") or {}).get("name", "")) if isinstance(x.get("hiringOrganization"), dict) else "", d])
+                return re.sub(r"\n\s*\n+", "\n", __import__("html").unescape(t)).strip()
+    h = re.sub(r"<(script|style|noscript|svg)[\s\S]*?</\1>", " ", html, flags=re.I)
+    h = re.sub(r"<br\s*/?>|</(p|div|li|h\d|tr)>", "\n", h, flags=re.I)
+    t = __import__("html").unescape(re.sub(r"<[^>]+>", " ", h))
+    t = "\n".join(l.strip() for l in t.splitlines() if len(l.strip()) > 2)
+    return t
+
+
+def fetch_offer_page(url):
+    """Non-LinkedIn offer pages (Welcome to the Jungle, Workday, firm sites): read directly, like a browser would. Never linkedin.com."""
+    host = urllib.parse.urlparse(url).netloc.lower()
+    if "linkedin.com" in host: return ""
+    ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    m = re.match(r"https?://([^.]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/(job/.+)", url)
+    if m:  # Workday pages are drawn by script: ask Workday's own data address for the same offer
+        api = f"https://{m.group(1)}.{m.group(2)}.myworkdayjobs.com/wday/cxs/{m.group(1)}/{m.group(3)}/{m.group(4)}"
+        try:
+            req = urllib.request.Request(api, headers={"User-Agent": ua, "Accept": "application/json"})
+            j = json.loads(urllib.request.urlopen(req, timeout=20).read())
+            info = j.get("jobPostingInfo", {})
+            return html_text(f"<h1>{info.get('title','')}</h1>" + info.get("jobDescription", ""))
+        except Exception as e:
+            log("workday fetch failed:", repr(e))
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Language": "en,fr;q=0.8"})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            final = r.geturl()
+            if "linkedin.com" in urllib.parse.urlparse(final).netloc: return ""
+            html = r.read(3_000_000).decode("utf-8", "replace")
+        if "lnkd.in" in host:   # LinkedIn's short links show "you're leaving LinkedIn": follow the address inside, unless it's LinkedIn
+            t = re.search(r'href="(https?://(?!www\.linkedin|lnkd\.in)[^"]+)"', html)
+            return fetch_offer_page(__import__("html").unescape(t.group(1))) if t else ""
+        return html_text(html)
+    except Exception as e:
+        log("offer page fetch failed:", url[:80], repr(e)[:120])
+        return ""
+
+
+def _norm(s): return re.sub(r"[^a-z0-9 ]", " ", unicodedata.normalize("NFD", str(s or "").lower()).encode("ascii", "ignore").decode())
+
+
+def offer_text(offer):
+    """Where the offer's text comes from: a LinkedIn page you opened (Safari), the offer's own page (read by the Mac), or nothing."""
+    urls = [offer.get("apply_url") or ""] + list(offer.get("source_urls") or [])
+    for u in urls:
+        m = re.search(r"/jobs/view/(\d+)|currentJobId=(\d+)", u or "")
+        if m:
+            d, _ = gh_doc(f"state/offer_texts/li-{m.group(1) or m.group(2)}.json")
+            if d and d.get("t"): return d["t"], "LinkedIn page you opened"
+    idx, _ = gh_doc("state/offer_texts/index.json")
+    co, ti = set(_norm(offer.get("company")).split()), set(_norm(offer.get("title")).split())
+    best = None
+    for k, v in (idx or {}).items():   # same firm and mostly the same title words
+        c2, t2 = set(_norm(v.get("company")).split()), set(_norm(v.get("title")).split())
+        if co and c2 and len(co & c2) / max(1, min(len(co), len(c2))) >= .6 and ti and len(ti & t2) / len(ti) >= .6:
+            best = k; break
+    if best:
+        d, _ = gh_doc(f"state/offer_texts/{best}.json")
+        if d and d.get("t"): return d["t"], "LinkedIn page you opened"
+    oid = offer.get("offer_id")
+    d, _ = gh_doc(f"state/offer_texts/{oid}.json")
+    if d and d.get("t"): return d["t"], d.get("src", "offer page")
+    for u in urls:
+        if not u or "linkedin.com" in u: continue
+        t = fetch_offer_page(u)
+        if len(t) > 700:
+            gh_put(f"state/offer_texts/{oid}.json", {"u": u, "t": t[:30000], "src": "offer page", "at": iso(datetime.now(timezone.utc))}, "Offer text: " + str(offer.get("company"))[:80])
+            return t, "offer page"
+    return "", ""
+
+
+def anthropic_msg(key, system, messages, max_tokens=3000, tools=None):
+    payload = {"model": CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
+    if tools: payload["tools"] = tools
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(payload).encode())
+    req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
+    with urllib.request.urlopen(req, timeout=240) as r:
+        d = json.loads(r.read())
+    return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text"), d.get("usage", {})
+
+
+def cl_filename(offer, short_role, letters, oid):
+    firm = re.sub(r"[^A-Za-z0-9]", "", unicodedata.normalize("NFD", re.sub(r"\(.*?\)", "", offer.get("company") or "Firm")).encode("ascii", "ignore").decode())[:30]
+    role = "".join(w[:1].upper() + w[1:] for w in re.sub(r"[^A-Za-z0-9 ]", " ", unicodedata.normalize("NFD", short_role or "").encode("ascii", "ignore").decode()).split())[:40]
+    name = f"CL_{firm}_{role}_ThomasGaloux.docx"
+    if any(l.get("file") == name for k, l in letters.items() if k != oid):   # same firm and role elsewhere: add the city
+        city = re.sub(r"[^A-Za-z]", "", (offer.get("location") or offer.get("market") or "").split(",")[0])[:20]
+        name = f"CL_{firm}_{role}_{city}_ThomasGaloux.docx"
+    return name
+
+
+def process_cl_requests(state):
+    """Cover letters asked from MyApp's offer cards (state/cl_requests.json) → written with your API key (Keychain, never leaves this Mac)
+       into state/cover_letters.json. The MyOffers repo then makes the Word + PDF files, and fetch_cover_letters copies them to your folder."""
+    reqs_doc, _ = gh_doc("state/cl_requests.json")
+    reqs = (reqs_doc or {}).get("requests") or {}
+    if not reqs: return "ok"
+    key = secret("myapp-anthropic")
+    if not key: return "no API key"
+    offers = {o["offer_id"]: o for o in (gh("export/offers.json", raw=True) or {}).get("offers", [])}
+    names = (gh("state/overrides.json", raw=True) or {}).get("_names") or {}
+    prompts = {x["id"]: x["versions"][-1]["text"] for x in (gh("state/networking_prompts.json", raw=True) or {}).get("prompts", [])}
+    cl, _ = gh_doc("state/cover_letters.json"); cl = cl or {}
+    letters, status = cl.get("letters") or {}, cl.get("status") or {}
+    tries = state.setdefault("cl_tries", {})
+    done, wrote, changed = [], 0, False
+    now = lambda: iso(datetime.now(timezone.utc))
+    for oid, rq in list(reqs.items())[:3]:
+        tk = oid + rq.get("at", "")
+        offer = {**offers.get(oid, {}), **{k: v for k, v in (names.get(oid) or {}).items() if k in ("company", "title") and v}}
+        if not offer: done.append(oid); continue
+        text, src = (rq["text"], "pasted by you") if rq.get("text") else offer_text(offer)
+        if not text:
+            li = any("linkedin" in (u or "") or "lnkd.in" in (u or "") for u in [offer.get("apply_url")] + list(offer.get("source_urls") or []))
+            msg = ("Open the offer on LinkedIn once (Open offer ↗) and your Safari script will read it, or paste it here." if li
+                   else "MyApp couldn't read this offer's page. Paste the offer here.")
+            if (status.get(oid) or {}).get("state") != "need_text":
+                status[oid] = {"state": "need_text", "at": now(), "msg": msg}; changed = True
+            continue   # kept: tried again each minute, the letter starts as soon as the text arrives
+        if tries.get(tk, 0) >= 2:
+            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed twice. Click Retry, or check the Mac log."}; changed = True
+            done.append(oid); continue
+        tries[tk] = tries.get(tk, 0) + 1
+        prev = letters.get(oid)
+        rules = prompts.get("cover_letter", "")
+        perm = "\n".join("- " + n for n in (cl.get("permanent_notes") or []))
+        system = CL_SYSTEM + "\n\n## His rules and templates (prompt « Cover letter »)\n" + rules + \
+                 "\n\n## His stock pitches (cite only 'in progress' or 'done')\n" + prompts.get("pitches", "(none yet)") + \
+                 ("\n\n## Corrections he asked to apply to every letter\n" + perm if perm else "")
+        user = {"offer": {k: offer.get(k) for k in ("company", "title", "location", "market", "apply_url")}, "offer_text_source": src,
+                "offer_text": text[:20000], "today": datetime.now().strftime("%B %-d, %Y")}
+        if prev and rq.get("note"):
+            user["previous_letter"] = {k: prev.get(k) for k in ("template", "address", "salutation", "paragraphs", "closing")}
+            user["change_requested_by_thomas"] = rq["note"]
+        try:
+            try:
+                out, usage = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
+                                           tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
+            except urllib.error.HTTPError as e:
+                if e.code != 400: raise
+                log("web search refused, writing without it:", e.read()[:200])
+                out, usage = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}])
+            m = re.search(r"\{[\s\S]*\}", out)
+            j = json.loads(m.group(0))
+            if not j.get("paragraphs"): raise ValueError("no paragraphs")
+            file = (prev or {}).get("file") or cl_filename(offer, j.get("short_role"), letters, oid)
+            letters[oid] = {**{k: j.get(k) for k in ("template", "short_role", "address", "date", "salutation", "paragraphs", "closing", "notes")},
+                            "file": file, "version": (prev or {}).get("version", 0) + 1, "at": now(), "by": "claude-api",
+                            "company": offer.get("company"), "title": offer.get("title"), "text_source": src,
+                            "cost_tokens": usage.get("input_tokens", 0) + usage.get("output_tokens", 0)}
+            status[oid] = {"state": "done", "at": now()}
+            if rq.get("note") and rq.get("permanent"):
+                cl.setdefault("permanent_notes", []).append(rq["note"])
+            done.append(oid); wrote += 1; changed = True
+            notify("Cover letter ready", f"{offer.get('company')} – {file.replace('.docx', '.pdf')}")
+        except urllib.error.HTTPError as e:
+            body = e.read()[:300]; log("cover letter API error:", e.code, body)
+            if e.code in (401, 403): return f"error: API key refused ({e.code})"
+            if e.code == 400 and b"credit" in body.lower():
+                status[oid] = {"state": "error", "at": now(), "msg": "Your API credit balance is empty (Console → Billing)."}; changed = True
+                done.append(oid)
+        except Exception as e:
+            log("cover letter failed:", repr(e))
+    if DRY: return f"ok ({wrote} letters)"
+    if changed:
+        def mut(d):
+            d = d or {}
+            d["letters"] = {**(d.get("letters") or {}), **{k: v for k, v in letters.items()}}
+            d["status"] = {**(d.get("status") or {}), **status}
+            if cl.get("permanent_notes"): d["permanent_notes"] = list(dict.fromkeys((d.get("permanent_notes") or []) + cl["permanent_notes"]))
+            d["updated"] = now(); return d
+        gh_update("state/cover_letters.json", mut, f"Cover letters: {wrote} written by Claude (API)" if wrote else "Cover letters: status")
+    if done:
+        gh_update("state/cl_requests.json", lambda d: {"requests": {k: v for k, v in ((d or {}).get("requests") or {}).items()
+                                                                    if not (k in done and v.get("at") == reqs[k].get("at"))}}, "Cover letter requests done")
+    return f"ok ({wrote} written)" if wrote else "ok"
+
+
+def fetch_cover_letters(state):
+    """The PDF (and Word) of each letter → Documents/SKEMA S3/Stage/My Cover Letters (replaced when you redo a letter)."""
+    if state.get("cl_next", "") > iso(datetime.now(timezone.utc)): return state.get("cl_status", "ok")
+    state["cl_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=1))
+    files = gh("state/cover_letters") or []
+    got = state.setdefault("cl_files", {})
+    os.makedirs(CL_DIR, exist_ok=True)
+    n = 0
+    for f in files if isinstance(files, list) else []:
+        if not f["name"].endswith((".pdf", ".docx")) or got.get(f["name"]) == f["sha"]: continue
+        open(os.path.join(CL_DIR, f["name"]), "wb").write(gh_bytes(f["path"]))
+        got[f["name"]] = f["sha"]; n += 1
+        if f["name"].endswith(".pdf"): notify("Cover letter in your folder", f["name"])
+    state["cl_status"] = f"ok ({len([k for k in got if k.endswith('.pdf')])} letters)"
+    return state["cl_status"]
+
+
 # ------------------------------------------------------------------ Apple Calendar + Contacts (through AppleScript, synced to the iPhone by iCloud)
 def osa(script):
     r = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=60)
@@ -1351,6 +1621,14 @@ def process_captures(state, people, conns=()):
             if not DRY:
                 gh(f["path"], "DELETE", {"message": "Live messages filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
             continue
+        if c.get("kind") == "job":   # a LinkedIn job offer you opened: kept for the cover letter
+            try:
+                file_job(c)
+            except Exception as e:
+                log("job offer filing failed:", repr(e))
+            if not DRY:
+                gh(f["path"], "DELETE", {"message": "Job offer filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            continue
         if c.get("kind") == "ping":
             if c.get("status") == "same": done_names.append(("same", c.get("n", "")[:40], True))
             elif c.get("status") == "not_tracked": done_names.append(("not_tracked", "", False))
@@ -1482,6 +1760,14 @@ def main():
         sources["outbox"] = process_outbox(state)
     except Exception as e:
         sources["outbox"] = "error: " + str(e)[:120]; log("outbox failed:", repr(e))
+    try:
+        sources["cover_letters"] = process_cl_requests(state)
+    except Exception as e:
+        sources["cover_letters"] = "error: " + str(e)[:120]; log("cover letters failed:", repr(e))
+    try:
+        sources["cl_files"] = fetch_cover_letters(state)
+    except Exception as e:
+        sources["cl_files"] = "error: " + str(e)[:120]; log("cover letter files failed:", repr(e))
     try:
         sources["callsheets"] = fetch_callsheets(state)
     except Exception as e:

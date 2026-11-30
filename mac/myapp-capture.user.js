@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         MyApp – capture LinkedIn profiles and conversations
-// @description  Saves the LinkedIn profile or the conversation you are looking at to MyApp (your private MyOffers repo). Conversations only with people you track in MyApp. It only reads the page you opened: no clicks, no extra requests to LinkedIn.
+// @description  Saves the LinkedIn profile, the job offer or the conversation you are looking at to MyApp (your private MyOffers repo). Conversations only with people you track in MyApp. It only reads the page you opened: no clicks, no extra requests to LinkedIn.
 // @match        https://www.linkedin.com/*
 // @grant        GM.xmlHttpRequest
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      18
+// @version      19
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -296,6 +296,31 @@
         onload: r => log(kind, "list → GitHub", r.status) });
     }, 2500);
   }, 2000);
+
+  /* Job offers (v19): when you open a LinkedIn job (its own page, or the right-hand pane in a job search), its description is
+     saved once so MyApp can write the cover letter. Only the page you opened, nothing is clicked. */
+  let jobSeen = null;
+  setInterval(async () => {
+    const id = (location.pathname.match(/\/jobs\/view\/(\d+)/) || [])[1] || new URLSearchParams(location.search).get("currentJobId");
+    if (!id) return;
+    const box = document.querySelector("#job-details, .jobs-description__content, .jobs-description-content__text, [class*='jobs-description']");
+    const text = ((box && box.innerText) || "").trim();
+    if (text.length < 400) return;                                            // description not loaded yet
+    if (!jobSeen) jobSeen = JSON.parse(await GM.getValue("jobs", "{}") || "{}");
+    if ((jobSeen[id] || 0) >= text.length) return;                            // already saved
+    const top = document.querySelector(".job-details-jobs-unified-top-card__container--two-pane, .jobs-unified-top-card, .job-details-jobs-unified-top-card__primary-description-container, .jobs-details__main-content, main");
+    const q = sel => ((document.querySelector(sel) || {}).innerText || "").trim().split("\n")[0];
+    const title = q(".job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, h1");
+    const company = q(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name");
+    const t = await token(); if (!t) return;
+    jobSeen[id] = text.length; GM.setValue("jobs", JSON.stringify(Object.fromEntries(Object.entries(jobSeen).slice(-500))));
+    const head = ((top && top.innerText) || "").slice(0, 1500);
+    const body = JSON.stringify({ kind: "job", job: id, u: "https://www.linkedin.com/jobs/view/" + id + "/", title, company, head, t: text.slice(0, 30000), at: new Date().toISOString(), v: 19 });
+    gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-job-${id}.json`,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      data: JSON.stringify({ message: "Job offer: " + (company || "") + " – " + (title || id), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      onload: r => console.log("[MyApp] job", id, "→ GitHub", r.status) });
+  }, 1500);
 
   let pending = "";
   setInterval(() => {

@@ -607,3 +607,32 @@ details.device.ok-line[open] > summary { margin-bottom: 6px; }
 #person .composer .comp-btns { flex-wrap: wrap; row-gap: 6px; }
 #person .composer .comp-btns .btn { white-space: nowrap; }
 #person .composer .comp-top { flex-wrap: wrap; gap: 6px; }
+
+/* ================= Cover letters ================= */
+.card .cl-icon { opacity: 1; font-size: 15px; }
+.card .cl-icon + .edit { margin-left: 0; }
+.card-bottom .cl-slot { justify-self: center; min-width: 0; }
+.cl-btn { white-space: nowrap; }
+.card .cl-btn:not(.warn) { background: transparent; border-color: var(--c-muted); color: var(--c-fg, inherit); }
+.cl-btn.warn { background: #8A6A3B; border-color: #8A6A3B; }
+.cl-wait { font-size: 12px; color: var(--c-muted); white-space: nowrap; animation: clpulse 1.6s ease-in-out infinite; }
+@keyframes clpulse { 50% { opacity: .45; } }
+dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
+.cl-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.cl-head .company { font-weight: 600; font-size: 17px; }
+.cl-head .title { color: var(--muted); font-size: 13.5px; }
+.cl-head .icon-btn { opacity: 1; margin: 0; font-size: 16px; }
+.cl-file { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.cl-busy { font-size: 13px; padding: 8px 10px; border-radius: 10px; background: var(--bg); margin-bottom: 10px; }
+.cl-letter { background: #fff; color: #222; border-radius: 10px; padding: 26px 30px; font-family: Georgia, "Times New Roman", serif; font-size: 13.5px; line-height: 1.5; box-shadow: 0 1px 6px rgba(0,0,0,.12); }
+.cl-letter p { margin: 0 0 10px; }
+.cl-addr { font-size: 12.5px; color: #444; }
+.cl-addr:last-of-type { margin-bottom: 14px; }
+.cl-notes { font-size: 12.5px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg); }
+.cl-btns { display: flex; gap: 8px; margin: 12px 0; }
+.cl-redo { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
+.cl-redo label { margin: 0; font-size: 13px; color: var(--fg); }
+.cl-redo .cl-perm { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.cl-redo .btn { justify-self: start; }
+.cl-dialog textarea { font: inherit; font-size: 13px; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 100%; box-sizing: border-box; }
+.cl-msg { margin: 6px 0; } .cl-hint { font-size: 13px; color: var(--muted); margin: 6px 0; }
