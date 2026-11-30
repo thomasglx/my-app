@@ -609,13 +609,15 @@ details.device.ok-line[open] > summary { margin-bottom: 6px; }
 #person .composer .comp-top { flex-wrap: wrap; gap: 6px; }
 
 /* ================= Cover letters ================= */
-.card .cl-icon { opacity: 1; font-size: 15px; }
-.card .cl-icon + .edit { margin-left: 0; }
-.card-bottom .cl-slot { justify-self: center; min-width: 0; }
-.cl-btn { white-space: nowrap; }
-.card .cl-btn:not(.warn) { background: transparent; border-color: var(--c-muted); color: var(--c-fg, inherit); }
-.cl-btn.warn { background: #8A6A3B; border-color: #8A6A3B; }
-.cl-wait { font-size: 12px; color: var(--c-muted); white-space: nowrap; animation: clpulse 1.6s ease-in-out infinite; }
+.card-top .cl-slot { margin-left: auto; display: flex; }
+.card-top .cl-slot + .edit { margin-left: 4px; }
+.cl-chip { font: inherit; font-size: 11.5px; line-height: 1; padding: 5px 9px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  background: transparent; border: 1px solid var(--c-muted, var(--muted)); color: var(--c-sub, var(--fg)); }
+.cl-chip:hover { border-color: var(--c-fg, var(--fg)); color: var(--c-fg, var(--fg)); }
+.cl-chip.done { background: rgba(246,243,236,.16); border-color: transparent; color: var(--c-fg, var(--fg)); }
+.card.lvl-4 .cl-chip.done, .card.lvl-5 .cl-chip.done, .card.lvl-6 .cl-chip.done, .card.lvl-7 .cl-chip.done, .card.lvl-8 .cl-chip.done { background: rgba(38,63,72,.08); }
+.cl-chip.warn { background: #8A6A3B; border-color: #8A6A3B; color: #F6F3EC; }
+.cl-chip.wait { cursor: default; animation: clpulse 1.6s ease-in-out infinite; }
 @keyframes clpulse { 50% { opacity: .45; } }
 dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 .cl-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }

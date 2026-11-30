@@ -187,7 +187,7 @@ const Offers = (() => {
         ${isNew ? `<span class="tag new">New</span>` : ""}
         ${v.republished ? `<span class="tag" title="Republished">🔁</span>` : ""}
         ${v.review ? `<span class="tag review">Needs review</span>` : ""}
-        ${clOf(v.offer_id) ? `<button class="icon-btn cl-icon" title="Your cover letter (click to read)" data-clview="${esc(v.offer_id)}">📄</button>` : ""}
+        <span class="cl-slot">${clButton(v)}</span>
         <button class="icon-btn edit" title="Edit firm / role name" data-edit="${esc(v.offer_id)}">✎</button>
       </div>
       <div class="company">${esc(v.company || "Unknown firm")}</div>
@@ -196,7 +196,7 @@ const Offers = (() => {
       <div class="card-bottom">
         <select class="status-pill ${st.cls}" data-status="${esc(v.offer_id)}" aria-label="Status (click to change)">${options}</select>
         <span class="info" tabindex="0" data-tip="${esc(v.offer_id)}" aria-label="Where this status comes from" title="${v.pending ? "Saved, syncing at the next bot run" : ""}">?</span>
-        <span class="cl-slot">${clButton(v)}</span>
+        <span></span>
         <span class="right">${v.apply_url ? `<a class="btn open" href="${esc(v.apply_url)}" target="_blank" rel="noopener">Open offer ↗</a>` : ""}</span>
       </div>
     </article>`;
@@ -215,11 +215,11 @@ const Offers = (() => {
   function clButton(v) {
     if (!["apply", "applied"].includes(v.status) && !clOf(v.offer_id)) return "";
     const c = clState(v.offer_id), id = esc(v.offer_id);
-    if (c.k === "writing") return `<span class="cl-wait" title="Your Mac is writing it with Claude (about 1–2 min)">Writing…</span>`;
-    if (c.k === "need_text") return `<button class="btn mini cl-btn warn" data-clpaste="${id}" title="${esc(c.s.msg || "")}">Offer text needed</button>`;
-    if (c.k === "error") return `<button class="btn mini cl-btn warn" data-clnew="${id}" title="${esc(c.s.msg || "")}">Retry letter</button>`;
-    if (c.k === "done") return "";
-    return `<button class="btn mini cl-btn" data-clnew="${id}" title="Write the cover letter for this offer">+ Cover letter</button>`;
+    if (c.k === "writing") return `<span class="cl-chip wait" title="Your Mac is writing it with Claude (about 1–2 min)">Writing letter…</span>`;
+    if (c.k === "need_text") return `<button class="cl-chip warn" data-clpaste="${id}" title="${esc(c.s.msg || "")}">Offer text needed</button>`;
+    if (c.k === "error") return `<button class="cl-chip warn" data-clnew="${id}" title="${esc(c.s.msg || "")}">Retry letter</button>`;
+    if (c.k === "done") return `<button class="cl-chip done" data-clview="${id}" title="Read your cover letter">📄 Cover letter</button>`;
+    return `<button class="cl-chip" data-clnew="${id}" title="Write the cover letter for this offer (about 1–2 min)">+ Cover letter</button>`;
   }
   async function clRequest(id, extra, label) {
     const req = { at: new Date().toISOString(), ...extra };
