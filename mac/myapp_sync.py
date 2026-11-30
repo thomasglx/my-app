@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 35
+VERSION = 36
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -994,7 +994,7 @@ CL_SYSTEM = """You write Thomas Galoux's cover letter for one job offer. Thomas 
 Business School. Follow his rules and templates below EXACTLY: keep his base sentences and structure (they read as his own voice and
 pass AI detectors), change only what the offer requires. Always in English, even for a French offer. One A4 page at most (body about 520-600 words, as in his templates). Never mention his father's company or his scoring model. Never invent a fact about Thomas, the firm or the role: if
 something is missing, leave it out and say so in "notes". Firm's full legal name only in the address block; in the text use the short,
-natural name. A stock pitch from his list may be cited only if its status is "in progress" or "done".
+natural name. Cite the stock pitch from his list that fits the offer best (see his rules).
 
 "firm_facts_from_web_search" (when given) holds facts found on the web about the firm or team: use ONE of them for the hook if it fits
 the template (a research note or coverage for ER/buy-side; a discreet deal for IB/PE/credit/risk). Prefer a discreet fact over a
@@ -1005,7 +1005,7 @@ Give the letter with the cover_letter form (same fields as below):
  "short_role": "2-4 words, CamelCase-free plain words, e.g. 'Equity Research Intern'",
  "address": ["Full legal entity name", "street", "postcode city", "country if not France"],
  "date": "Month D, YYYY",
- "salutation": "Dear Hiring Team,",
+ "salutation": "Madam, Sir,",
  "paragraphs": ["...", "..."],
  "closing": "Kind regards,",
  "notes": "one or two sentences for Thomas: what to check (sources of the firm fact, anything missing, a requirement he may not meet)"}"""
