@@ -243,7 +243,8 @@ const Networking = (() => {
     const recapBox = rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
     return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}">${theirs}${recapBox}
       <div class="comp-top"><div class="seg small">${["tu", "vous", "en"].map(f => `<button class="seg-b ${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f}</button>`).join("")}</div>
-        <span class="muted small">${d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
+        <span class="muted small">${d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…"
+        : kind === "reply" && lr && (lr.partial || !lr.text) ? "Open the conversation once (LinkedIn) so Claude gets their full message and writes your reply" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
       ${miss.length ? `<div class="comp-miss">To fill: ${miss.map(esc).join(" · ")}</div>` : ""}
       <div class="comp-btns">
@@ -1378,6 +1379,8 @@ const Networking = (() => {
     for (const p of st.m.today.replies || []) {
       const key = NetEngine.draftKey(p);
       if (!key || asked.has(key) || (st.ai || {})[key]) continue;
+      // only with their full message: a preview (first lines) or a LinkedIn e-mail notice (no text) waits for the conversation to be read
+      const lr = p.st.s.lastRecv; if (!lr || !lr.text || lr.partial || lr.digest) continue;
       const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "";
       const conv = p.evs.filter(e => e.kind !== "call_sheet" && ["message_sent", "message_received", "call_done", "call_booked", "note", "contact_logged"].includes(e.type))
         .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 9000 : 1500), ...(e.digest && !e.text ? { note: "LinkedIn notice: text not available" } : {}), ...(e.partial ? { note: "first lines only" } : {}) }));
