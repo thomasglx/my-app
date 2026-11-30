@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 28
+VERSION = 29
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1067,27 +1067,38 @@ SEND_SCRIPT = """on run argv
 end run"""
 
 
-KEEP_TAB = """
-if application "Safari" is running then
+KEEP_WIN = """
+on run argv
+  set wid to (item 1 of argv) as integer
+  if application "Safari" is not running then return "safari closed"
   tell application "Safari"
-    set found to false
-    repeat with w in windows
-      repeat with t in tabs of w
-        if (URL of t as text) contains "linkedin.com/messaging" then set found to true
-      end repeat
-    end repeat
-    if found then return "open"
-    if (count of windows) = 0 then
-      make new document with properties {URL:"https://www.linkedin.com/messaging/"}
-      return "reopened"
+    set w to missing value
+    try
+      if wid > 0 then set w to window id wid
+    end try
+    if w is not missing value then
+      set u to ""
+      try
+        set u to (URL of current tab of w) as text
+      end try
+      if u contains "linkedin.com/messaging" then return "open " & wid
+      if (index of w) is not 1 then
+        set URL of current tab of w to "https://www.linkedin.com/messaging/"
+        return "back " & wid
+      end if
+      return "away " & wid
     end if
-    tell window 1 to make new tab at end of tabs with properties {URL:"https://www.linkedin.com/messaging/"}
-    return "reopened"
+    make new document with properties {URL:"https://www.linkedin.com/messaging/"}
+    set w to front window
+    set bounds of w to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer, (item 5 of argv) as integer}
+    return "new " & (id of w)
   end tell
-else
-  return "safari closed"
-end if
+end run
 """
+SCREEN_JS = """ObjC.import('AppKit'); var s=$.NSScreen.screens.objectAtIndex(0).frame, m=$.NSScreen.mainScreen.visibleFrame;
+[m.origin.x, s.size.height-(m.origin.y+m.size.height), m.origin.x+m.size.width, s.size.height-m.origin.y].map(Math.round).join(' ')"""
+STRIP = 70      # points of the Messaging window left visible at the right edge of the screen
+WIN_W = 1000    # its real width (the rest is off-screen)
 
 
 def keep_linkedin_app(state):
@@ -1107,16 +1118,31 @@ def keep_linkedin_app(state):
 
 
 def keep_linkedin_tab(state):
-    """Your LinkedIn Messaging tab is what receives messages live. If Safari is open but that tab is gone, open it again
-       (in the background, a normal page visit). Safari is never launched by MyApp. Checked every 5 minutes."""
-    state["tab_check"] = time.time()   # every minute
-    r = subprocess.run(["/usr/bin/osascript", "-e", KEEP_TAB], capture_output=True, text=True, timeout=30)
-    out = (r.stdout or r.stderr).strip()[:80]
-    if out == "safari closed":   # Safari quit: start it in the background, on your LinkedIn messages (no window brought forward)
-        subprocess.run(["/usr/bin/open", "-g", "-j", "-a", "Safari", "https://www.linkedin.com/messaging/"], capture_output=True, timeout=20)
-        log("Safari started in the background on LinkedIn Messaging"); out = "reopened"
-    if out == "reopened": log("LinkedIn Messaging tab reopened in Safari")
-    state["tab_status"] = "ok" if out in ("open", "reopened") else out or "unknown"
+    """Safari freezes LinkedIn in a tab you're not looking at, so the receiver is its own Safari window: LinkedIn Messaging,
+       slid almost entirely off the right edge of the screen with a thin strip visible (a visible window stays awake).
+       Every minute: if that window is gone, open it again; if you browsed away in it, bring it back to Messaging when
+       you're not using it. Safari is started in the background if you quit it. Normal page visits only."""
+    state["tab_check"] = time.time()
+    if not state.get("screen"):
+        r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", SCREEN_JS], capture_output=True, text=True, timeout=20)
+        try: state["screen"] = [int(x) for x in r.stdout.split()][:4]
+        except ValueError: state["screen"] = [0, 25, 1440, 900]
+    L, T, R, B = state["screen"]
+    left = R - STRIP
+    r = subprocess.run(["/usr/bin/osascript", "-e", KEEP_WIN, str(state.get("li_win") or 0), str(left), str(T), str(left + WIN_W), str(B)],
+                       capture_output=True, text=True, timeout=30)
+    out = (r.stdout or r.stderr).strip()[:120]
+    if out == "safari closed":
+        subprocess.run(["/usr/bin/open", "-g", "-a", "Safari"], capture_output=True, timeout=20)
+        log("Safari started in the background"); state["tab_status"] = "safari closed"; return "safari closed"
+    word, _, wid = out.partition(" ")
+    if word in ("open", "back", "away", "new") and wid.isdigit():
+        state["li_win"] = int(wid)
+        if word == "new": log("LinkedIn Messaging window opened at the right edge of the screen")
+        if word == "back": log("LinkedIn Messaging window brought back to Messaging")
+        state["tab_status"] = "ok" if word != "away" else "Messaging window is on another page"
+    else:
+        state["tab_status"] = "error: " + out
     return state["tab_status"]
 
 
@@ -1461,7 +1487,7 @@ def main():
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     if not DRY:
-        try: state["tab_status"] = keep_linkedin_app(state) or keep_linkedin_tab(state)
+        try: state["tab_status"] = keep_linkedin_tab(state)
         except Exception as e: state["tab_status"] = "error: " + str(e)[:80]
     sources["connections"] = conn_status or f"ok ({len(conns)})"
     events += state.get("live_events", [])
