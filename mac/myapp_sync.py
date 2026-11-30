@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 18
+VERSION = 19
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -139,7 +139,8 @@ def load_connections(people):
         return json.load(open(cache))
     base = gh("export/networking.json", raw=True) or {}
     ov = gh("state/networking_overrides.json", raw=True) or {}
-    others = gh("state/networking_linkedin_others.json", raw=True) or {}
+    others = gh("state/networking_linkedin_others.json", raw=True)
+    if others is None: raise RuntimeError("LinkedIn connections file not reachable")
     tracked = {key(p["name"]) for p in people}
     out, seen = [], set()
     allp = list(base.get("people", [])) + [{**v, "id": k} for k, v in (ov.get("people_new") or {}).items()]
@@ -1272,6 +1273,12 @@ def main():
         conns = load_connections(people)
     except Exception as e:
         conns = []; log("connections failed:", repr(e))
+    if not conns:   # a failed download must never shrink the list (old copy kept until the next good one)
+        try: conns = json.load(open(os.path.join(DIR, "connections_ok.json")))
+        except Exception: pass
+    elif len(conns) > 50:
+        try: json.dump(conns, open(os.path.join(DIR, "connections_ok.json"), "w"))
+        except Exception: pass
     try:
         publish_tracked(state, people, conns)
     except Exception as e:
