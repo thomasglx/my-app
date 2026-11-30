@@ -274,6 +274,13 @@ const Networking = (() => {
       <div class="chips">${REASONS.map(([v, l]) => `<label class="chip"><input type="radio" name="reason" value="${esc(v)}"><span>${esc(l)}</span></label>`).join("")}</div>
       <textarea name="text" rows="2" placeholder="Details (optional): saved in the contact card"></textarea>
       <div class="comp-btns"><span class="muted small">One click on a reason saves it (type details first if you want). Friend, classmate, family and "not relevant" stop all reminders for this person.</span><span class="grow"></span><button class="btn mini ghost">Save text only</button></div></form>`;
+  // ✕ on a referred person: why no request (one click saves)
+  const REF_REASONS = [["withdrew", "I withdrew my request (LinkedIn: wait 3 weeks)"], ["elsewhere", "Contacted another way (e-mail, call…)"], ["not relevant", "Not relevant anymore"], ["wrong", "Wrong person / can't find them"]];
+  const refForm = p => `<form class="noneed refx" data-pid="${esc(p.id)}">
+      <div class="noneed-q">Why no request to ${esc(p.name)}?</div>
+      <div class="chips">${REF_REASONS.map(([v, l]) => `<label class="chip"><input type="radio" name="reason" value="${esc(v)}"><span>${esc(l)}</span></label>`).join("")}</div>
+      <textarea name="text" rows="2" placeholder="Details (optional): saved in the contact card"></textarea>
+      <div class="comp-btns"><span class="muted small">One click on a reason saves it. ⌘Z undoes.</span><span class="grow"></span><button class="btn mini ghost">Save text only</button></div></form>`;
   const msgRow = (p, kind, sub, task = kind) => {
     const k = p.id + ":" + kind, ks = p.id + ":" + task + ":skip";
     return prow(p, sub, (kind === "first" ? "" : when(p.st.due)) + needBtn(p, task) + writeBtn(p, kind), st.open === ks ? ks : k) + (st.open === k ? composer(p, kind) : "") + (st.open === ks ? needForm(p, task) : "");
@@ -502,7 +509,8 @@ const Networking = (() => {
       card("Firms for today", t.firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped.</div>` + t.firms.map(firmBlock).join("")) +
       card("Someone else", null, `<button class="btn mini ${st.open === "firm:" ? "" : "primary"}" data-open="firm:">${st.open === "firm:" ? "Close" : "Add a request"}</button>${st.open === "firm:" ? addForm(null) : ""}`) +
       `</div><div class="net-col">` +
-      card("Referred in calls", t.referred.length, t.referred.map(p => prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini ghost" data-act="withdrawn" data-pid="${esc(p.id)}" title="You withdrew a request to this person: LinkedIn blocks a new one for 3 weeks">I withdrew it</button><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button>`)).join("") || empty("None.")) +
+      card("Referred in calls", t.referred.length, t.referred.map(p => { const k = p.id + ":referral:skip";
+        return prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button><button class="btn mini ghost" data-open="${esc(k)}" title="Not sending a request">${st.open === k ? "Close" : "✕"}</button>`, k) + (st.open === k ? refForm(p) : ""); }).join("") || empty("None.")) +
       (t.cooling.length ? card("Invite again later", t.cooling.length, `<div class="hint">You withdrew a request to them: LinkedIn blocks a new invitation for 3 weeks. They come back under "Referred in calls" on that date.</div>` + t.cooling.map(p => prow(p, `Referred by ${esc(p.introduced_by)} · withdrawn ${fmt(p.st.s.withdrawn.at)}`, `<span class="soon">from ${fmt(p.st.due)}</span>`)).join("")) : "") +
       card("Sync with LinkedIn", null, `<form id="sent-sync" class="addp"><div class="addp-hint"><b>Automatic:</b> just open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> or <a href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a> page in Safari and scroll to the bottom: MyApp syncs within seconds. Pasting the page here still works as a backup.</div>
         <textarea name="text" rows="3" placeholder="Paste the Sent invitations page"></textarea><div class="comp-btns"><span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (st.ov.sent_sync_at ? "Last sync " + fmtT(st.ov.sent_sync_at) : "Never synced")}</span><span class="grow"></span><button class="btn mini primary">Sync</button></div></form>${syncMissingHtml()}`) +
@@ -1274,6 +1282,14 @@ const Networking = (() => {
   }
   function onSubmit(e) {
     const f = e.target; e.preventDefault();
+    if (f.classList.contains("refx")) {
+      const x = Object.fromEntries(new FormData(f).entries()), pid = f.dataset.pid, p = person(pid);
+      if (!x.reason && !x.text) return toast("Pick a reason or write one");
+      st.open = null;
+      const label = (REF_REASONS.find(r => r[0] === x.reason) || [, x.reason || "Other"])[1];
+      if (x.reason === "withdrew") return addEvents([ev(pid, "withdrawn", { reason: "withdrawn by you", text: x.text || "" })], "withdrawn " + p.name);
+      return addEvents([ev(pid, "closed", { reason: label, text: x.text || "" })], "no request: " + p.name);
+    }
     if (f.classList.contains("noneed")) {
       const x = Object.fromEntries(new FormData(f).entries()), pid = f.dataset.pid;
       if (!x.reason && !x.text) return toast("Pick a reason or write one");
