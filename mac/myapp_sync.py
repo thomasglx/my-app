@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 37
+VERSION = 38
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1000,15 +1000,17 @@ natural name. Cite the stock pitch from his list that fits the offer best (see h
 the template (a research note or coverage for ER/buy-side; a discreet deal for IB/PE/credit/risk). Prefer a discreet fact over a
 famous one. Never use a fact that is not in that list or in the offer. If nothing fits, write the hook from the offer itself.
 
-Give the letter with the cover_letter form (same fields as below):
-{"template": "ER/buy-side" | "IB" | "credit" | other short name,
- "short_role": "2-4 words, CamelCase-free plain words, e.g. 'Equity Research Intern'",
- "address": ["Full legal entity name", "street", "postcode city", "country if not France"],
- "date": "Month D, YYYY",
- "salutation": "Madam, Sir,",
- "paragraphs": ["...", "..."],
- "closing": "Kind regards,",
- "notes": "one or two sentences for Thomas: what to check (sources of the firm fact, anything missing, a requirement he may not meet)"}"""
+Write the letter in EXACTLY this plain-text format (labels in capitals, nothing before or after):
+TEMPLATE: ER/buy-side | IB | credit | (short name)
+SHORT_ROLE: 2-4 plain words for the file name, e.g. Equity Research Intern
+DATE: Month D, YYYY
+ADDRESS:
+(one line per address line)
+SALUTATION: Madam, Sir,
+BODY:
+(the paragraphs, separated by one empty line)
+CLOSING: Sincerely,
+NOTES: one or two sentences for Thomas: what to check (source of the firm fact, anything missing, a requirement he may not meet)"""
 
 
 CL_RESEARCH = """You help write a cover letter. Search the web (3 searches at most) for real, specific and recent facts about this firm and,
@@ -1176,6 +1178,39 @@ def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choic
     raise RuntimeError("Claude kept pausing (web search)")
 
 
+def letter_text(out):
+    """The letter from Claude's labelled plain text (TEMPLATE:, ADDRESS:, BODY:…). Robust to quotes and line breaks."""
+    t = out.replace("\r", "").strip()
+    t = re.sub(r"^```[a-z]*\n|\n```$", "", t)
+    labels = ["TEMPLATE", "SHORT_ROLE", "DATE", "ADDRESS", "SALUTATION", "BODY", "CLOSING", "NOTES"]
+    pos = sorted((m.start(), m.end(), m.group(1)) for m in re.finditer(r"(?m)^[ \t#>*_-]*(" + "|".join(labels) + r")[*_]*\s*:[*_]*[ \t]*", t))
+    f = {}
+    for i, (st, en, lab) in enumerate(pos):
+        v = t[en:pos[i + 1][0] if i + 1 < len(pos) else len(t)]
+        f[lab] = "\n".join(l for l in v.strip().splitlines() if l.strip(" *_`") or not l.strip()).strip().strip("`").strip()
+    paras = [re.sub(r"\s*\n\s*", " ", x).strip() for x in re.split(r"\n\s*\n", f.get("BODY", "")) if x.strip()]
+    if len(paras) < 3: raise ValueError("no letter in the answer: " + re.sub(r"\s+", " ", out[:160]))
+    return {"template": f.get("TEMPLATE", ""), "short_role": f.get("SHORT_ROLE", ""), "date": f.get("DATE", ""),
+            "address": [l.strip() for l in f.get("ADDRESS", "").splitlines() if l.strip()],
+            "salutation": f.get("SALUTATION", "Madam, Sir,"), "paragraphs": paras,
+            "closing": f.get("CLOSING", "Sincerely,").splitlines()[0] if f.get("CLOSING") else "Sincerely,", "notes": f.get("NOTES", "")}
+
+
+def letter_json_loose(out):
+    """Last resort for an answer in the old JSON format with unescaped quotes inside: cut the lists by hand."""
+    def lst(key, nxt):
+        m = re.search(r'"' + key + r'"\s*:\s*\[\s*"([\s\S]*?)"\s*\]\s*,\s*"(?:' + nxt + ')"', out)
+        return [x.strip() for x in re.split(r'"\s*,\s*"', m.group(1))] if m else []
+    def one(key):
+        m = re.search(r'"' + key + r'"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"[a-z_]+"\s*:|\})', out)
+        return m.group(1).strip() if m else ""
+    paras = lst("paragraphs", "closing|notes|date|salutation")
+    if len(paras) < 3: raise ValueError("no letter in the answer: " + re.sub(r"\s+", " ", out[:160]))
+    return {"template": one("template"), "short_role": one("short_role"), "date": one("date"),
+            "address": lst("address", "date|salutation|paragraphs"), "salutation": one("salutation") or "Madam, Sir,",
+            "paragraphs": paras, "closing": one("closing") or "Sincerely,", "notes": one("notes")}
+
+
 def letter_json(out):
     """The JSON object in Claude's answer (it may add words or a code fence around it)."""
     cands = re.findall(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", out)
@@ -1235,8 +1270,8 @@ def process_cl_requests(state):
             if (status.get(oid) or {}).get("state") != "need_text":
                 status[oid] = {"state": "need_text", "at": now(), "msg": msg}; changed = True
             continue   # kept: tried again each minute, the letter starts as soon as the text arrives
-        if tries.get(tk, 0) >= 2:
-            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed twice: " + (state.get("cl_errors") or {}).get(oid, "see the Mac log"),
+        if tries.get(tk, 0) >= 1:
+            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed: " + (state.get("cl_errors") or {}).get(oid, "see the Mac log"),
                            "raw": (state.get("cl_raw") or {}).get(oid)}; changed = True
             done.append(oid); continue
         tries[tk] = tries.get(tk, 0) + 1
@@ -1252,24 +1287,29 @@ def process_cl_requests(state):
             user["previous_letter"] = {k: prev.get(k) for k in ("template", "address", "salutation", "paragraphs", "closing")}
             user["change_requested_by_thomas"] = rq["note"]
         try:
-            # 1) research (web search): a few real facts about the firm/team; if it fails, the letter is written without them
-            facts = ""
-            try:
-                q = {"firm": offer.get("company"), "role": offer.get("title"), "location": offer.get("location"), "offer_excerpt": text[:3000]}
-                facts, u1, _ = anthropic_msg(key, CL_RESEARCH, [{"role": "user", "content": json.dumps(q, ensure_ascii=False)}],
-                                             max_tokens=1500, tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
-                usage = u1
-            except Exception as e:
-                log("cover letter research skipped:", repr(e)[:200]); usage = {}
+            # 1) research (web search), once per offer: kept 14 days, reused by retries and redos (no new search cost)
+            cache = state.setdefault("cl_facts", {}).get(oid) or {}
+            facts, usage = cache.get("facts", ""), {}
+            if not cache or cache.get("at", "") < iso(datetime.now(timezone.utc) - timedelta(days=14)):
+                try:
+                    q = {"firm": offer.get("company"), "role": offer.get("title"), "location": offer.get("location"), "offer_excerpt": text[:3000]}
+                    facts, usage, _ = anthropic_msg(key, CL_RESEARCH, [{"role": "user", "content": json.dumps(q, ensure_ascii=False)}],
+                                                    max_tokens=1500, tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
+                    state["cl_facts"][oid] = {"facts": facts, "at": now()}
+                except Exception as e:
+                    log("cover letter research skipped:", repr(e)[:200])
             if facts.strip(): user["firm_facts_from_web_search"] = facts.strip()[:4000]
-            # 2) writing (no tools): the letter as JSON
-            out, u2, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
-                                          max_tokens=8000, tools=[CL_FORM], tool_choice={"type": "tool", "name": "cover_letter"})
-            state.setdefault("cl_raw", {})[oid] = {"stop": stop, "out": out[:12000]}
+            # 2) writing: plain labelled text (no JSON, no tools)
+            out, u2, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}], max_tokens=6000)
             usage = {k: (usage or {}).get(k, 0) + u2.get(k, 0) for k in ("input_tokens", "output_tokens")}
-            if stop == "max_tokens": log("cover letter: answer cut at max_tokens")
-            if not out.strip(): raise ValueError(f"empty answer (stop: {stop})")
-            j = letter_json(out)
+            state.setdefault("cl_raw", {})[oid] = {"stop": stop, "out": out[:12000]}
+            j = None
+            for parse in (letter_text, letter_json, letter_json_loose):   # labelled text first; old JSON format as fallbacks
+                try:
+                    j = parse(out); break
+                except ValueError:
+                    continue
+            if not j: raise ValueError("no letter in the answer: " + re.sub(r"\s+", " ", out[:160]))
             file = (prev or {}).get("file") or cl_filename(offer, j.get("short_role"), letters, oid)
             letters[oid] = {**{k: j.get(k) for k in ("template", "short_role", "address", "date", "salutation", "paragraphs", "closing", "notes")},
                             "file": file, "version": (prev or {}).get("version", 0) + 1, "at": now(), "by": "claude-api",
@@ -1289,6 +1329,8 @@ def process_cl_requests(state):
         except Exception as e:
             log("cover letter failed:", repr(e))
             state.setdefault("cl_errors", {})[oid] = repr(e)[:200]
+            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed: " + repr(e)[:200], "raw": (state.get("cl_raw") or {}).get(oid)}
+            changed = True; done.append(oid)
     if DRY: return f"ok ({wrote} letters)"
     if changed:
         def mut(d):
