@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 34
+VERSION = 35
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -723,6 +723,11 @@ def enrich_profiles(state):
             try: msg = json.loads(e.read()).get("error", {}).get("message", "")
             except Exception: msg = ""
             log(f"PDL error {e.code} for {pid}: {msg[:300]}")
+            if e.code == 402:   # the free People Data Labs allowance is used up: not an error, wait for it to renew (checked once a day)
+                state["pdl_status"] = "paused (People Data Labs monthly allowance used up, it renews by itself)"
+                state["pdl_next"] = (now + timedelta(hours=24)).isoformat()
+                state["pdl_month"][month] = used; day[today] = today_n
+                return state["pdl_status"]
             state["pdl_status"] = f"error {e.code}: {msg[:120]}"; state["pdl_next"] = (now + timedelta(minutes=10)).isoformat()
             state["pdl_month"][month] = used; day[today] = today_n
             return state["pdl_status"]
@@ -1066,7 +1071,7 @@ def file_job(c):
     return True
 
 
-def html_text(html):
+def page_text(html):
     """Readable text of a job page: the JobPosting data in the page if there is one, else the visible text."""
     for m in re.finditer(r'<script[^>]+application/ld\+json[^>]*>([\s\S]*?)</script>', html, re.I):
         try:
@@ -1097,7 +1102,7 @@ def fetch_offer_page(url):
             req = urllib.request.Request(api, headers={"User-Agent": ua, "Accept": "application/json"})
             j = json.loads(urllib.request.urlopen(req, timeout=20).read())
             info = j.get("jobPostingInfo", {})
-            return html_text(f"<h1>{info.get('title','')}</h1>" + info.get("jobDescription", ""))
+            return page_text(f"<h1>{info.get('title','')}</h1>" + info.get("jobDescription", ""))
         except Exception as e:
             log("workday fetch failed:", repr(e))
     try:
@@ -1109,7 +1114,7 @@ def fetch_offer_page(url):
         if "lnkd.in" in host:   # LinkedIn's short links show "you're leaving LinkedIn": follow the address inside, unless it's LinkedIn
             t = re.search(r'href="(https?://(?!www\.linkedin|lnkd\.in)[^"]+)"', html)
             return fetch_offer_page(__import__("html").unescape(t.group(1))) if t else ""
-        return html_text(html)
+        return page_text(html)
     except Exception as e:
         log("offer page fetch failed:", url[:80], repr(e)[:120])
         return ""

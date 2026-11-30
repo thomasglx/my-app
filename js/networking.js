@@ -329,11 +329,13 @@ const Networking = (() => {
     if (!d) return `<div class="device off">Mac sync not installed yet: replies on WhatsApp, SMS and calls aren't read automatically.</div>`;
     const mins = Math.round((Date.now() - new Date(d.last_run)) / 6e4);
     const ago = mins < 2 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} days ago`;
-    const good = v => /^(ok|no key)/.test(String(v));
-    const src = Object.entries(d.sources || {}).filter(([k]) => k !== "contacts" && !(k === "profiles" && String(d.sources[k]).startsWith("no key"))).map(([k, v]) => `<span class="${good(v) ? "ok" : "bad"}" title="${esc(v)}">${esc({ linkedin: "LinkedIn", sms: "SMS", whatsapp: "WhatsApp", calls: "Calls", profiles: "Profiles", live: "Live LinkedIn", drafts_api: "Reply drafts" }[k] || k)} ${good(v) ? "✓" : "⚠"}</span>`).join("");
+    const good = v => /^(ok|no key|paused)/.test(String(v));
+    const LBL = { linkedin: "LinkedIn", sms: "SMS", whatsapp: "WhatsApp", calls: "Calls", profiles: "Profiles", live: "Live LinkedIn", drafts_api: "Reply drafts",
+                  offers_live: "Recruiter e-mails", cover_letters: "Cover letters", cl_files: "Cover letter files", captures: "Safari captures" };
+    const src = Object.entries(d.sources || {}).filter(([k]) => k !== "contacts" && !(k === "profiles" && String(d.sources[k]).startsWith("no key"))).map(([k, v]) => `<span class="${good(v) ? "ok" : "bad"}" title="${esc(v)}">${esc(LBL[k] || k)} ${good(v) ? "✓" : "⚠"}</span>`).join("");
     const stale = mins > 180, bad = Object.entries(d.sources || {}).filter(([k, v]) => k !== "contacts" && !good(v) && !(k === "profiles" && String(v).startsWith("no key")));
     if (!stale && !bad.length) return `<details class="device ok-line"><summary>✓ Everything synced</summary>${src}</details>`;
-    return `<div class="device ${stale ? "stale" : ""}">${stale ? `⚠ Mac synced ${ago}: Mac off or asleep? New replies may be missing. ` : ""}${bad.map(([k, v]) => `<span class="bad" title="${esc(v)}">⚠ ${esc(k)}: ${esc(String(v).slice(0, 60))}</span>`).join(" ")}</div>`;
+    return `<div class="device ${stale ? "stale" : ""}">${stale ? `⚠ Mac synced ${ago}: Mac off or asleep? New replies may be missing. ` : ""}${bad.map(([k, v]) => `<span class="bad" title="${esc(v)}">⚠ ${esc(LBL[k] || k)}: ${esc(String(v).replace(/^error:?\s*/, "").slice(0, 70))}</span>`).join(" ")}</div>`;
   }
 
   /* Retrieve data: everyone active who still has no profile, most urgent first, with what People Data Labs will do for them. */
