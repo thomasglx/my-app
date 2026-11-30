@@ -187,8 +187,8 @@ const Offers = (() => {
         ${isNew ? `<span class="tag new">New</span>` : ""}
         ${v.republished ? `<span class="tag" title="Republished">🔁</span>` : ""}
         ${v.review ? `<span class="tag review">Needs review</span>` : ""}
-        <span class="cl-slot">${clButton(v)}</span>
         <button class="icon-btn edit" title="Edit firm / role name" data-edit="${esc(v.offer_id)}">✎</button>
+        <span class="cl-slot">${clButton(v)}</span>
       </div>
       <div class="company">${esc(v.company || "Unknown firm")}</div>
       <div class="title">${esc(cleanTitle(v.title, v.company))}</div>
