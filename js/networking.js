@@ -575,8 +575,13 @@ const Networking = (() => {
     const days = {}; up.forEach(p => { const d = NetEngine.day(p.st.s.callBooked.call_at) || "To set"; (days[d] = days[d] || []).push(p); });
     const dayLabel = d => d === "To set" ? "Date to set" : d === T ? "Today" : NetEngine.diff(T, d) === 1 ? "Tomorrow" : new Date(d + "T12:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
     const pr = promises();
+    // calls you proposed at a precise time, not answered yet
+    const tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
+    const tbcRow = x => prow(x.p, `<b>${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} at ${esc(x.at.slice(11))}</b> · you proposed it ${esc(fmt(x.msg.at))}, waiting for their answer`,
+      `<button class="btn mini ghost" data-tbcx="${esc(x.key)}" title="Not happening">✕</button><button class="btn mini primary" data-tbc="${esc(x.key)}" data-pid="${esc(x.p.id)}" data-at="${esc(x.at)}">Confirmed ✓</button>`);
     return `<div class="net-grid"><div class="net-col">` +
       card("Upcoming", up.length, Object.entries(days).map(([d, ps]) => `<div class="day-bubble"><div class="day-h">${esc(dayLabel(d))}<span>${ps.length} call${ps.length > 1 ? "s" : ""}</span></div>${ps.map(callCard).join("")}</div>`).join("") || empty("No call booked.")) +
+      (tbc.length ? card("To be confirmed", tbc.length, tbc.map(tbcRow).join("")) : "") +
       (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
       card("Thank-yous to send", th.length, th.map(p => msgRow(p, "thanks", esc(p.st.info) + (p.st.due > T ? ` · send ${fmt(p.st.due)}` : ""))).join("") || empty("None.")) +
 
@@ -1204,6 +1209,10 @@ const Networking = (() => {
       st.ov.events = [...(st.ov.events || []), ...evs]; st.syncMissing = null; model(); render(); toast(`${evs.length} marked withdrawn`, true);
       return save(OVR, d => ({ ...d, events: [...(d.events || []), ...evs] }), "withdrawn after sync");
     }
+    const tc = t.closest("[data-tbc]");
+    if (tc) return addEvents([ev(tc.dataset.pid, "call_booked", { call_at: tc.dataset.at })], "call confirmed");
+    const tx = t.closest("[data-tbcx]");
+    if (tx) { const cur = { ...(st.ov.proposals_done || {}), [tx.dataset.tbcx]: nowIso() }; st.ov.proposals_done = cur; render(); return save(OVR, d => ({ ...d, proposals_done: { ...(d.proposals_done || {}), ...cur } }), "proposal dismissed"); }
     const pm = t.closest("[data-promise]");
     if (pm) { const cur = { ...(st.ov.promises_done || {}), [pm.dataset.promise]: nowIso() }; st.ov.promises_done = cur; render(); return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "promise done"); }
     const ad = t.closest("[data-advice]");
@@ -1303,7 +1312,7 @@ const Networking = (() => {
                   + otherMsgs().length + Math.min(t.followups.length + t.first.length + t.dormant.length, st.m.counters.msgLeft),
                 requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length, others: otherMsgs().length,
                 cold: t.first.length + t.followups.length + t.keepWarm.length,
-                calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length,
+                calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length + NetEngine.proposals(st.m, todayIso(), st.ov.proposals_done).length,
                 retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
     Object.entries(n).forEach(([k, v]) => { const el = $("nb-" + k); if (el) el.textContent = v || ""; });
     const nr = $("nav-retrieve"); if (nr && st.profiles) nr.hidden = !n.retrieve;   // temporary tab: gone once every profile is filled

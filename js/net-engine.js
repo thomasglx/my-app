@@ -478,6 +478,22 @@ const NetEngine = (() => {
     return out.sort((a, b) => b.at.localeCompare(a.at));
   }
 
+  /* Calls you proposed at a precise time ("mardi 18h ?") that the person hasn't answered yet: to be confirmed.
+     (When they answer, the time is booked automatically by suggestions().) Last 14 days, future times only. */
+  function proposals(model, today, done) {
+    const out = [], lo = addDays(today, -14);
+    model.P.forEach(p => {
+      if (p.passive || ["call", "closed", "personal"].includes(p.st.stage)) return;
+      const msgs = p.evs.filter(e => ["message_received", "message_sent"].includes(e.type) && e.text);
+      const last = msgs.filter(e => e.type === "message_sent" && day(e.at) >= lo).pop(); if (!last) return;
+      if (msgs.some(r => r.type === "message_received" && r.at > last.at)) return;               // they answered: handled elsewhere
+      if (p.evs.some(e => ["call_booked", "call_done"].includes(e.type) && e.at >= last.at)) return;
+      const times = findWhen(last.text, last.at).filter(w => w.slice(0, 10) >= today);
+      times.forEach(w => { const key = p.id + ":" + last.id + ":" + w; if (!(done || {})[key]) out.push({ key, p, at: w, msg: last }); });
+    });
+    return out.sort((a, b) => a.at.localeCompare(b.at));
+  }
+
   /* LinkedIn → My Network → Connections page, pasted: "Name / headline / Connected on November 28, 2026".
      Known people whose request is still open get an "accepted" event on that date; strangers are ignored. */
   function syncConnections(model, text, uid) {
@@ -695,5 +711,5 @@ const NetEngine = (() => {
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
   return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
-           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, findWhen, pkey, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
+           addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, proposals, findWhen, pkey, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();
