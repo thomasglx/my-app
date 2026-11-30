@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 24
+VERSION = 25
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -768,7 +768,6 @@ def read_app_recordings(state, people):
        The person is in the file name: no guessing. The file moves to Calls Recap/Audio and joins the transcription queue."""
     vm = state.setdefault("vm", {})
     names = {p["id"]: p["name"] for p in people}
-    names.update({c["id"]: c["name"] for c in conns if c["id"] not in names})
     old_dir = os.path.join(RECAP_DIR, "Audio")
     if os.path.isdir(old_dir):                                                 # earlier version put audio there
         os.makedirs(AUDIO_DIR, exist_ok=True)
@@ -1372,6 +1371,7 @@ def main():
     except Exception as e:
         log("tracked list failed:", repr(e)); conn_status = (conn_status + " | publish: " + repr(e)[:120]).strip(" |")
     names = {p["id"]: p["name"] for p in people}
+    names.update({c["id"]: c["name"] for c in conns if c["id"] not in names})
     sources, events, unmatched = {}, [], []
     try:
         contacts = read_contacts(); sources["contacts"] = f"ok ({len(contacts)} numbers)"
