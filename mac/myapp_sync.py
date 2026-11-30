@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 33
+VERSION = 34
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -995,7 +995,7 @@ natural name. A stock pitch from his list may be cited only if its status is "in
 the template (a research note or coverage for ER/buy-side; a discreet deal for IB/PE/credit/risk). Prefer a discreet fact over a
 famous one. Never use a fact that is not in that list or in the offer. If nothing fits, write the hook from the offer itself.
 
-Answer ONLY with one JSON object:
+Give the letter with the cover_letter form (same fields as below):
 {"template": "ER/buy-side" | "IB" | "credit" | other short name,
  "short_role": "2-4 words, CamelCase-free plain words, e.g. 'Equity Research Intern'",
  "address": ["Full legal entity name", "street", "postcode city", "country if not France"],
@@ -1011,6 +1011,18 @@ if possible, the team in the offer: for research / buy-side roles, a recent rese
 stock it covers (sector of the team); for IB / M&A / PE / credit / risk roles, a recent discreet deal or mandate (not a mega-deal, not a
 ranking). Also the firm's full legal entity name and postal address of the office in the offer's city.
 Answer in plain English, max 8 short bullet lines, each with the date and the source site. If you find nothing solid, say so."""
+
+
+CL_FORM = {"name": "cover_letter", "description": "Give the finished cover letter.", "input_schema": {"type": "object", "properties": {
+    "template": {"type": "string", "description": "ER/buy-side, IB, credit, or another short name"},
+    "short_role": {"type": "string", "description": "2-4 plain words for the file name, e.g. Equity Research Intern"},
+    "address": {"type": "array", "items": {"type": "string"}, "description": "Address block lines, as in his template"},
+    "date": {"type": "string", "description": "Month D, YYYY"},
+    "salutation": {"type": "string"},
+    "paragraphs": {"type": "array", "items": {"type": "string"}, "description": "The body paragraphs, in order"},
+    "closing": {"type": "string"},
+    "notes": {"type": "string", "description": "One or two sentences for Thomas: what to check"}},
+    "required": ["template", "short_role", "address", "date", "salutation", "paragraphs", "closing", "notes"]}}
 
 
 def gh_doc(path):
@@ -1136,12 +1148,13 @@ def offer_text(offer):
     return "", ""
 
 
-def anthropic_msg(key, system, messages, max_tokens=4000, tools=None):
+def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choice=None):
     """One answer from Claude. With web search, Claude may pause mid-way (pause_turn): send its partial answer back so it finishes."""
     messages = list(messages); usage = {"input_tokens": 0, "output_tokens": 0}
     for _ in range(4):
         payload = {"model": CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
         if tools: payload["tools"] = tools
+        if tool_choice: payload["tool_choice"] = tool_choice
         req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(payload).encode())
         req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
         with urllib.request.urlopen(req, timeout=300) as r:
@@ -1149,6 +1162,8 @@ def anthropic_msg(key, system, messages, max_tokens=4000, tools=None):
         for k in usage: usage[k] += (d.get("usage") or {}).get(k, 0)
         if d.get("stop_reason") == "pause_turn":
             messages.append({"role": "assistant", "content": d.get("content", [])}); continue
+        forms = [b.get("input") for b in d.get("content", []) if b.get("type") == "tool_use" and isinstance(b.get("input"), dict)]
+        if forms: return json.dumps(forms[0], ensure_ascii=False), usage, d.get("stop_reason") or "?"
         text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
         if not text.strip():
             log("empty answer:", d.get("stop_reason"), [b.get("type") for b in d.get("content", [])][:12])
@@ -1163,7 +1178,7 @@ def letter_json(out):
     if a >= 0 and b > a: cands.append(out[a:b + 1])
     for c in cands:
         try:
-            j = json.loads(c)
+            j = json.loads(c, strict=False)
             if isinstance(j, dict) and j.get("paragraphs"): return j
         except Exception:
             continue
@@ -1235,7 +1250,8 @@ def process_cl_requests(state):
                 log("cover letter research skipped:", repr(e)[:200]); usage = {}
             if facts.strip(): user["firm_facts_from_web_search"] = facts.strip()[:4000]
             # 2) writing (no tools): the letter as JSON
-            out, u2, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}])
+            out, u2, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
+                                          tools=[CL_FORM], tool_choice={"type": "tool", "name": "cover_letter"})
             usage = {k: (usage or {}).get(k, 0) + u2.get(k, 0) for k in ("input_tokens", "output_tokens")}
             if stop == "max_tokens": log("cover letter: answer cut at max_tokens")
             if not out.strip(): raise ValueError(f"empty answer (stop: {stop})")
