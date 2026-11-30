@@ -7,7 +7,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      17
+// @version      18
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -18,14 +18,33 @@
   const slug = u => (u.match(/\/in\/([^/?#]+)/) || [])[1];
   const b64 = s => btoa(unescape(encodeURIComponent(s)));
   // saving to GitHub: when two saves happen at the same moment GitHub refuses one (409): try it again a moment later
+  // No connection (e.g. a Wi-Fi that blocks GitHub)? The save waits in Safari and is sent again every minute until it works.
+  const later = async (opts) => {
+    const box = JSON.parse(await GM.getValue("outbox", "[]") || "[]");
+    if (!box.some(x => x.url === opts.url)) box.push({ url: opts.url, data: opts.data, at: Date.now() });
+    GM.setValue("outbox", JSON.stringify(box.filter(x => Date.now() - x.at < 3 * 864e5).slice(-300)));
+  };
   const gmPut = opts => {
     let n = 0;
-    const go = () => GM.xmlHttpRequest({ ...opts, onload: r => {
-      if (r.status === 409 && n++ < 5) return setTimeout(go, 700 + Math.random() * 1800);
-      if (opts.onload) opts.onload(r);
-    } });
+    const go = () => GM.xmlHttpRequest({ ...opts,
+      onload: r => {
+        if (r.status === 409 && n++ < 5) return setTimeout(go, 700 + Math.random() * 1800);
+        if (r.status === 0 || r.status >= 500) later(opts);
+        if (opts.onload) opts.onload(r);
+      },
+      onerror: e => { later(opts); if (opts.onerror) opts.onerror(e); } });
     go();
   };
+  setInterval(async () => {
+    const box = JSON.parse(await GM.getValue("outbox", "[]") || "[]"); if (!box.length) return;
+    const t = await GM.getValue("token", ""); if (!t) return;
+    const x = box[0];
+    GM.xmlHttpRequest({ method: "PUT", url: x.url, data: x.data,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      onload: async r => { if (r.status < 300 || r.status === 422) {   // 422: already saved
+          const b2 = JSON.parse(await GM.getValue("outbox", "[]") || "[]").filter(y => y.url !== x.url);
+          GM.setValue("outbox", JSON.stringify(b2)); console.log("[MyApp] waiting save sent", r.status, b2.length, "left"); } } });
+  }, 20000);
 
   // Nothing is ever added to the LinkedIn page (no message, no element): the result shows in MyApp → Retrieve data.
   const toast = () => {};
@@ -105,10 +124,10 @@
   let lastThread = "", lastThreadLen = 0;
   const ping = async (status, who) => {   // tells the Mac what happened, so it can confirm with a notification (no message text)
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 17 });
+    const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v17: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v18: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -129,9 +148,9 @@
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
     if (!who) { if (lastLenBy[th] !== 1e9) { lastLenBy[th] = 1e9; ping("not_tracked"); } return; }   // not someone in MyApp: no name, no text leaves Safari
     lastLenBy[th] = text.length;
-    const seenLen = JSON.parse(await GM.getValue("threadLen", "{}") || "{}");
+    const seenLen = JSON.parse(await GM.getValue("threadLen2", "{}") || "{}");
     if (Math.abs((seenLen[th] || 0) - text.length) < 40) { ping("same", name || who); return; }   // nothing new since the last save
-    seenLen[th] = text.length; GM.setValue("threadLen", JSON.stringify(seenLen));
+    seenLen[th] = text.length; GM.setValue("threadLen2", JSON.stringify(seenLen));
     const t = await token(); if (!t) return;
     const body = JSON.stringify({ u: link.split("?")[0], n: name || who, t: text, thread: threadUrl, at: new Date().toISOString(), kind: "thread" });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-thread-${th.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}.json`,
@@ -196,7 +215,7 @@
     if (!items.length) return;
     items.forEach(x => sent.add(x.id)); GM.setValue("liveSent", JSON.stringify([...sent].slice(-3000)));
     const t = await token(); if (!t) return;
-    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 17 });
+    const body = JSON.stringify({ kind: "live", items, at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-live.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
       data: JSON.stringify({ message: "Live: " + items.length + " message(s)", content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
@@ -270,7 +289,7 @@
       if (now.length < (listLen[kind] || 0) + 300) return;
       listLen[kind] = now.length;
       const t = await token(); if (!t) return;
-      const body = JSON.stringify({ kind, t: now.slice(0, 300000), at: new Date().toISOString(), v: 17 });
+      const body = JSON.stringify({ kind, t: now.slice(0, 300000), at: new Date().toISOString(), v: 18 });
       gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-${kind}.json`,
         headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
         data: JSON.stringify({ message: "List: " + kind, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
