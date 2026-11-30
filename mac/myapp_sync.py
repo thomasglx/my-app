@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 21
+VERSION = 22
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1149,7 +1149,13 @@ def publish_tracked(state, people, conns=()):
     slugs = sorted({slug(p.get("linkedin")) for p in allp if slug(p.get("linkedin"))})
     doc = json.dumps({"names": names, "slugs": slugs}, ensure_ascii=False)
     h = hashlib.sha1(doc.encode()).hexdigest()
-    if state.get("tracked_hash") == h or DRY: return
+    if DRY: return
+    if state.get("tracked_hash") == h:
+        # every 30 min, check GitHub really has this list (a run stopped mid-way could have left an older one)
+        if time.time() - state.get("tracked_check", 0) < 1800: return
+        state["tracked_check"] = time.time()
+        remote = gh("state/networking_tracked.json", raw=True) or {}
+        if remote.get("names") == names and remote.get("slugs") == slugs: return
     cur = gh("state/networking_tracked.json") or {}
     body = {"message": "Tracked list for Safari", "content": base64.b64encode(doc.encode()).decode(),
             "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
