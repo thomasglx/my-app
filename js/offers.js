@@ -5,6 +5,7 @@ const Offers = (() => {
 
   const STATUS = {
     apply:          { label: "Apply",          cls: "st-apply" },
+    not_interested: { label: "Not interested", cls: "st-na" },
     applied:        { label: "Applied",        cls: "st-applied" },
     online_test:    { label: "Online test",    cls: "st-test" },
     interview:      { label: "Interview",      cls: "st-interview" },
@@ -16,7 +17,7 @@ const Offers = (() => {
   const TABS = [
     { id: "todo",     label: "To apply",    match: s => s === "apply" },
     { id: "progress", label: "In progress", match: s => ["applied", "online_test", "interview", "offer"].includes(s) },
-    { id: "done",     label: "Closed",      match: s => ["rejected", "not_applicable", "closed"].includes(s) },
+    { id: "done",     label: "Closed",      match: s => ["rejected", "not_applicable", "not_interested", "closed"].includes(s) },
     { id: "all",      label: "All",         match: () => true },
   ];
   const BANDS = { A: "Equity & buy-side", B: "Credit & fixed income", C: "Deals & other", D: "Private banking", E: "Risk" };
@@ -45,7 +46,7 @@ const Offers = (() => {
     const v = { ...o, company: nm.company || o.company, title: nm.title || o.title, pending: false };
     // recruiter e-mails read by your Mac in the last minutes (before the next full run)
     const lv = ((state.live || {}).status || {})[o.offer_id];
-    const RANK = { apply: 0, closed: 0, not_applicable: 0, applied: 1, online_test: 2, interview: 3, rejected: 4, offer: 5 };
+    const RANK = { apply: 0, closed: 0, not_applicable: 0, not_interested: 0, applied: 1, online_test: 2, interview: 3, rejected: 4, offer: 5 };
     if (lv && lv.at > (o.status_at || "") && (RANK[lv.status] ?? 0) >= (RANK[o.status] ?? 0) && lv.status !== o.status && !(ov.set_at && ov.set_at > lv.at)) {
       Object.assign(v, { status: lv.status, status_source: "gmail", status_at: lv.at.slice(0, 10), status_evidence: lv.evidence });
     }
