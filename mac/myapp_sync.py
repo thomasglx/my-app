@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 36
+VERSION = 37
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1184,7 +1184,14 @@ def letter_json(out):
     for c in cands:
         try:
             j = json.loads(c, strict=False)
-            if isinstance(j, dict) and j.get("paragraphs"): return j
+            if not isinstance(j, dict): continue
+            p = j.get("paragraphs") or j.get("body") or j.get("letter")
+            if isinstance(p, str):   # one block of text instead of a list
+                try: p = json.loads(p)
+                except Exception: p = [x.strip() for x in re.split(r"\n\s*\n", p) if x.strip()]
+            if isinstance(p, list) and p:
+                j["paragraphs"] = [x if isinstance(x, str) else (x.get("text") if isinstance(x, dict) else str(x)) for x in p]
+                return j
         except Exception:
             continue
     raise ValueError("no letter in the answer: " + re.sub(r"\s+", " ", out[:160]))
@@ -1229,7 +1236,8 @@ def process_cl_requests(state):
                 status[oid] = {"state": "need_text", "at": now(), "msg": msg}; changed = True
             continue   # kept: tried again each minute, the letter starts as soon as the text arrives
         if tries.get(tk, 0) >= 2:
-            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed twice: " + (state.get("cl_errors") or {}).get(oid, "see the Mac log")}; changed = True
+            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed twice: " + (state.get("cl_errors") or {}).get(oid, "see the Mac log"),
+                           "raw": (state.get("cl_raw") or {}).get(oid)}; changed = True
             done.append(oid); continue
         tries[tk] = tries.get(tk, 0) + 1
         prev = letters.get(oid)
@@ -1256,7 +1264,8 @@ def process_cl_requests(state):
             if facts.strip(): user["firm_facts_from_web_search"] = facts.strip()[:4000]
             # 2) writing (no tools): the letter as JSON
             out, u2, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
-                                          tools=[CL_FORM], tool_choice={"type": "tool", "name": "cover_letter"})
+                                          max_tokens=8000, tools=[CL_FORM], tool_choice={"type": "tool", "name": "cover_letter"})
+            state.setdefault("cl_raw", {})[oid] = {"stop": stop, "out": out[:12000]}
             usage = {k: (usage or {}).get(k, 0) + u2.get(k, 0) for k in ("input_tokens", "output_tokens")}
             if stop == "max_tokens": log("cover letter: answer cut at max_tokens")
             if not out.strip(): raise ValueError(f"empty answer (stop: {stop})")
