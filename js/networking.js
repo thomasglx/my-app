@@ -586,7 +586,7 @@ const Networking = (() => {
     const pr = promises();
     // calls you proposed at a precise time, not answered yet
     const tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
-    const tbcRow = x => prow(x.p, `<b>${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} at ${esc(x.at.slice(11))}</b> · you proposed it ${esc(fmt(x.msg.at))}, waiting for their answer`,
+    const tbcRow = x => prow(x.p, `<b>${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || "at " + x.at.slice(11))}</b> · you proposed it ${esc(fmt(x.msg.at))}${x.msg.channel && x.msg.channel !== "linkedin" ? " (" + esc(CH[x.msg.channel] || x.msg.channel) + ")" : ""}, waiting for their answer`,
       `<button class="btn mini ghost" data-tbcx="${esc(x.key)}" title="Not happening">✕</button><button class="btn mini primary" data-tbc="${esc(x.key)}" data-pid="${esc(x.p.id)}" data-at="${esc(x.at)}">Confirmed ✓</button>`);
     return `<div class="net-grid"><div class="net-col">` +
       card("Upcoming", up.length, Object.entries(days).map(([d, ps]) => `<div class="day-bubble"><div class="day-h">${esc(dayLabel(d))}<span>${ps.length} call${ps.length > 1 ? "s" : ""}</span></div>${ps.map(callCard).join("")}</div>`).join("") || empty("No call booked.")) +

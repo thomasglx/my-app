@@ -431,18 +431,28 @@ const NetEngine = (() => {
       if (h < 7 || h > 21) continue;   // "à 2h" is a duration, "23:59" a deadline: not call times
       out.push(`${isoDay(d)}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
     }
-    // A time with no day ("16h30 me convient", "dispo vers 18h ?") in a message about a call: that same day, if still ahead
-    if (!out.length && !new RegExp(dayRe).test(t) && CALLY.test(t)) {
-      const bare = /(?:^|[^\d:])(\d{1,2})(?:\s?h\s?(\d{2})?(?![a-z])|:(\d{2}))/g;
+    // A time apart from the day ("16h30 me convient", "vers 19h30 … mercredi ou jeudi soir ?") in a message about a call:
+    // each weekday named gets that time; with no day named, that same day if still ahead. "Pris de 18h à 18h30" is not a call time.
+    if (!out.length && CALLY.test(t)) {
+      const bare = /(?:^|[^\d:])(\d{1,2})(?:\s?h\s?(\d{2})?(?![a-z])|:(\d{2}))/g, times = [];
       while ((m = bare.exec(t))) {
         const h = +m[1], mi = +(m[2] || m[3] || 0);
         if (h < 7 || h > 21 || mi > 59) continue;
-        const d = new Date(base); d.setHours(h, mi, 0, 0);
-        if (d <= base) continue;
-        out.push(`${isoDay(d)}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
+        if (/(pris|occupe|busy|sauf|except|pas dispo|indispo|ai (?:un|une) (?:call|reunion|rdv|meeting|cours))[^.?!]{0,12}$/.test(t.slice(Math.max(0, m.index - 25), m.index + 1))) { bare.lastIndex += 8; continue; }
+        times.push([h, mi]);
       }
+      const named = [...t.matchAll(new RegExp("\\b(" + WD_FR.join("|") + "|" + WD_EN.join("|") + "|demain|tomorrow)\\b", "g"))].map(x => x[1]);
+      const days = named.length ? [...new Set(named)].map(w => { const d = new Date(base); d.setHours(12, 0, 0, 0);
+        if (/demain|tomorrow/.test(w)) d.setDate(d.getDate() + 1);
+        else { const k = Math.max(WD_FR.indexOf(w), WD_EN.indexOf(w)); let n = (k - d.getDay() + 7) % 7; if (n === 0) n = 7; d.setDate(d.getDate() + n); }
+        return d; }) : [new Date(base)];
+      if (times.length <= 2) days.forEach(dd => times.forEach(([h, mi]) => {
+        const d = new Date(dd); d.setHours(h, mi, 0, 0);
+        if (d <= base) return;
+        out.push(`${isoDay(d)}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
+      }));
     }
-    return out;
+    return [...new Set(out)];
   }
   const CALLY = /appel|appeler|joindre|call|dispo|convient|creneau|parler|echanger|t'?ecrire|talk|chat|available|works for me|suits me|tout a l'heure|a tout|speak/;
   const PHONE = /(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b|(?:\+41|0041|\b0)\s?(?:7[5-9]|[2-9]\d)[\s.-]?\d{3}(?:[\s.-]?\d{2}){2}\b|\+\d{1,3}[\s.-]?\d[\d\s.-]{6,13}\d/g;
@@ -512,6 +522,10 @@ const NetEngine = (() => {
       const times = findWhen(last.text, last.at).filter(w => w.slice(0, 10) >= today);
       times.forEach(w => { const key = p.id + ":" + last.id + ":" + w; if (!(done || {})[key]) out.push({ key, p, at: w, msg: last }); });
     });
+    model.P.forEach(p => p.evs.filter(e => e.type === "call_tbc" && e.call_at && e.call_at.slice(0, 10) >= today).forEach(e => {
+      if (p.evs.some(x => ["call_booked", "call_done"].includes(x.type) && x.at >= e.at)) return;
+      const key = p.id + ":" + e.id; if (!(done || {})[key] && !out.some(o => o.p === p)) out.push({ key, p, at: e.call_at, msg: e, label: e.label });
+    }));
     return out.sort((a, b) => a.at.localeCompare(b.at));
   }
 
