@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 26
+VERSION = 27
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -225,13 +225,25 @@ def decode_attributed(blob):
 MSG_STATS = {}
 
 
-def read_messages(m, since):
+def read_messages(m, since, state=None):
+    """New rows of the Messages database. iCloud can bring in old messages late (after a sync catches up), so new rows are
+       read by their row number, not by their date (last 60 days)."""
     evs, unmatched = [], []
     c = ro(PATHS["messages"])
-    since_ns = int((since - APPLE_EPOCH).total_seconds() * 1e9)
-    rows = c.execute("""SELECT m.ROWID, m.text, m.attributedBody, m.date, m.is_from_me, h.id, m.service, m.cache_roomnames
-                        FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID
-                        WHERE m.date > ? ORDER BY m.date""", (since_ns,)).fetchall()
+    st = state if state is not None else {}
+    last = st.get("msg_rowid")
+    floor_ns = int(((datetime.now(timezone.utc) - timedelta(days=60 if last is None else 60)) - APPLE_EPOCH).total_seconds() * 1e9)
+    if last is None:   # first time: everything from the last 60 days
+        rows = c.execute("""SELECT m.ROWID, m.text, m.attributedBody, m.date, m.is_from_me, h.id, m.service, m.cache_roomnames
+                            FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID
+                            WHERE m.date > ? ORDER BY m.ROWID""", (floor_ns,)).fetchall()
+    else:
+        rows = c.execute("""SELECT m.ROWID, m.text, m.attributedBody, m.date, m.is_from_me, h.id, m.service, m.cache_roomnames
+                            FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID
+                            WHERE m.ROWID > ? AND m.date > ? ORDER BY m.ROWID""", (last, floor_ns)).fetchall()
+    if rows: st["msg_rowid"] = max(r[0] for r in rows)
+    elif last is None:
+        mx = c.execute("SELECT MAX(ROWID) FROM message").fetchone()[0]; st["msg_rowid"] = mx or 0
     stats = {"read": 0, "groups": 0, "matched": 0, "unknown": 0}
     for rowid, text, ab, date, mine, handle, service, room in rows:
         stats["read"] += 1
@@ -1387,7 +1399,7 @@ def main():
         contacts = {}; sources["contacts"] = "error: " + str(e)[:120]
     m = Matcher(people, contacts)
     m.set_connections(conns)
-    for name, fn in (("linkedin", lambda m, since: read_linkedin_mail(m, since, state)), ("sms", read_messages),
+    for name, fn in (("linkedin", lambda m, since: read_linkedin_mail(m, since, state)), ("sms", lambda m, since: read_messages(m, since, state)),
                      ("whatsapp", read_whatsapp), ("calls", read_calls),
                      ("gmail", lambda m, since: read_gmail_people(m, since, state)), ("outlook", lambda m, since: read_apple_mail(m, since, state))):
         try:
@@ -1396,7 +1408,7 @@ def main():
             if isinstance(ev, str): sources[name] = ev; continue
             events += ev; unmatched += un; sources[name] = "ok" if name not in ("gmail", "outlook") else f"ok ({len(ev)} e-mails)"
             if name == "sms" and MSG_STATS:
-                sources[name] = f"ok ({MSG_STATS['read']} messages read since {since:%d %b}, {MSG_STATS['matched']} with people in MyApp, {MSG_STATS['unknown']} others, {MSG_STATS['groups']} in groups)"
+                sources[name] = f"ok ({MSG_STATS['read']} new messages read, {MSG_STATS['matched']} with people in MyApp, {MSG_STATS['unknown']} others, {MSG_STATS['groups']} in groups)"
         except Exception as e:
             sources[name] = "error: " + str(e)[:160]
             log(name, "failed:", e)
