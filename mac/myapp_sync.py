@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 19
+VERSION = 20
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -133,30 +133,28 @@ def load_people(state):
 
 def load_connections(people):
     """LinkedIn connections you don't track (and friends/family): only their LinkedIn conversation is kept.
-       Ids "net-<name>" match the app. Cached 30 min."""
+       Ids "net-<name>" match the app. Built from the small list state/networking_connections.json. Cached 30 min."""
     cache = os.path.join(DIR, "connections.json")
     if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 1800:
-        return json.load(open(cache))
-    base = gh("export/networking.json", raw=True) or {}
-    ov = gh("state/networking_overrides.json", raw=True) or {}
-    others = gh("state/networking_linkedin_others.json", raw=True)
-    if others is None: raise RuntimeError("LinkedIn connections file not reachable")
+        c = json.load(open(cache))
+        if len(c) > 50: return c
     tracked = {key(p["name"]) for p in people}
     out, seen = [], set()
-    allp = list(base.get("people", [])) + [{**v, "id": k} for k, v in (ov.get("people_new") or {}).items()]
-    patch = ov.get("people") or {}
-    for p in allp:   # friends / family you keep in MyApp: LinkedIn only
-        p = {**p, **patch.get(p.get("id"), {})}
-        if p.get("relationship") in ("friend", "family") and key(p.get("name")) and key(p["name"]) not in seen:
-            seen.add(key(p["name"])); out.append({"id": p["id"], "name": p["name"], "linkedin": p.get("linkedin", "")})
-    for k, o in others.items():
-        n = key(o.get("name"))
+    try:   # friends / family you keep in MyApp: LinkedIn only, under their own id
+        base = gh("export/networking.json", raw=True) or {}
+        ov = gh("state/networking_overrides.json", raw=True) or {}
+        patch = ov.get("people") or {}
+        for p in list(base.get("people", [])) + [{**v, "id": k} for k, v in (ov.get("people_new") or {}).items()]:
+            p = {**p, **patch.get(p.get("id"), {})}
+            if p.get("relationship") in ("friend", "family") and key(p.get("name")) and key(p["name"]) not in seen:
+                seen.add(key(p["name"])); out.append({"id": p["id"], "name": p["name"], "linkedin": p.get("linkedin", "")})
+    except Exception as e:
+        log("friends list failed:", repr(e))
+    lst = gh("state/networking_connections.json", raw=True)
+    if not lst: raise RuntimeError("connections list not reachable")
+    for n in lst.get("names", []):
         if n and n not in tracked and n not in seen and n != "linkedin member":
-            seen.add(n); out.append({"id": k, "name": o["name"], "linkedin": o.get("url", "")})
-    for c in base.get("network") or []:
-        n = key(c.get("name"))
-        if n and n not in tracked and n not in seen and n != "linkedin member":
-            seen.add(n); out.append({"id": "net-" + n.replace(" ", "-"), "name": c["name"], "linkedin": c.get("url", "")})
+            seen.add(n); out.append({"id": "net-" + n.replace(" ", "-"), "name": n.title(), "linkedin": ""})
     os.makedirs(DIR, exist_ok=True)
     json.dump(out, open(cache, "w"))
     return out
