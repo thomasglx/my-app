@@ -252,8 +252,13 @@ const NetEngine = (() => {
       if (age >= S.withdrawDays) return set("withdraw", "Not accepted: withdraw?", today, 20, `Sent ${sd(s.req.at)} · ${age} days`);
       return set("pending", "Waiting for acceptance", null, 30, `Sent ${sd(s.req.at)} · day ${age}`);
     }
-    if (s.withdrawn && p.introduced_by && s.withdrawn.at < (p.introduced_at || "9")) return set("to_contact", "Referred: send a new request", null, 3, "An older request was withdrawn");
-    if (s.withdrawn) return set("withdrawn", "Withdrawn", addDays(s.withdrawn.at, 21), 60, "Can be invited again after 3 weeks");
+    // LinkedIn blocks a new invitation for 3 weeks after you withdraw one
+    if (s.withdrawn) {
+      const again = addDays(day(s.withdrawn.at), 21);
+      if (today < again) return set("withdrawn", "Withdrawn · invite again " + sd(again), again, 60, `LinkedIn lets you invite again from ${sd(again)}`);
+      if (p.introduced_by) return set("to_contact", "Referred: send a new request", null, 3, "Your earlier request was withdrawn; you can invite again");
+      return set("withdrawn", "Withdrawn", again, 60, "Can be invited again");
+    }
     return set("to_contact", p.introduced_by ? "Referred: send a request" : "To contact", null, p.introduced_by ? 3 : 40);
   }
 
@@ -362,6 +367,7 @@ const NetEngine = (() => {
       dormant: by(p => p.st.stage === "dormant", (a, b) => levelOf(a.title) - levelOf(b.title)).slice(0, Math.max(0, S.networkPerDay - netDoneToday)),
       network: [],
       referred: by(p => p.st.stage === "to_contact" && p.introduced_by),
+      cooling: by(p => p.st.stage === "withdrawn" && p.introduced_by && p.st.due > today, (a, b) => a.st.due.localeCompare(b.st.due)),
       firms: firmsToday.slice(0, Math.max(3, Math.ceil(reqLeft / 2))),
       withdraw: by(p => p.st.stage === "withdraw").slice(0, 10),
       nudges: by(p => p.st.stage === "talking" && due(p.st) && p.st.info.startsWith("You wrote last")),
