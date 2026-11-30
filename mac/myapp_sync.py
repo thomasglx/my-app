@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 31
+VERSION = 32
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1128,14 +1128,36 @@ def offer_text(offer):
     return "", ""
 
 
-def anthropic_msg(key, system, messages, max_tokens=3000, tools=None):
-    payload = {"model": CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
-    if tools: payload["tools"] = tools
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(payload).encode())
-    req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
-    with urllib.request.urlopen(req, timeout=240) as r:
-        d = json.loads(r.read())
-    return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text"), d.get("usage", {})
+def anthropic_msg(key, system, messages, max_tokens=4000, tools=None):
+    """One answer from Claude. With web search, Claude may pause mid-way (pause_turn): send its partial answer back so it finishes."""
+    messages = list(messages); usage = {"input_tokens": 0, "output_tokens": 0}
+    for _ in range(4):
+        payload = {"model": CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
+        if tools: payload["tools"] = tools
+        req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(payload).encode())
+        req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
+        with urllib.request.urlopen(req, timeout=300) as r:
+            d = json.loads(r.read())
+        for k in usage: usage[k] += (d.get("usage") or {}).get(k, 0)
+        if d.get("stop_reason") == "pause_turn":
+            messages.append({"role": "assistant", "content": d.get("content", [])}); continue
+        text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        return text, usage, d.get("stop_reason")
+    raise RuntimeError("Claude kept pausing (web search)")
+
+
+def letter_json(out):
+    """The JSON object in Claude's answer (it may add words or a code fence around it)."""
+    cands = re.findall(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", out)
+    a, b = out.find("{"), out.rfind("}")
+    if a >= 0 and b > a: cands.append(out[a:b + 1])
+    for c in cands:
+        try:
+            j = json.loads(c)
+            if isinstance(j, dict) and j.get("paragraphs"): return j
+        except Exception:
+            continue
+    raise ValueError("no letter in the answer: " + re.sub(r"\s+", " ", out[:160]))
 
 
 def cl_filename(offer, short_role, letters, oid):
@@ -1177,7 +1199,7 @@ def process_cl_requests(state):
                 status[oid] = {"state": "need_text", "at": now(), "msg": msg}; changed = True
             continue   # kept: tried again each minute, the letter starts as soon as the text arrives
         if tries.get(tk, 0) >= 2:
-            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed twice. Click Retry, or check the Mac log."}; changed = True
+            status[oid] = {"state": "error", "at": now(), "msg": "Writing failed twice: " + (state.get("cl_errors") or {}).get(oid, "see the Mac log")}; changed = True
             done.append(oid); continue
         tries[tk] = tries.get(tk, 0) + 1
         prev = letters.get(oid)
@@ -1193,15 +1215,14 @@ def process_cl_requests(state):
             user["change_requested_by_thomas"] = rq["note"]
         try:
             try:
-                out, usage = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
-                                           tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
+                out, usage, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
+                                                 tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
             except urllib.error.HTTPError as e:
                 if e.code != 400: raise
                 log("web search refused, writing without it:", e.read()[:200])
-                out, usage = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}])
-            m = re.search(r"\{[\s\S]*\}", out)
-            j = json.loads(m.group(0))
-            if not j.get("paragraphs"): raise ValueError("no paragraphs")
+                out, usage, stop = anthropic_msg(key, system, [{"role": "user", "content": json.dumps(user, ensure_ascii=False)}])
+            if stop == "max_tokens": log("cover letter: answer cut at max_tokens")
+            j = letter_json(out)
             file = (prev or {}).get("file") or cl_filename(offer, j.get("short_role"), letters, oid)
             letters[oid] = {**{k: j.get(k) for k in ("template", "short_role", "address", "date", "salutation", "paragraphs", "closing", "notes")},
                             "file": file, "version": (prev or {}).get("version", 0) + 1, "at": now(), "by": "claude-api",
@@ -1220,6 +1241,7 @@ def process_cl_requests(state):
                 done.append(oid)
         except Exception as e:
             log("cover letter failed:", repr(e))
+            state.setdefault("cl_errors", {})[oid] = repr(e)[:200]
     if DRY: return f"ok ({wrote} letters)"
     if changed:
         def mut(d):
