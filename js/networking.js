@@ -469,6 +469,7 @@ const Networking = (() => {
 
   P.today = () => {
     const t = st.m.today, out = [deviceBar(), line()];
+    const ch = changesCard(); if (ch) out.push(ch);
     const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
@@ -1108,6 +1109,35 @@ const Networking = (() => {
     try { await GH.updateJson(NOTES, d => ({ notes: [...((d || {}).notes || []), n] }), "Note for Claude: " + p.name); toast("Sent to Claude: the card updates in about a minute", true); }
     catch (e) { st.notes = st.notes.filter(x => x.id !== n.id); openPerson(pid); toast("Not saved: " + e.message, false); }
   }
+  /* "Claude's changes" on Today: every note you sent, what Claude did with it, before → after, Undo and ✓ Seen.
+     Seen lines leave the box; pending, failed and "needs your answer" lines stay until you tick them. */
+  function changesCard() {
+    const list = (st.notes || []).filter(n => !n.seen && n.status !== "undone").slice().sort((a, b) => b.at.localeCompare(a.at));
+    if (!list.length) return "";
+    const row = n => {
+      const r = n.result || {}, q = n.status === "done" && r.question;
+      const badge = n.status === "pending" ? `<span class="nst wait">Claude is reading it…</span>` : n.status === "failed" ? `<span class="nst bad">Failed</span>`
+        : q ? `<span class="nst ask">Needs your answer</span>` : `<span class="nst ok">Done</span>`;
+      const fields = Object.keys(r.patch || {}).map(k => {
+        const b = (r.before || {})[k], a = r.patch[k], show = v => Array.isArray(v) ? (v.length ? v.join(" · ") : "–") : k === "form_pref" ? ({ en: "English", tu: "tu", vous: "vous" }[v] || "–") : (v || "–");
+        return `<tr><td class="ch-k">${esc(k === "context" ? "Facts to remember" : FLBL[k] || k)}</td><td class="ch-b">${esc(show(b))}</td><td class="ch-a">${esc(show(a))}</td></tr>`;
+      }).join("");
+      const msg = r.draft_text ? `<div class="ch-msg"><div><span class="muted small">Message before</span><div class="ch-t">${esc(((n.context || {}).draft || {}).text || "(template)")}</div></div>
+        <div><span class="muted small">Message after</span><div class="ch-t">${esc(r.draft_text)}</div></div></div>` : "";
+      const proof = fields || msg ? `<details class="ch-proof"><summary>Show before → after</summary>${fields ? `<table class="ch-tab"><tr><th></th><th>Before</th><th>After</th></tr>${fields}</table>` : ""}${msg}</details>` : "";
+      const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length);
+      return `<div class="ch-row"><div class="ch-main"><div><b class="click" data-person="${esc(n.person)}">${esc(n.name || (person(n.person) || {}).name || n.person)}</b> ${badge} <span class="muted small">· ${esc(fmtT(n.at))}</span></div>
+          <div class="ch-note">${n.on_draft ? "💬 " : "📝 "}${esc(n.text)}</div>
+          ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}</div>` : n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "Claude could not read this note.")}</div>` : ""}
+          ${q ? `<div class="nq">❓ ${esc(q)} <span class="muted small">(answer with a new note on the card)</span></div>` : ""}${proof}</div>
+        <div class="ch-side">${canUndo ? `<button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}${n.status !== "pending" ? `<button class="btn mini" data-noteseen="${esc(n.id)}">✓ Seen</button>` : ""}</div></div>`;
+    };
+    return card("Claude's changes", list.length, `<div class="hint">What Claude did with your notes and comments. Tick ✓ Seen once checked.</div>` + list.map(row).join(""));
+  }
+  function seenNote(nid) {
+    st.notes = (st.notes || []).map(x => x.id === nid ? { ...x, seen: true } : x); render();
+    GH.updateJson(NOTES, d => ({ notes: ((d || {}).notes || []).map(x => x.id === nid ? { ...x, seen: true } : x) }), "Note seen").catch(() => {});
+  }
   async function undoNote(nid) {
     const n = (st.notes || []).find(x => x.id === nid); if (!n) return;
     const r = n.result || {}, p = person(n.person);
@@ -1116,14 +1146,15 @@ const Networking = (() => {
       save(OVR, d => ({ ...d, events: (d.events || []).filter(e => !gone.has(e.id)) }), "undo note (call)"); }
     if (r.draft_key) { const k = r.draft_key; if (st.ai[k] && st.ai[k].note === nid) delete st.ai[k]; if (p) delete st.drafts[p.id + ":" + k.split(":")[1]];
       GH.updateJson(DRAFTS, d => { const x = { ...((d || {}).drafts || {}) }; if (x[k] && x[k].note === nid) delete x[k]; return { ...(d || {}), drafts: x }; }, "undo note (draft)").catch(() => {}); }
-    st.notes = st.notes.map(x => x.id === nid ? { ...x, status: "undone" } : x);
+    st.notes = st.notes.map(x => x.id === nid ? { ...x, status: "undone" } : x);   // leaves "Claude's changes" too
     GH.updateJson(NOTES, d => ({ notes: ((d || {}).notes || []).map(x => x.id === nid ? { ...x, status: "undone" } : x) }), "Note undone").catch(() => {});
     render(); if (p) openPerson(p.id); toast("Undone", true);
   }
   document.addEventListener("click", e => {
     const c = e.target.closest("[data-notecomment]");
     if (c) { e.preventDefault(); const f = c.closest(".composer").querySelector(".note-form.comment"); f.hidden = !f.hidden; if (!f.hidden) f.querySelector("textarea").focus(); return; }
-    const u = e.target.closest("[data-noteundo]"); if (u) { e.preventDefault(); undoNote(u.dataset.noteundo); }
+    const u = e.target.closest("[data-noteundo]"); if (u) { e.preventDefault(); undoNote(u.dataset.noteundo); return; }
+    const sn = e.target.closest("[data-noteseen]"); if (sn) { e.preventDefault(); seenNote(sn.dataset.noteseen); }
   });
   document.addEventListener("submit", e => {
     const f = e.target.closest(".note-form"); if (!f) return;

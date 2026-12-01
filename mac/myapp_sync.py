@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 44
+VERSION = 45
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1828,6 +1828,7 @@ def process_card_notes(state):
         nid = n["id"]
         if tries.get(nid, 0) >= 3:
             gh_update("state/networking_notes.json", lambda d, nid=nid: _note_set(d, nid, {"status": "failed", "result": {"summary": "Claude could not read this note (3 tries)."}}), "Note failed")
+            notify(f"Claude · {n.get('name', '')}", "Your note could not be applied: see Claude's changes on Today.")
             continue
         tries[nid] = tries.get(nid, 0) + 1
         ctx = n.get("context") or {}
@@ -1874,13 +1875,13 @@ def process_card_notes(state):
                 return d
             gh_update("state/networking_overrides.json", mut, f"Note on {cur.get('name', pid)}: {result['summary'][:60]}")
         if draft and draft.get("text") and dkey:
-            result["draft_key"] = dkey
+            result["draft_key"] = dkey; result["draft_text"] = draft["text"].strip()
             gh_update("state/networking_drafts.json", lambda d, dkey=dkey, draft=draft, nid=nid: {**d, "updated": iso(datetime.now(timezone.utc)), "drafts": {**(d.get("drafts") or {}),
                 dkey: {"text": draft["text"].strip(), "form": draft.get("form") or "", "why": "Rewritten from your note", "at": iso(datetime.now(timezone.utc)), "by": "claude-note", "note": nid}}},
                 f"Draft rewritten from a note ({cur.get('name', pid)})")
         gh_update("state/networking_notes.json", lambda d, nid=nid, result=result: _note_set(d, nid, {"status": "done", "result": result}), f"Note applied: {cur.get('name', pid)}")
+        notify(f"Claude · {cur.get('name', '')}", ("❓ " + result["question"]) if result["question"] else result["summary"])
         done += 1
-    if done: notify("MyApp", f"{done} note{'s' if done > 1 else ''} applied")
     return f"ok ({done} notes applied)" if done else "ok"
 
 
