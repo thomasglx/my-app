@@ -1957,5 +1957,11 @@ const Networking = (() => {
     const sync = () => { const pg = (location.hash.split("/")[1] || ""); if (box.querySelector(`[data-page="${pg}"]`)) set(true); };
     window.addEventListener("hashchange", sync); sync();
   })();
-  return { show, render, load, refresh, PAGES, signature, capture };
+  /* Calls booked in MyNetworking, for To Do and the Calendar */
+  function calls() {
+    if (!st.m) return [];
+    return st.m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && /T\d\d:\d\d/.test(p.st.s.callBooked.call_at || ""))
+      .map(p => ({ pid: p.id, name: p.name, firm: p.firm || "", at: p.st.s.callBooked.call_at }));
+  }
+  return { show, render, load, refresh, PAGES, signature, capture, calls };
 })();

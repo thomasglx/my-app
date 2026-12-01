@@ -13,14 +13,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=202612012157">
+  <link rel="stylesheet" href="css/app.css?v=202612012317">
 </head>
 <body>
   <div id="app">
     <aside class="sidebar">
       <div class="brand"><img src="icon.svg" alt=""><span>MyApp</span></div>
       <nav>
-        <a class="nav-item active" data-section="offers" href="#offers">
+        <a class="nav-item" data-section="news" href="#news"><span class="nav-ico">✦</span><span>MyNews</span><span class="nav-badge gold" id="nav-news"></span></a>
+        <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>To Do</span></a>
+        <a class="nav-item" data-section="calendar" href="#calendar"><span class="nav-ico">▦</span><span>Calendar</span></a>
+        <a class="nav-item" data-section="offers" href="#offers">
           <span class="nav-ico">◇</span><span>MyOffers</span><span class="nav-badge gold" id="nav-actions" title="Actions needed"></span><span class="nav-badge" id="nav-count" title="Offers to apply to"></span>
         </a>
         <a class="nav-item nav-folder" data-section="networking" href="#networking/today">
@@ -61,6 +64,28 @@
           </form>
           <p class="error" id="setup-error"></p>
         </div>
+      </section>
+
+      <!-- MyNews -->
+      <section id="news" hidden>
+        <header class="page-head"><div><h1>MyNews</h1><div class="freshness">Your morning brief, its quiz, and every past brief</div></div>
+          <button class="btn ghost refresh" id="btn-news-refresh">↻ Refresh</button></header>
+        <div class="searchbar"><span class="sb-ico">🔍</span><input id="news-search" type="search" placeholder="Search every brief (a name, a company, a topic…)" autocomplete="off"></div>
+        <div id="news-body"></div>
+      </section>
+
+      <!-- To Do -->
+      <section id="todo" hidden>
+        <header class="page-head"><div><h1>To Do</h1><div class="freshness">Do what's in Now. Tick it, the day rebuilds itself.</div></div>
+          <button class="btn ghost refresh" id="btn-todo-refresh">↻ Refresh</button></header>
+        <div id="todo-body"></div>
+      </section>
+
+      <!-- Calendar -->
+      <section id="calendar" hidden>
+        <header class="page-head"><div><h1>Calendar</h1><div class="freshness">The next 7 days</div></div>
+          <button class="btn ghost refresh" id="btn-cal-refresh">↻ Refresh</button></header>
+        <div id="cal-body"></div>
       </section>
 
       <!-- Networking -->
@@ -117,10 +142,13 @@
     </form>
   </dialog>
 
-  <script src="js/github.js?v=202612012157"></script>
-  <script src="js/offers.js?v=202612012157"></script>
-  <script src="js/net-engine.js?v=202612012157"></script>
-  <script src="js/networking.js?v=202612012157"></script>
-  <script src="js/app.js?v=202612012157"></script>
+  <script src="js/github.js?v=202612012317"></script>
+  <script src="js/offers.js?v=202612012317"></script>
+  <script src="js/net-engine.js?v=202612012317"></script>
+  <script src="js/networking.js?v=202612012317"></script>
+  <script src="js/planner.js?v=202612012317"></script>
+  <script src="js/todo.js?v=202612012317"></script>
+  <script src="js/news.js?v=202612012317"></script>
+  <script src="js/app.js?v=202612012317"></script>
 </body>
 </html>

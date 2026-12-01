@@ -13,9 +13,10 @@ Standard library only. Usage: myapp_sync.py [--dry-run] [--days N]"""
 import base64, email, random, glob, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header
+import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 53
+VERSION = 54
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2070,6 +2071,114 @@ def publish_tracked(state, people, conns=()):
     state["tracked_hash"] = h
 
 
+# ------------------------------------------------------------------ MyNews inputs (newsletters + Yahoo market data) and PDF archive
+NEWS_FROM = re.compile(r"(?i)ft\.com|reuters|zonebourse|lesechos|businessoffashion|fooddive|deeplearning\.ai|importai|jack-clark|simonwillison|"
+                       r"latent\.space|latentspace|tldrnewsletter|tldr\.tech|substack\.com")
+NEWS_DIR = os.environ.get("MYAPP_NEWSDIR", os.path.join(HOME, "Documents/SKEMA S3/Daily News"))
+TICKERS = {  # Yahoo symbol: name
+    "^FCHI": "CAC 40", "^SSMI": "SMI", "^STOXX": "Stoxx 600", "^GDAXI": "DAX", "^GSPC": "S&P 500", "^IXIC": "Nasdaq", "^VIX": "VIX",
+    "EURUSD=X": "EUR/USD", "EURCHF=X": "EUR/CHF", "^TNX": "US 10y yield", "^IRX": "US 3m yield", "BZ=F": "Brent", "GC=F": "Gold",
+    "BTC-USD": "Bitcoin", "MC.PA": "LVMH", "RMS.PA": "Hermès", "NESN.SW": "Nestlé", "BN.PA": "Danone", "NVDA": "Nvidia",
+    "PLNW.PA": "Planisware", "TEMN.SW": "Temenos", "LSS.PA": "Lectra", "UHR.SW": "Swatch Group", "LOUP.PA": "LDC", "GTT.PA": "GTT"}
+
+
+def yahoo(sym, rng="3mo"):
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?range={rng}&interval=1d"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        res = json.loads(r.read())["chart"]["result"][0]
+    q = res["indicators"]["quote"][0]
+    meta = res.get("meta", {})
+    return {"ts": res.get("timestamp", []), "close": q.get("close", []), "last": meta.get("regularMarketPrice"),
+            "prev": meta.get("chartPreviousClose") if rng == "1d" else (q.get("close") or [None, None])[-2], "ccy": meta.get("currency")}
+
+
+def newsletters_apple(hours=30):
+    idx = sorted(glob.glob(os.path.join(HOME, "Library/Mail/V*/MailData/Envelope Index")))
+    if not idx: return []
+    c = ro(idx[-1])
+    since_ts = int((datetime.now(timezone.utc) - timedelta(hours=hours)).timestamp())
+    rows = c.execute("""SELECT m.ROWID, a.address FROM messages m LEFT JOIN addresses a ON m.sender = a.ROWID WHERE m.date_received > ?""", (since_ts,)).fetchall()
+    c.close()
+    want = {str(r) for r, ad in rows if NEWS_FROM.search(ad or "")}
+    out = []
+    if not want: return out
+    for path in glob.glob(os.path.join(HOME, "Library/Mail/V*/**/Messages/*.emlx"), recursive=True):
+        if os.path.basename(path).split(".")[0] not in want: continue
+        raw = open(path, "rb").read(); nl = raw.find(b"\n")
+        out.append(raw[nl + 1:] if nl > 0 and raw[:nl].strip().isdigit() else raw)
+    return out
+
+
+def newsletters_gmail(hours=30):
+    pw, user = secret("myapp-gmail"), os.environ.get("MYAPP_GMAIL_USER") or secret("myapp-gmail-user")
+    if not pw or not user: return []
+    imap = imaplib.IMAP4_SSL("imap.gmail.com"); imap.login(user, pw)
+    imap.select("INBOX", readonly=True)
+    day = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%d-%b-%Y")
+    out = []
+    typ, data = imap.uid("search", None, f"(SINCE {day})")
+    for uid in (data[0].split() if data and data[0] else [])[-300:]:
+        typ, h = imap.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
+        if not h or not isinstance(h[0], tuple) or not NEWS_FROM.search(h[0][1].decode("utf-8", "ignore")): continue
+        typ, d = imap.uid("fetch", uid, "(BODY.PEEK[])")
+        if d and isinstance(d[0], tuple): out.append(d[0][1])
+    imap.logout()
+    return out
+
+
+def news_inputs(state):
+    """Every 20 min between 5:00 and 8:00 (and once in the evening): newsletters received in the last 30 h (Apple Mail + Gmail)
+    and Yahoo Finance market series, uploaded to state/news_inbox/ for the 6:00 MyNews run. Only newsletters are read."""
+    now = datetime.now()
+    if not (5 <= now.hour < 8 or now.hour == 21): return state.get("news_status", "ok (waits for 5:00)")
+    if state.get("news_next", "") > iso(datetime.now(timezone.utc)): return state.get("news_status", "ok")
+    state["news_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=20))
+    letters, seen = [], set()
+    raws = []
+    for fn in (newsletters_apple, newsletters_gmail):
+        try: raws += fn()
+        except Exception as e: log("newsletters failed:", fn.__name__, repr(e))
+    for raw in raws:
+        msg = email.message_from_bytes(raw)
+        mid = (msg.get("Message-ID") or "").strip()
+        if mid in seen: continue
+        seen.add(mid)
+        subj = str(email.header.make_header(decode_header(msg.get("Subject", ""))))
+        try: at = iso(parsedate_to_datetime(msg.get("Date")))
+        except Exception: at = ""
+        text = html_text(msg)
+        links = re.findall(r'href="(https?://[^"]+)"', (mail_text(msg)[1] or ""))[:80]
+        letters.append({"from": msg.get("From", ""), "subject": subj, "at": at, "text": text[:20000], "links": links})
+    series, bad = {}, []
+    for sym, name in TICKERS.items():
+        try:
+            y = yahoo(sym); y["name"] = name; series[sym] = y
+        except Exception as e: bad.append(sym)
+    gh_put("state/news_inbox/newsletters.json", {"at": iso(datetime.now(timezone.utc)), "letters": sorted(letters, key=lambda x: x["at"])},
+           "MyNews: newsletters (Mac)", (gh("state/news_inbox/newsletters.json") or {}).get("sha"))
+    gh_put("state/news_inbox/markets.json", {"at": iso(datetime.now(timezone.utc)), "series": series, "failed": bad},
+           "MyNews: market data (Mac)", (gh("state/news_inbox/markets.json") or {}).get("sha"))
+    state["news_status"] = f"ok ({len(letters)} newsletters, {len(series)} tickers{', failed ' + ' '.join(bad) if bad else ''})"
+    return state["news_status"]
+
+
+def fetch_news_pdfs(state):
+    """Copy each new MyNews PDF to Documents/SKEMA S3/Daily News and say it's ready."""
+    if state.get("newspdf_next", "") > iso(datetime.now(timezone.utc)): return state.get("newspdf_status", "ok")
+    state["newspdf_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=5))
+    files = gh("state/news/pdf") or []
+    got = state.setdefault("news_pdfs", [])
+    os.makedirs(NEWS_DIR, exist_ok=True)
+    for f in files if isinstance(files, list) else []:
+        if not f["name"].endswith(".pdf") or f["name"] in got: continue
+        dest = os.path.join(NEWS_DIR, f["name"])
+        open(dest, "wb").write(gh_bytes(f["path"]))
+        got.append(f["name"])
+        notify("MyNews is ready", f"{f['name'][:10]}: your brief and quiz are in MyApp (PDF in Daily News).")
+    state["newspdf_status"] = f"ok ({len(got)} briefs)"
+    return state["newspdf_status"]
+
 # ------------------------------------------------------------------ LinkedIn archive (Downloads → export/networking.json)
 ARCH_RE = re.compile(r"linkedindataexport", re.I)
 
@@ -2369,6 +2478,10 @@ def main():
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     if not DRY:
+        try: sources["news_in"] = news_inputs(state)
+        except Exception as e: sources["news_in"] = "error: " + str(e)[:120]; log("news inputs failed:", repr(e))
+        try: sources["news_pdf"] = fetch_news_pdfs(state)
+        except Exception as e: sources["news_pdf"] = "error: " + str(e)[:120]
         try: sources["archive"] = process_archive(state)
         except Exception as e: sources["archive"] = "error: " + str(e)[:120]; log("archive failed:", repr(e))
         try: state["tab_status"] = keep_linkedin_tab(state)

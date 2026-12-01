@@ -2,8 +2,9 @@
 (() => {
   const $ = id => document.getElementById(id);
 
-  const SECTIONS = { offers: () => Offers.show(), networking: () => Networking.show(location.hash.split("/")[1]) };
-  const current = () => { const k = location.hash.slice(1).split("/")[0]; return k in SECTIONS ? k : "offers"; };
+  const SECTIONS = { news: () => News.show(), todo: () => Todo.show("todo"), calendar: () => Todo.show("calendar"),
+                     offers: () => Offers.show(), networking: () => Networking.show(location.hash.split("/")[1]) };
+  const current = () => { const k = location.hash.slice(1).split("/")[0]; return k in SECTIONS ? k : "todo"; };
 
   let running = false, lastOk = 0;
   async function start() {
@@ -28,16 +29,16 @@
     Object.keys(SECTIONS).forEach(k => { $(k).hidden = k !== sec; });
     document.querySelectorAll(".nav-item").forEach(a => a.classList.toggle("active", a.dataset.section === sec));
     $("nav-sub").classList.toggle("open", sec === "networking");
-    try { await SECTIONS[sec](); lastOk = Date.now(); if (sec !== "networking") Networking.load().catch(() => {}); }
+    try { await SECTIONS[sec](); lastOk = Date.now(); if (sec === "offers") Networking.load().catch(() => {}); }
     catch (e) {
       if (e.status === 401 || e.status === 403) { GH.setToken(null); return showSetup(e.message); }
       if (sec === "offers" && Offers.hasData()) { return toastMsg("Couldn't refresh (connection). Showing the last data."); }
-      $(current() === "networking" ? "net-body" : "list").innerHTML = `<div class="empty error">Couldn't load ${current() === "networking" ? "Networking" : "your offers"}: ${String(e.message).replace(/</g, "&lt;")}</div>`;
+      $({ networking: "net-body", news: "news-body", todo: "todo-body", calendar: "cal-body" }[current()] || "list").innerHTML = `<div class="empty error">Couldn't load ${current()}: ${String(e.message).replace(/</g, "&lt;")}</div>`;
     }
   }
 
   function showSetup(msg) {
-    $("offers").hidden = true; $("networking").hidden = true; $("setup").hidden = false; $("btn-disconnect").hidden = true;
+    Object.keys(SECTIONS).forEach(k => { $(k).hidden = true; }); $("setup").hidden = false; $("btn-disconnect").hidden = true;
     $("setup-error").textContent = msg || "";
   }
 
@@ -71,6 +72,9 @@
     setTimeout(() => { btn.className = "btn ghost refresh"; btn.innerHTML = `↻ Refresh <span class="rtime">${label.includes("Failed") ? "last try failed" : "checked " + hhmm()}</span>`; }, 3500);
   }
   $("btn-refresh").addEventListener("click", e => doRefresh(e.currentTarget, Offers.signature, () => Offers.show()));
+  $("btn-news-refresh").addEventListener("click", e => doRefresh(e.currentTarget, News.signature, () => News.refresh()));
+  $("btn-todo-refresh").addEventListener("click", e => doRefresh(e.currentTarget, Todo.signature, () => Todo.refresh()));
+  $("btn-cal-refresh").addEventListener("click", e => doRefresh(e.currentTarget, Todo.signature, () => Todo.refresh()));
   $("btn-net-refresh")?.addEventListener("click", e => doRefresh(e.currentTarget, Networking.signature, () => Networking.refresh()));
   window.addEventListener("hashchange", start);
   // Refresh when coming back to the app, at most every 2 minutes
