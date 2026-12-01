@@ -1961,7 +1961,10 @@ const Networking = (() => {
   function calls() {
     if (!st.m) return [];
     return st.m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && /T\d\d:\d\d/.test(p.st.s.callBooked.call_at || ""))
-      .map(p => ({ pid: p.id, name: p.name, firm: p.firm || "", at: p.st.s.callBooked.call_at }));
+      .map(p => ({ pid: p.id, name: p.name, firm: p.firm || "", at: p.st.s.callBooked.call_at }))
+      // calls you proposed at a time, not confirmed yet: in the calendar too, marked "to confirm"
+      .concat(NetEngine.proposals(st.m, todayIso(), st.ov.proposals_done).map(x => ({ pid: x.p.id, name: x.p.name, firm: x.p.firm || "", at: x.at, tentative: true })))
+      .filter((c, i, a) => a.findIndex(y => y.pid === c.pid && y.at === c.at) === i);
   }
   return { show, render, load, refresh, PAGES, signature, capture, calls };
 })();

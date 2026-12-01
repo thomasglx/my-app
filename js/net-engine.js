@@ -427,7 +427,9 @@ const NetEngine = (() => {
     const re = new RegExp("(?:" + dayRe + ")[^.?!\\n]{0,25}?" + time, "g");
     let m;
     while ((m = re.exec(t))) {
-      const d = new Date(base); d.setHours(12, 0, 0, 0);
+      const d = new Date(base);
+      if (d.getHours() < 5) d.setDate(d.getDate() - 1);   // written after midnight: "demain" still means the coming day
+      d.setHours(12, 0, 0, 0);
       const w = m[1];
       if (w) {
         if (/demain|tomorrow/.test(w)) d.setDate(d.getDate() + (w.startsWith("apres") ? 2 : 1));
@@ -457,7 +459,7 @@ const NetEngine = (() => {
         times.push([h, mi]);
       }
       const named = [...t.matchAll(new RegExp("\\b(" + WD_FR.join("|") + "|" + WD_EN.join("|") + "|demain|tomorrow)\\b", "g"))].map(x => x[1]);
-      const days = named.length ? [...new Set(named)].map(w => { const d = new Date(base); d.setHours(12, 0, 0, 0);
+      const days = named.length ? [...new Set(named)].map(w => { const d = new Date(base); if (d.getHours() < 5) d.setDate(d.getDate() - 1); d.setHours(12, 0, 0, 0);
         if (/demain|tomorrow/.test(w)) d.setDate(d.getDate() + 1);
         else { const k = Math.max(WD_FR.indexOf(w), WD_EN.indexOf(w)); let n = (k - d.getDay() + 7) % 7; if (n === 0) n = 7; d.setDate(d.getDate() + n); }
         return d; }) : [new Date(base)];

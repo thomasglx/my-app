@@ -86,7 +86,7 @@ const Planner = (() => {
     });
     (calls || []).filter(c => c.at.slice(0, 10) === d).forEach(c => { const id = "call-" + c.pid;
       if (cancelled[id] || blocks.some(b => b.id === id)) return; const s = m(c.at.slice(11, 16));
-      blocks = blocks.concat({ id, start: hm(s), end: hm(s + 30), kind: "call", title: `Call ${c.name}${c.firm ? " (" + c.firm + ")" : ""}`, detail: "Prep 10 min before (MyNetworking → Calls)" }); });
+      blocks = blocks.concat({ id, start: hm(s), end: hm(s + 30), kind: "call", title: `Call ${c.name}${c.firm ? " (" + c.firm + ")" : ""}${c.tentative ? " · to confirm" : ""}`, detail: c.tentative ? "You proposed this time; not confirmed yet" : "Prep 10 min before (MyNetworking → Calls)" }); });
     // today: what you marked "Not done" on earlier days comes back as a task to place
     const isToday = d === today, postponed = [];
     if (isToday) Object.entries(st.postponed || {}).forEach(([id, p]) => { if (!cancelled[id] && !done[id] && !blocks.some(b => b.id === id))

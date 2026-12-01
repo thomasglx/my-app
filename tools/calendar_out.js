@@ -10,7 +10,8 @@ eval(fs.readFileSync(path.join(__dirname, "../js/net-engine.js"), "utf8") + ";gl
 const rd = (f, d = {}) => { try { return JSON.parse(fs.readFileSync(path.join(repo, f), "utf8")); } catch { return d; } };
 const m = NetEngine.build(rd("export/networking.json"), rd("state/networking_overrides.json"), rd("export/offers.json"), today, rd("state/networking_inbox_mac.json", null), rd("state/networking_threads.json"));
 const calls = m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && /T\d\d:\d\d/.test(p.st.s.callBooked.call_at || ""))
-  .map(p => ({ pid: p.id, name: p.name, firm: p.firm || "", at: p.st.s.callBooked.call_at }));
+  .map(p => ({ pid: p.id, name: p.name, firm: p.firm || "", at: p.st.s.callBooked.call_at }))
+  .concat(NetEngine.proposals(m, today, (rd("state/networking_overrides.json").proposals_done) || {}).map(x => ({ pid: x.p.id, name: x.p.name, firm: x.p.firm || "", at: x.at, tentative: true })));
 const plan = rd("state/day_plan.json"), tt = rd("state/timetable.json"), st = rd("state/todo_state.json"), mis = rd("state/todo.json");
 const add = (s, n) => { const d = new Date(s + "T12:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const ev = [];
