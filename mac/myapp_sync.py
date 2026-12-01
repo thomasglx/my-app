@@ -2308,6 +2308,12 @@ def process_archive(state):
         net = open(os.path.join(tmp, "export/networking.json"), "rb").read()
         prev = (gh_doc_prev or {}).get("linkedin_import", {})
         li_new = json.loads(net).get("linkedin_import", {})
+        n_old, n_new = len((gh_doc_prev or {}).get("people", [])), len(json.loads(net).get("people", []))
+        if n_old and n_new < 0.95 * n_old:   # an import must never lose people
+            state.setdefault("archives_done", []).append(sig)
+            state["archive_status"] = f"error: this archive would remove {n_old - n_new} people. Not imported."
+            notify("LinkedIn archive not imported", "It would remove people from MyNetworking. Request the larger archive.")
+            return state["archive_status"]
         if prev.get("messages") and li_new.get("messages", 0) < 0.8 * prev["messages"]:   # an archive replaces all LinkedIn history: never shrink it
             state.setdefault("archives_done", []).append(sig)
             state["archive_status"] = f"error: this archive has {li_new.get('messages', 0)} messages, the last one had {prev['messages']}. Not imported."
