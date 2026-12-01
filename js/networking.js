@@ -69,6 +69,8 @@ const Networking = (() => {
     if (preview()) return;
     if (path === OVR && !/^undo/.test(label || "")) remember(label);
     chain = chain.then(() => GH.updateJson(path, mutate, "MyApp: " + label)).catch(e => { if (rollback) rollback(); render(); toast("Not saved: " + e.message); });
+    // a call booked, moved, done or missed here changes your calendar: MyCalendar and Apple Calendar follow at once
+    if (path === OVR && typeof Todo !== "undefined") chain = chain.then(() => Todo.touch()).catch(() => {});
   }
 
   /* Numbers and e-mails read in messages are written onto the person once, so your Mac can use them too

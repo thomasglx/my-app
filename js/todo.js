@@ -233,8 +233,14 @@ const Todo = (() => {
   document.addEventListener("keydown", e => { if (e.key === "Escape" && (st.pop || st.ask)) { st.pop = null; st.ask = null; render(); } });
   setInterval(() => { if (document.hidden || st.pop || st.ask || st.open) return; if (($("todo") && !$("todo").hidden) || ($("calendar") && !$("calendar").hidden)) render(); }, 60000);
 
+  /* something changed in another tab (a call booked in MyNetworking…): rebuild the calendar and send it to Apple Calendar */
+  async function touch() {
+    if (!st.plan.days) { const r = await Promise.all([PLAN, MIS, ST, TT].map(p => GH.readJson(p).catch(() => null))); [st.plan, st.mis, st.state, st.tt] = r.map(x => x || {}); }
+    exportCal();
+    if (($("todo") && !$("todo").hidden) || ($("calendar") && !$("calendar").hidden)) render();
+  }
   async function show(page) { st.page = page; if (!st.plan.days) await load(); render(); }
   async function refresh() { await load(); render(); }
   const signature = () => JSON.stringify([st.plan && st.plan.generated_at, (st.mis.missions || []).length, JSON.stringify(st.state).length]);
-  return { show, refresh, signature };
+  return { show, refresh, signature, touch };
 })();
