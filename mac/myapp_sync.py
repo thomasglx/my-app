@@ -10,12 +10,12 @@ and writes the matching events to state/networking_inbox_mac.json in the private
 Everything else (friends, other chats) is ignored and never leaves the Mac.
 Secrets live in the macOS Keychain (services "myapp-github" and "myapp-gmail"), never in a file.
 Standard library only. Usage: myapp_sync.py [--dry-run] [--days N]"""
-import base64, email, glob, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
+import base64, email, random, glob, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 51
+VERSION = 52
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1707,6 +1707,56 @@ STRIP = 70      # points of the Messaging window left visible at the right edge 
 WIN_W = 1000    # its real width (the rest is off-screen)
 
 
+TOUR_WIN = """
+on run argv
+  set wid to (item 1 of argv) as integer
+  set u to item 2 of argv
+  tell application "Safari"
+    set w to missing value
+    try
+      if wid > 0 then set w to window id wid
+    end try
+    if w is missing value then
+      make new document with properties {URL:u}
+      return "new " & (id of front window)
+    end if
+    set URL of current tab of w to u
+    return "same " & wid
+  end tell
+end run
+"""
+
+
+def process_tour(state):
+    """Assisted tour, run by your Mac (MyApp itself can't steer a Safari window): every 1-3 minutes, the next profile opens
+       in one Safari window kept for the tour, so your Safari script saves it. MyApp starts and stops it (state/tour.json)."""
+    doc, _ = gh_doc("state/tour.json")
+    if not doc or not doc.get("on"): return "ok (off)"
+    now = datetime.now(timezone.utc)
+    if not doc.get("next_now") and doc.get("next_at", "") > iso(now): return f"ok (on, {len(doc.get('opened') or [])} opened)"
+    q = [x for x in (doc.get("queue") or []) if x.get("u")]
+    opened = doc.get("opened") or []
+    today_n = sum(1 for x in opened if x.get("at", "")[:10] == iso(now)[:10])
+    if not q or today_n >= int(doc.get("max") or 15):
+        gh_update("state/tour.json", lambda d: {**(d or {}), "on": False, "ended": "done" if not q else "limit", "next_now": False}, "Tour finished")
+        return "ok (finished)"
+    nxt = q[0]
+    r = subprocess.run(["/usr/bin/osascript", "-e", TOUR_WIN, str(state.get("tour_win") or 0), nxt["u"]], capture_output=True, text=True, timeout=30)
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 or not out:
+        log("tour: Safari refused", r.stderr[:200]); return "error: Safari did not open the profile"
+    state["tour_win"] = int(out.split()[-1])
+    wait = random.randint(60, 150)
+    def mut(d, nxt=nxt, wait=wait):
+        d = d or {}
+        d["queue"] = [x for x in (d.get("queue") or []) if x.get("id") != nxt["id"]]
+        d["opened"] = ([{"id": nxt["id"], "name": nxt.get("name", ""), "at": iso(datetime.now(timezone.utc))}] + (d.get("opened") or []))[:60]
+        d["next_at"] = iso(datetime.now(timezone.utc) + timedelta(seconds=wait)); d["next_now"] = False
+        return d
+    gh_update("state/tour.json", mut, f"Tour: {nxt.get('name', '')}")
+    return f"ok (on, {len(opened) + 1} opened)"
+
+
 def keep_linkedin_app(state):
     """The LinkedIn app in your Dock (made with Safari → Add to Dock) is the receiver: the MyApp script inside it sees new
        messages. If it isn't running, open it hidden in the background (like a double-click, without the window). Every minute."""
@@ -2199,6 +2249,10 @@ def main():
         sources["recordings"] = transcription_queue(state, r if isinstance(r, str) else "")
     except Exception as e:
         sources["recordings"] = "error: " + str(e)[:120]; log("recordings failed:", repr(e))
+    try:
+        sources["tour"] = process_tour(state)
+    except Exception as e:
+        sources["tour"] = "error: " + str(e)[:120]; log("tour failed:", repr(e))
     try:
         sources["recaps"] = fetch_recaps(state)
     except Exception as e:

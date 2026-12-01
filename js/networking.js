@@ -7,6 +7,8 @@
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
         PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", DREQ = "state/networking_draft_requests.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json", NOTES = "state/networking_notes.json";
+  // links to LinkedIn open in Safari, not in a new MyApp window (a plain link with target _blank, as if you clicked it)
+  function openOut(url) { const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove(); }
   const PAGES = [["today", "Today"], ["claude", "✨ Claude's changes"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Profiles to complete"], ["prompts", "Prompts"], ["stats", "Stats"], ["settings", "Settings"]];
@@ -29,9 +31,12 @@ const Networking = (() => {
       : /private debt|dette privée|direct lending/.test(t) ? "private debt" : /credit|crédit/.test(t) ? "credit analyst" : /m&a|fusions|corporate finance/.test(t) ? "M&A"
       : /private equity|capital[- ]investissement|lbo/.test(t) ? "private equity" : /structured|structur|leveraged|acquisition finance/.test(t) ? "structured finance" : /ecm|dcm|capital markets/.test(t) ? "capital markets" : /risk|risque/.test(t) ? "risk" : "analyst"; };
   const firmRole = f => { const o = ((st.offers || {}).offers || []).find(o => o.status === "apply" && NetEngine.firmMatch(o.company, f.firm)); return roleWords(o ? o.title : f.type); };
+  // LinkedIn location codes (from a search you filtered yourself): the People search opens on the firm's city
+  const GEO = { Luxembourg: "104042105" };
   const peopleUrl = f => { const kw = firmRole(f);
     return f.linkedin ? f.linkedin.replace(/\/$/, "") + "/people/?keywords=" + encodeURIComponent(kw)
-      : "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(String(f.firm || "").replace(/\b(S\.?A\.?|SAS|SARL|AG)\b\.?/g, "").replace(/\(.*?\)/g, "").trim() + " " + kw); };
+      : "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(String(f.firm || "").replace(/\b(S\.?A\.?|SAS|SARL|AG)\b\.?/g, "").replace(/\(.*?\)/g, "").trim() + " " + kw)
+        + (GEO[f.market] ? "&origin=FACETED_SEARCH&geoUrn=" + encodeURIComponent(JSON.stringify([GEO[f.market]])) : ""); };
   const profileUrl = p => p.linkedin || searchUrl(p.name + (p.firm ? " " + p.firm : ""));
   const CH = { linkedin: "LinkedIn", whatsapp: "WhatsApp", sms: "SMS", imessage: "iMessage", email: "E-mail", phone: "Phone" };
 
@@ -325,11 +330,11 @@ const Networking = (() => {
         ${f.why ? `<div class="row-sub"><span class="why">${esc(f.why.replace(/&amp;/g, "&"))}</span></div>` : ""}
         ${f.newWave ? `<div class="row-sub"><span class="why">Nobody accepted: new wave</span></div>` : ""}
         ${ppl ? `<div class="row-sub">${ppl}</div>` : ""}</div>
-      <div class="row-side"><a class="btn mini primary" href="${esc(peopleUrl(f))}" target="li" rel="noopener" title="LinkedIn People page, filtered on: ${esc(firmRole(f))}">People · ${esc(firmRole(f))} ↗</a><button class="btn mini ghost" data-firmdone="${esc(f.firm_id || f.firm)}" title="You sent your requests at this firm: it leaves the list for today. The people are added by the sync (or at once if you used Connect).">Request sent ✓</button></div></div>
+      <div class="row-side"><a class="btn mini primary" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener" title="LinkedIn People page, filtered on: ${esc(firmRole(f))}">People · ${esc(firmRole(f))} ↗</a><button class="btn mini ghost" data-firmdone="${esc(f.firm_id || f.firm)}" title="You sent your requests at this firm: it leaves the list for today. The people are added by the sync (or at once if you used Connect).">Request sent ✓</button></div></div>
       ${st.open === key ? addForm(f) : ""}`;
   }
   const addForm = f => `<form class="addp" data-firm="${esc(f ? f.firm_id : "")}">
-      <div class="addp-hint">Not needed any more: send your requests on LinkedIn, then open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="li" rel="noopener">Sent invitations ↗</a> once and MyApp adds them all. Use this only for someone the sync missed.</div>
+      <div class="addp-hint">Not needed any more: send your requests on LinkedIn, then open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> once and MyApp adds them all. Use this only for someone the sync missed.</div>
       ${[0, 1].map(i => `<div class="addp-row"><input name="url${i}" placeholder="https://www.linkedin.com/in/…" autocomplete="off"><input name="name${i}" placeholder="Full name (auto)"><select name="sen${i}"><option value="senior"${i === 0 ? " selected" : ""}>Senior</option><option value="junior"${i === 1 ? " selected" : ""}>Junior</option></select></div>`).join("")}
       ${f ? "" : `<div class="addp-row"><input name="firm" placeholder="Firm"><input name="by" placeholder="Referred by (optional)"></div>`}
       <div class="comp-btns"><span class="grow"></span><button class="btn mini primary" type="submit">Request sent ✓</button></div></form>`;
@@ -421,56 +426,47 @@ const Networking = (() => {
     const { q } = captureQueue();
     return q.filter(p => p.linkedin && !seen.has(p.id) && !prof[p.id]?.text);
   }
-  function tourStep() {
-    const t = st.tour; if (!t) return;
-    if (!t.win || t.win.closed) return tourStop("LinkedIn window closed: tour stopped.");
-    if (tourCount() >= tourMax()) return tourStop(`Daily limit reached (${tourMax()} profiles). Back tomorrow.`);
-    const next = tourQueue()[0]; if (!next) return tourStop("Every profile is done.");
-    st.tourSeen.add(next.id); tourBump();
-    try { t.win.location.href = next.linkedin; } catch { return tourStop("Couldn't open the next profile."); }
-    t.cur = next; t.count++; tourLog(next);
-    const wait = 30000 + Math.random() * 60000;
-    t.nextAt = Date.now() + wait; t.timer = setTimeout(tourStep, wait);
-    render();
-  }
-  function tourStart() {
+  /* The tour is run by your Mac (MyApp, as a Dock app, can't steer a Safari window): MyApp writes the list to state/tour.json,
+     your Mac opens the next profile in one Safari window every 1-3 minutes, your Safari script saves it. */
+  const TOUR = "state/tour.json";
+  async function tourStart() {
     if (tourCount() >= tourMax()) return toast(`Daily limit reached (${tourMax()}).`, false);
-    const first = tourQueue()[0]; if (!first) return toast("Every profile is done.", true);
-    const win = window.open(first.linkedin, "li");                    // your click opens the window; the tour then moves it along
-    if (!win) return toast("Safari blocked the window: allow pop-ups for MyApp.", false);
-    st.tour = { win, count: 0 }; st.tourSeen = st.tourSeen || new Set(); st.tourSeen.add(first.id); tourBump();
-    st.tour.cur = first; st.tour.count = 1; st.tour.log = []; tourLog(first);
+    const q = tourQueue().slice(0, tourMax() - tourCount()); if (!q.length) return toast("Every profile is done.", true);
+    const doc = { on: true, started: nowIso(), max: tourMax(), queue: q.map(p => ({ id: p.id, name: p.name, u: p.linkedin })), opened: [], next_now: true };
+    st.tour = { doc, log: [] }; render();
+    try { await GH.updateJson(TOUR, () => doc, "Tour started"); toast("Tour started: your Mac opens the first profile in Safari within a minute", true); }
+    catch (e) { st.tour = null; render(); return toast("Not started: " + e.message, false); }
     st.tour.poll = setInterval(tourCheck, 15000);
-    const wait = 30000 + Math.random() * 60000; st.tour.nextAt = Date.now() + wait; st.tour.timer = setTimeout(tourStep, wait);
-    st.tour.tick = setInterval(() => { const el = $("tour-next"); if (el && st.tour) el.textContent = Math.max(0, Math.round((st.tour.nextAt - Date.now()) / 1000)) + " s"; }, 1000);
-    render();
   }
-  function tourStop(msg) { if (!st.tour) return; clearTimeout(st.tour.timer); clearInterval(st.tour.tick); clearInterval(st.tour.poll);
-    st.tourDone = st.tour.log; st.tour = null; render(); if (msg) toast(msg, true); }
-  // "Next": open the following profile now instead of waiting
-  function tourNext() { const t = st.tour; if (!t) return; clearTimeout(t.timer); tourStep(); }
-  // each opened profile: waiting → ✓ saved (once your Mac has filed it) or ✗ not saved after 4 minutes
-  function tourLog(p) { (st.tour.log = st.tour.log || []).unshift({ id: p.id, name: p.name, at: new Date().toISOString(), state: "wait" }); }
+  async function tourStop(msg) {
+    if (!st.tour) return; clearInterval(st.tour.poll); st.tourDone = st.tour.log; st.tour = null; render();
+    GH.updateJson(TOUR, d => ({ ...(d || {}), on: false, next_now: false }), "Tour stopped").catch(() => {});
+    if (msg) toast(msg, true);
+  }
+  function tourNext() { if (!st.tour) return; GH.updateJson(TOUR, d => ({ ...(d || {}), next_now: true }), "Tour: next").then(() => toast("Next profile within a minute", true)).catch(() => {}); }
+  // what the Mac opened, then ✓ saved once the profile is on the card (✗ after 5 minutes)
   async function tourCheck() {
-    const t = st.tour; if (!t || !(t.log || []).some(x => x.state === "wait")) return;
-    const prof = await GH.readJson(PROFILES).catch(() => null); if (!prof) return;
-    st.profiles = prof;
-    let changed = false;
-    for (const x of t.log) {
-      if (x.state !== "wait") continue;
-      const pr = prof[x.id];
-      if (pr && pr.text && (pr.at || "") >= x.at.slice(0, 16)) { x.state = "ok"; changed = true; toast(`✓ ${x.name}: profile saved`, true); }
-      else if (Date.now() - new Date(x.at) > 4 * 60000) { x.state = "fail"; changed = true; }
-    }
-    if (changed) render();
+    const t = st.tour; if (!t) return;
+    const [doc, prof] = await Promise.all([GH.readJson(TOUR).catch(() => null), GH.readJson(PROFILES).catch(() => null)]);
+    if (doc) t.doc = doc;
+    if (prof) st.profiles = prof;
+    const opened = (t.doc.opened || []);
+    t.log = opened.map(o => { const old = (t.log || []).find(x => x.id === o.id && x.at === o.at); if (old && old.state !== "wait") return old;
+      const pr = (st.profiles || {})[o.id], ok = pr && pr.text && (pr.at || "") >= o.at.slice(0, 16);
+      if (ok && (!old || old.state === "wait")) toast(`✓ ${o.name}: profile saved`, true);
+      return { ...o, state: ok ? "ok" : Date.now() - new Date(o.at) > 5 * 60000 ? "fail" : "wait" }; });
+    opened.forEach(o => { if (!st.tourSeen) st.tourSeen = new Set(); st.tourSeen.add(o.id); });
+    try { localStorage.setItem("myapp.tour", JSON.stringify({ day: todayIso(), n: opened.filter(o => NetEngine.day(o.at) === todayIso()).length })); } catch {}
+    if (!t.doc.on) { clearInterval(t.poll); st.tourDone = t.log; st.tour = null; toast(t.doc.ended === "limit" ? "Tour: daily limit reached" : "Tour finished", true); }
+    render();
   }
   const tourLogHtml = log => (log || []).length ? `<div class="tour-log">${log.slice(0, 12).map(x => `<div class="tl-row ${x.state}">${x.state === "ok" ? "✓" : x.state === "fail" ? "✗" : "…"} <b>${esc(x.name)}</b>
     <span class="muted small">${x.state === "ok" ? "saved" : x.state === "fail" ? "not saved: is it open in Safari (not the LinkedIn app)?" : "opened, waiting for your Mac to save it"}</span></div>`).join("")}</div>` : "";
   const tourCard = () => {
     const n = tourQueue().length, done = tourCount();
-    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${st.tour.count} opened this tour · ${done}/${tourMax()} today<br><span class="muted small">Now: ${esc(st.tour.cur ? st.tour.cur.name : "")} · next profile in <b id="tour-next">…</b></span></div>
+    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${(st.tour.log || []).length} opened · ${(st.tour.doc.queue || []).length} left<br><span class="muted small">Your Mac opens the next profile in Safari every 1–3 minutes.</span></div>
       <div class="tour-btns"><button class="btn mini primary" data-tour="next" ${done >= tourMax() || !n ? "disabled" : ""}>Next ›</button><button class="btn mini" data-tour="stop">Stop</button></div></div>${tourLogHtml(st.tour.log)}`);
-    return card("Assisted tour", null, `<div class="tour"><div>Opens the next profile in your LinkedIn window every 30–90 s (random), ${tourMax()} a day at most. The Safari script saves each one; your Mac files it within 2 minutes.<br><span class="muted small">${done}/${tourMax()} opened today.</span></div>
+    return card("Assisted tour", null, `<div class="tour"><div>Your Mac opens the next profile in Safari every 1–3 minutes, ${tourMax()} a day at most. Your Safari script saves each one.<br><span class="muted small">${done}/${tourMax()} opened today.</span></div>
       <button class="btn mini primary" data-tour="start" ${done >= tourMax() || !n ? "disabled" : ""}>Start the tour</button></div>${tourLogHtml(st.tourDone)}`);
   };
 
@@ -495,7 +491,7 @@ const Networking = (() => {
     const rows = all.map(p => ({ p, urgent: urgentSet.has(p.id), plan: plan(p) }));
     const you = rows.filter(r => r.plan[1] === "bookmark"), auto = rows.filter(r => r.plan[1] === "auto");
     const row = r => prow(r.p, `${esc(r.p.st.label)}${r.urgent ? ` · <b>needed for today</b>` : ""}${r.plan[0] ? ` · <span class="muted">${esc(r.plan[0])}</span>` : ""}`,
-      `<a class="btn mini ${r.plan[1] === "bookmark" ? "primary" : "ghost"}" href="${esc(profileUrl(r.p))}" target="li" rel="noopener">Open on LinkedIn ↗</a>`);
+      `<a class="btn mini ${r.plan[1] === "bookmark" ? "primary" : "ghost"}" href="${esc(profileUrl(r.p))}" target="_blank" rel="noopener">Open on LinkedIn ↗</a>`);
     const urgentN = rows.filter(r => r.urgent).length, left = Math.max(0, perMonth - usedMonth);
     const head = `<div class="hint"><b>${rows.length} profiles to complete</b>, ${urgentN} of them needed for today's messages (first). Opening a profile in Safari for 2 seconds saves it. ${left ? `People Data Labs also fetches up to ${perDay} a day by itself (${left} left this month).` : "People Data Labs' free quota is used up this month, so they all need you."}</div>`;
     return head + tourCard() + card("Open them yourself", you.length, you.map(row).join("") || empty("Nobody: People Data Labs covers everyone left.")) +
@@ -568,7 +564,7 @@ const Networking = (() => {
     const lastSync = [(st.ov.list_sync || {}).sent, (st.ov.list_sync || {}).conn, st.ov.sent_sync_at].filter(Boolean).sort().pop();
     const addCard = card("Add someone yourself", null, `<div class="hint">For someone who is not in the list above (a person met elsewhere, a referral…): paste their LinkedIn link.</div><button class="btn mini ${st.open === "firm:" ? "" : "primary"}" data-open="firm:">${st.open === "firm:" ? "Close" : "Add a person"}</button>${st.open === "firm:" ? addForm(null) : ""}`);
     const syncCard = card("Sync with LinkedIn", null, `<div class="hint">Automatic: open one of these pages in Safari and scroll to the bottom. MyApp updates your requests and new connections within seconds. Requests you send with Connect are also recorded at once.</div>
-        <div class="sync-links"><a class="btn mini" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="li" rel="noopener">Sent invitations ↗</a><a class="btn mini" href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="li" rel="noopener">Connections ↗</a>
+        <div class="sync-links"><a class="btn mini" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a><a class="btn mini" href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a>
         <span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (lastSync ? "Last sync " + fmtT(lastSync) : "Never synced")}</span></div>${syncMissingHtml()}`);
     return card("Firms for today", firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped. Press People to open LinkedIn filtered on the right people, send your requests, then press Request sent ✓.</div>` + firms.map(firmBlock).join("") || empty("Done for today.")) +
       `<div class="pair">${addCard}${syncCard}</div>` +
@@ -1381,7 +1377,7 @@ const Networking = (() => {
       if (btn.dataset.act === "send-im") { queueIMessage(p, text, kind); st.open = null; return render(); }
       if (btn.dataset.act === "send-li") {
         navigator.clipboard?.writeText(text).catch(() => {});
-        window.open(liUrl(p, kind), "_blank");
+        openOut(liUrl(p, kind));
         addEvents([ev(pid, "copied", { kind, text, channel: "linkedin" })], "copied message");
         return toast("Text copied. In LinkedIn: click the message box, ⌘V, then Enter. MyApp will see it was sent.", true);
       }
@@ -1626,7 +1622,7 @@ const Networking = (() => {
     if (a === "start") st.capOn = true;
     if (a === "stop") st.capOn = false;
     if (a === "skip") st.capSkip.add(b.dataset.pid);
-    if (a === "open") window.open(b.dataset.url, "li");  // same LinkedIn tab every time
+    if (a === "open") openOut(b.dataset.url);
     render();
   }
 
