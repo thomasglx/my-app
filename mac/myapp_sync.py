@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 39
+VERSION = 40
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1092,8 +1092,16 @@ def page_text(html):
     return t
 
 
+FETCH = {"err": "", "last": 0.0}
+
+
 def fetch_offer_page(url):
-    """Non-LinkedIn offer pages (Welcome to the Jungle, Workday, firm sites): read directly, like a browser would. Never linkedin.com."""
+    """Non-LinkedIn offer pages (Welcome to the Jungle, Workday, firm sites): read directly, like a browser would. Never linkedin.com.
+       Spaced by 3 s (sites block fast series of requests). Why it failed is kept in FETCH["err"] (gone / blocked / short)."""
+    FETCH["err"] = ""
+    wait = 3 - (time.time() - FETCH["last"])
+    if wait > 0: time.sleep(wait)
+    FETCH["last"] = time.time()
     host = urllib.parse.urlparse(url).netloc.lower()
     if "linkedin.com" in host: return ""
     ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
@@ -1116,8 +1124,17 @@ def fetch_offer_page(url):
         if "lnkd.in" in host:   # LinkedIn's short links show "you're leaving LinkedIn": follow the address inside, unless it's LinkedIn
             t = re.search(r'href="(https?://(?!www\.linkedin|lnkd\.in)[^"]+)"', html)
             return fetch_offer_page(__import__("html").unescape(t.group(1))) if t else ""
-        return page_text(html)
+        t = page_text(html)
+        if len(t) < 700: FETCH["err"] = "short"
+        if re.search(r"(no longer (available|accepting)|n'est plus disponible|offre (a été )?(pourvue|expirée|clôturée)|job (has )?expired|position has been filled)", t[:3000], re.I):
+            FETCH["err"] = "gone"; return ""
+        return t
+    except urllib.error.HTTPError as e:
+        FETCH["err"] = "gone" if e.code in (404, 410) else f"blocked ({e.code})"
+        log("offer page fetch failed:", url[:80], e.code)
+        return ""
     except Exception as e:
+        FETCH["err"] = "error"
         log("offer page fetch failed:", url[:80], repr(e)[:120])
         return ""
 
@@ -1396,8 +1413,9 @@ def fit_check(state):
     fit, _ = gh_doc("state/offer_fit.json"); fit = fit or {"hide": False, "verdicts": {}}
     V = fit.setdefault("verdicts", {})
     files = {f["name"] for f in (gh("state/offer_texts") or []) if isinstance(f, dict)}
+    if state.get("fit_ver") != 40: state["fit_try"] = {}; state["fit_ver"] = 40   # new reader: try every unread page again now
     tries = state.setdefault("fit_try", {})
-    nowi = iso(datetime.now(timezone.utc)); day_ago = iso(datetime.now(timezone.utc) - timedelta(hours=24))
+    nowi = iso(datetime.now(timezone.utc)); hour_ago = iso(datetime.now(timezone.utc) - timedelta(hours=1))
 
     def li_ids(o):
         return [m.group(1) or m.group(2) for u in [o.get("apply_url") or ""] + list(o.get("source_urls") or [])
@@ -1408,7 +1426,7 @@ def fit_check(state):
         if not v: return True
         if v.get("verdict") != "pending": return False
         if any(f"li-{i}.json" in files for i in li_ids(o)) or f"{o['offer_id']}.json" in files: return True   # its text just arrived
-        return v.get("kind") == "page" and tries.get(o["offer_id"], "") < day_ago                              # page unreadable: once a day
+        return v.get("kind") == "page" and tries.get(o["offer_id"], "") < hour_ago                             # page unreadable: once an hour
 
     todo = [o for o in offers if due(o)]
     prompts = {x["id"]: x["versions"][-1]["text"] for x in (gh("state/networking_prompts.json", raw=True) or {}).get("prompts", [])}
@@ -1425,18 +1443,24 @@ def fit_check(state):
             if not text and f"li-{i}.json" in files:
                 d, _ = gh_doc(f"state/offer_texts/li-{i}.json"); text = (d or {}).get("t", "")
         is_li = bool(li_ids(o)) or any("lnkd.in" in (u or "") for u in [o.get("apply_url")] + list(o.get("source_urls") or []))
+        gone = False; why = ""
         if not text:
             for u in [o.get("apply_url") or ""] + list(o.get("source_urls") or []):
                 if not u or "linkedin.com" in u: continue
                 t = fetch_offer_page(u)
+                if FETCH["err"] == "gone": gone = True
+                why = why or FETCH["err"]
                 if len(t) > 700:
                     text = t
                     gh_put(f"state/offer_texts/{oid}.json", {"u": u, "t": t[:30000], "src": "offer page", "at": nowi}, "Offer text: " + str(o.get("company"))[:80])
                     files.add(f"{oid}.json"); break
+        if not text and gone:   # the offer was taken down (A1: expired offers are excluded)
+            V[oid] = {"verdict": "reject", "reason": "Offer no longer online", "at": nowi, "company": o.get("company"), "title": o.get("title")}
+            changed += 1; continue
         if not text:
-            new = {"verdict": "pending", "kind": "linkedin" if is_li else "page", "at": nowi,
-                   "reason": "Open it once on LinkedIn to have it checked" if is_li else "Its page couldn't be read"}
-            if (V.get(oid) or {}).get("verdict") != "pending": V[oid] = new; changed += 1
+            new = {"verdict": "pending", "kind": "linkedin" if is_li else "page", "at": nowi, "why": why,
+                   "reason": "Open it once on LinkedIn to have it checked" if is_li else f"Its page couldn't be read ({why or 'unknown'})"}
+            if (V.get(oid) or {}).get("verdict") != "pending" or (V.get(oid) or {}).get("why") != why: V[oid] = new; changed += 1
             continue
         user = json.dumps({k: o.get(k) for k in ("company", "title", "location", "market", "posted_at")}, ensure_ascii=False) + \
                "\n\nOFFER TEXT:\n" + text[:12000]
