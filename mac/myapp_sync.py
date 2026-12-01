@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 49
+VERSION = 50
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -849,10 +849,12 @@ def read_app_recordings(state, people):
             with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
         else: dur = 600                                                       # already transcribed: only the upload is left
         if dur < 60:                                                          # a test, not a call
-            vm[uid] = {"status": "skipped", "why": "test (< 1 min)", "path": dest}; os.remove(wav); save_state(state); continue
+            vm[uid] = {"status": "skipped", "why": "test (< 1 min)", "path": dest}; os.remove(wav); save_state(state)
+            notify("Recording too short", f"{nm.replace('-', ' ')}: under 1 minute, not transcribed."); continue
         vm[uid] = {"status": "converted", "person": pid, "name": names.get(pid, nm.replace("-", " ")), "firm": "", "start": iso(start),
                    "duration": dur, "path": dest, "source": "app"}
         save_state(state)                                                     # never lose a recording that has left Downloads
+        notify("Call recording received", f"{vm[uid]['name']} · {dur // 60} min. Transcribing on your Mac, then the recap comes at the next Claude run.")
         n += 1
     return n
 
