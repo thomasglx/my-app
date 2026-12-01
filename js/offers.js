@@ -33,10 +33,11 @@ const Offers = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const injected = window.__MYAPP_PREVIEW__; // local preview only, never in the published app
-    if (injected) { state.exp = injected.exp; state.overrides = injected.overrides || {}; return; }
+    if (injected) { state.exp = injected.exp; state.overrides = injected.overrides || {}; state.fit = injected.fit || {}; return; }
     const [exp, ov, live, cl, clr] = await Promise.all([GH.readJson(EXPORT), GH.readJson(OVERRIDES), GH.readJson("state/offers_live.json").catch(() => null),
       GH.readJson(CL_FILE).catch(() => null), GH.readJson(CL_REQ).catch(() => null)]);
     state.live = live || {}; state.cl = cl || {}; state.clReq = (clr || {}).requests || {};
+    state.fit = await GH.readJson("state/offer_fit.json").catch(() => null) || {};
     if (!exp) throw new Error("export/offers.json not found in MyOffers yet.");
     if ((exp.schema_version || 1) < 3) console.warn("MyOffers export is an older version: priorities are estimated, no actions.");
     state.exp = exp; state.overrides = ov || {};
@@ -132,7 +133,7 @@ const Offers = (() => {
   function filtered() {
     const tab = TABS.find(t => t.id === state.tab);
     const q = state.q.toLowerCase();
-    return state.exp.offers.map(view).filter(v =>
+    return state.exp.offers.map(view).filter(v => !hiddenByFit(v) &&
       tab.match(v.status) &&
       (!state.bands.size || state.bands.has(v.band)) &&
       (!state.market || v.market === state.market) &&
@@ -153,7 +154,7 @@ const Offers = (() => {
   }
 
   function renderToolbar() {
-    const all = state.exp.offers.map(view);
+    const all = state.exp.offers.map(view).filter(v => !hiddenByFit(v));
     $("tabs").innerHTML = TABS.map(t => {
       const n = all.filter(v => t.match(v.status)).length;
       return `<button class="tab ${t.id === state.tab ? "on" : ""}" data-tab="${t.id}">${t.label}<span>${n}</span></button>`;
@@ -193,6 +194,7 @@ const Offers = (() => {
       <div class="company">${esc(v.company || "Unknown firm")}</div>
       <div class="title">${esc(cleanTitle(v.title, v.company))}</div>
       <div class="meta">${[loc, when, v.apply_url ? via : ""].filter(Boolean).map(esc).join(" · ")}</div>
+      ${v.status === "apply" && (fitOf(v.offer_id) || {}).verdict === "doubt" ? `<div class="fit-doubt" title="Checked against your Internship target">⚠ ${esc(fitOf(v.offer_id).reason)}</div>` : ""}
       <div class="card-bottom">
         <select class="status-pill ${st.cls}" data-status="${esc(v.offer_id)}" aria-label="Status (click to change)">${options}</select>
         <span class="info" tabindex="0" data-tip="${esc(v.offer_id)}" aria-label="Where this status comes from" title="${v.pending ? "Saved, syncing at the next bot run" : ""}">?</span>
@@ -201,6 +203,10 @@ const Offers = (() => {
       </div>
     </article>`;
   }
+
+  // ------------------------------------------------------------ fit check (your Mac reads each offer against your Internship target)
+  const fitOf = id => (((state.fit || {}).verdicts) || {})[id];
+  const hiddenByFit = v => (state.fit || {}).hide && v.status === "apply" && (fitOf(v.offer_id) || {}).verdict === "reject";
 
   // ------------------------------------------------------------ cover letters
   const clOf = id => ((state.cl || {}).letters || {})[id];

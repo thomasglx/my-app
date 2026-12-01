@@ -639,3 +639,7 @@ dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 .cl-redo .btn { justify-self: start; }
 .cl-dialog textarea { font: inherit; font-size: 13px; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 100%; box-sizing: border-box; }
 .cl-msg { margin: 6px 0; } .cl-hint { font-size: 13px; color: var(--muted); margin: 6px 0; }
+
+/* fit check: doubtful offers */
+.fit-doubt { font-size: 12px; margin-top: 4px; color: #E8C48A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.lvl-4 .fit-doubt, .card.lvl-5 .fit-doubt, .card.lvl-6 .fit-doubt, .card.lvl-7 .fit-doubt, .card.lvl-8 .fit-doubt { color: #8A5A1F; }

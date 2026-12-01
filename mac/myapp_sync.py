@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 38
+VERSION = 39
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1155,11 +1155,11 @@ def offer_text(offer):
     return "", ""
 
 
-def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choice=None):
+def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choice=None, model=None):
     """One answer from Claude. With web search, Claude may pause mid-way (pause_turn): send its partial answer back so it finishes."""
     messages = list(messages); usage = {"input_tokens": 0, "output_tokens": 0}
     for _ in range(4):
-        payload = {"model": CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
+        payload = {"model": model or CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
         if tools: payload["tools"] = tools
         if tool_choice: payload["tool_choice"] = tool_choice
         req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(payload).encode())
@@ -1361,6 +1361,104 @@ def fetch_cover_letters(state):
         if f["name"].endswith(".pdf"): notify("Cover letter in your folder", f["name"])
     state["cl_status"] = f"ok ({len([k for k in got if k.endswith('.pdf')])} letters)"
     return state["cl_status"]
+
+
+# ------------------------------------------------------------------ Fit check: only offers that match your Internship target stay in MyOffers
+FIT_MODEL = "claude-haiku-5-5"
+FIT_SYSTEM = """You check ONE job offer for Thomas Galoux against his internship target below. Part A decides; Part B is only for
+ranking: ignore it. Read the offer's full text (the actual tasks decide, not the title). Today is {today}.
+- keep: the offer fits Part A.
+- doubt: it probably fits but something is unclear or borderline (Part A: "when in doubt, apply and flag the doubt").
+- reject: it clearly fails Part A: contract or dates (A1), location or language (A2), an excluded role (A4), or tasks (A5).
+Answer EXACTLY these two lines, nothing else:
+VERDICT: keep | doubt | reject
+REASON: one short line in English. For reject and doubt, the precise reason ("Starts January 2027", "Compliance role", "Fluent German
+required", "10-week summer internship"). For keep, the role in a few words."""
+FIT_PER_RUN = 20
+
+
+def fit_parse(out):
+    v = re.search(r"VERDICT\W*\s*(keep|doubt|reject)", out, re.I)
+    r = re.search(r"REASON\W*\s*(.+)", out, re.I)
+    if not v: raise ValueError("no verdict: " + re.sub(r"\s+", " ", out[:120]))
+    return v.group(1).lower(), (r.group(1).strip().strip("*").strip() if r else "")[:200]
+
+
+def fit_check(state):
+    """Each offer still 'To apply' is read in full and checked against your Internship target (Prompts → Internship target).
+       Verdicts in state/offer_fit.json: keep / doubt (shown with a ⚠ line) / reject (hidden from MyOffers once you approved it).
+       LinkedIn offers wait until you open them once (Safari reads them); others are read on their own page. 20 offers per minute."""
+    key = secret("myapp-anthropic")
+    if not key: return "no API key"
+    exp = gh("export/offers.json", raw=True) or {}
+    manual = {k: v.get("status") for k, v in (gh("state/overrides.json", raw=True) or {}).items() if isinstance(v, dict) and v.get("status")}
+    offers = [o for o in exp.get("offers", []) if (manual.get(o["offer_id"]) or o.get("status")) == "apply"]
+    fit, _ = gh_doc("state/offer_fit.json"); fit = fit or {"hide": False, "verdicts": {}}
+    V = fit.setdefault("verdicts", {})
+    files = {f["name"] for f in (gh("state/offer_texts") or []) if isinstance(f, dict)}
+    tries = state.setdefault("fit_try", {})
+    nowi = iso(datetime.now(timezone.utc)); day_ago = iso(datetime.now(timezone.utc) - timedelta(hours=24))
+
+    def li_ids(o):
+        return [m.group(1) or m.group(2) for u in [o.get("apply_url") or ""] + list(o.get("source_urls") or [])
+                for m in [re.search(r"/jobs/view/(\d+)|currentJobId=(\d+)", u or "")] if m]
+
+    def due(o):
+        v = V.get(o["offer_id"])
+        if not v: return True
+        if v.get("verdict") != "pending": return False
+        if any(f"li-{i}.json" in files for i in li_ids(o)) or f"{o['offer_id']}.json" in files: return True   # its text just arrived
+        return v.get("kind") == "page" and tries.get(o["offer_id"], "") < day_ago                              # page unreadable: once a day
+
+    todo = [o for o in offers if due(o)]
+    prompts = {x["id"]: x["versions"][-1]["text"] for x in (gh("state/networking_prompts.json", raw=True) or {}).get("prompts", [])}
+    target = prompts.get("targeting", "")
+    if not target: return "no Internship target prompt"
+    system = FIT_SYSTEM.replace("{today}", datetime.now().strftime("%d %B %Y")) + "\n\n## His internship target\n" + target
+    checked = changed = 0
+    for o in todo[:FIT_PER_RUN]:
+        oid = o["offer_id"]; tries[oid] = nowi
+        text = ""
+        if f"{oid}.json" in files:
+            d, _ = gh_doc(f"state/offer_texts/{oid}.json"); text = (d or {}).get("t", "")
+        for i in li_ids(o):
+            if not text and f"li-{i}.json" in files:
+                d, _ = gh_doc(f"state/offer_texts/li-{i}.json"); text = (d or {}).get("t", "")
+        is_li = bool(li_ids(o)) or any("lnkd.in" in (u or "") for u in [o.get("apply_url")] + list(o.get("source_urls") or []))
+        if not text:
+            for u in [o.get("apply_url") or ""] + list(o.get("source_urls") or []):
+                if not u or "linkedin.com" in u: continue
+                t = fetch_offer_page(u)
+                if len(t) > 700:
+                    text = t
+                    gh_put(f"state/offer_texts/{oid}.json", {"u": u, "t": t[:30000], "src": "offer page", "at": nowi}, "Offer text: " + str(o.get("company"))[:80])
+                    files.add(f"{oid}.json"); break
+        if not text:
+            new = {"verdict": "pending", "kind": "linkedin" if is_li else "page", "at": nowi,
+                   "reason": "Open it once on LinkedIn to have it checked" if is_li else "Its page couldn't be read"}
+            if (V.get(oid) or {}).get("verdict") != "pending": V[oid] = new; changed += 1
+            continue
+        user = json.dumps({k: o.get(k) for k in ("company", "title", "location", "market", "posted_at")}, ensure_ascii=False) + \
+               "\n\nOFFER TEXT:\n" + text[:12000]
+        try:
+            out, _u, _s = anthropic_msg(key, system, [{"role": "user", "content": user}], max_tokens=200, model=FIT_MODEL)
+            verdict, reason = fit_parse(out)
+        except urllib.error.HTTPError as e:
+            body = e.read()[:200]; log("fit check API error:", e.code, body)
+            if e.code in (401, 403): return f"error: API key refused ({e.code})"
+            if e.code == 400 and b"credit" in body.lower(): return "error: API credit balance empty"
+            continue
+        except Exception as e:
+            log("fit check failed:", oid, repr(e)[:160]); continue
+        V[oid] = {"verdict": verdict, "reason": reason, "at": nowi, "company": o.get("company"), "title": o.get("title")}
+        checked += 1; changed += 1
+    if changed and not DRY:
+        gh_update("state/offer_fit.json", lambda d: {**d, "hide": (d or {}).get("hide", False),
+                                                     "verdicts": {**((d or {}).get("verdicts") or {}), **V}, "updated": nowi},
+                  f"Fit check: {checked} offers read")
+    left = len(todo) - min(len(todo), FIT_PER_RUN)
+    n = {k: sum(1 for v in V.values() if v.get("verdict") == k) for k in ("keep", "doubt", "reject", "pending")}
+    return f"ok ({n['keep']} fit, {n['doubt']} doubt, {n['reject']} not a fit, {n['pending']} waiting{f', {left} to read' if left else ''})"
 
 
 # ------------------------------------------------------------------ Apple Calendar + Contacts (through AppleScript, synced to the iPhone by iCloud)
@@ -1875,6 +1973,10 @@ def main():
         sources["cover_letters"] = process_cl_requests(state)
     except Exception as e:
         sources["cover_letters"] = "error: " + str(e)[:120]; log("cover letters failed:", repr(e))
+    try:
+        sources["fit_check"] = fit_check(state)
+    except Exception as e:
+        sources["fit_check"] = "error: " + str(e)[:120]; log("fit check failed:", repr(e))
     try:
         sources["cl_files"] = fetch_cover_letters(state)
     except Exception as e:
