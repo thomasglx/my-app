@@ -618,6 +618,7 @@ const NetEngine = (() => {
     const parts = String(p.name || "").trim().split(/\s+/);
     const first = parts[0] || "", last = parts.slice(1).join(" ");
     const role = String(p.title || "").split(/\s(?:at|chez|@)\s|,|\s[–|]\s/i)[0].trim();
+    if (p.civility === "Madame") tpl = tpl.replace(/\bMonsieur\b/g, "Madame").replace(/\bMr\.? (?=\[Nom\]|\S)/g, "Ms ");
     return tpl.replace(/\[Prénom\]/g, first).replace(/\[Nom\]/g, last)
       .replace(/\[firme\]/g, p.firm || "[firme]").replace(/\[métier\]/g, role || "[métier]")
       .replace(/\[école\]/g, p.alumni || "[école]");

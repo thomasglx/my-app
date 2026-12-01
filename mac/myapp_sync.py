@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 45
+VERSION = 46
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1791,16 +1791,21 @@ NOTE_RULES = """Tu es l'assistant de Thomas Galoux pour son réseau (networking)
 ou un commentaire sur un message que tu avais préparé pour lui. Comprends ce qu'il veut et traduis-le en changements précis.
 
 Ce que tu peux changer (et rien d'autre) :
-- les infos de la fiche : firm, title, email, phone (format international si possible), lang ("FR" ou "EN"), form_pref ("tu", "vous" ou "en"),
+- les infos de la fiche : civility ("Madame" ou "Monsieur" : pour « Bonjour Madame [Nom] »), firm, title, email, phone (format international si possible), lang ("FR" ou "EN"), form_pref ("tu", "vous" ou "en"),
   seniority ("senior", "junior", "student"), relationship ("", "friend", "classmate", "family", "not relevant"), alumni (école en commun),
   wait_until (date AAAA-MM-JJ avant laquelle il ne faut pas le recontacter ; "" pour annuler), how_known (comment Thomas connaît la personne, une phrase).
 - context_add : faits durables à retenir pour tous les prochains messages (une phrase courte chacun, en français), par ex. « Préfère WhatsApp »,
   « Ne pas parler de sa candidature chez X ».
 - context_remove : faits de la liste « context » actuelle qui ne sont plus vrais (texte exact).
+- remove_events : les « id » des événements de « conversation » que la note dit faux (« je ne lui ai jamais écrit » → les message_sent
+  envoyés à cette personne ; « elle ne m'a jamais répondu » → les message_received). Seulement ceux que la note vise clairement. Ils disparaissent
+  de l'historique (Thomas peut annuler), et l'étape du contact est recalculée : par ex. sans message envoyé, on revient au premier message.
 - call_at : si la note donne la date d'un call prévu (« call jeudi 17h »), la date et l'heure AAAA-MM-JJTHH:MM, heure de Paris.
 - draft : si un message est en attente (« draft » dans les données) et que la note le rend faux (langue, tutoiement, contenu, contexte),
   réécris-le en entier en suivant son prompt (« prompt ») et tout ce que tu sais. Sinon null.
   Si la note est un commentaire sur ce message, réécris-le toujours en appliquant le commentaire.
+  Si tu retires des événements et que le bon message devient un autre type (ex. une relance qui devient un premier message), écris ce message-là
+  avec « prompt_first » et mets son type dans draft.kind ("first", "followup", "reply", "thanks", "keep_warm").
 
 Jamais : supprimer un contact, annuler un call, envoyer un message, inventer un fait. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring.
 Si la note est ambiguë, fais seulement ce qui est sûr et pose la question dans « question ».
@@ -1808,9 +1813,9 @@ Une note qui n'est qu'un fait à retenir va dans context_add (ou how_known si c'
 
 Réponds uniquement par un objet JSON :
 {"summary": "une ligne en anglais : ce que tu as changé", "patch": {...seulement les champs qui changent...}, "context_add": [], "context_remove": [],
- "call_at": "" , "draft": null | {"text": "le message complet prêt à envoyer", "form": "tu" | "vous" | "en"}, "question": ""}"""
+ "remove_events": [], "call_at": "" , "draft": null | {"text": "le message complet prêt à envoyer", "form": "tu" | "vous" | "en", "kind": "first"}, "question": ""}"""
 
-NOTE_FIELDS = ("firm", "title", "email", "phone", "lang", "form_pref", "seniority", "relationship", "alumni", "wait_until", "how_known")
+NOTE_FIELDS = ("civility", "firm", "title", "email", "phone", "lang", "form_pref", "seniority", "relationship", "alumni", "wait_until", "how_known")
 
 
 def process_card_notes(state):
@@ -1833,7 +1838,7 @@ def process_card_notes(state):
         tries[nid] = tries.get(nid, 0) + 1
         ctx = n.get("context") or {}
         user = json.dumps({"note": n.get("text"), "on_message": bool(n.get("on_draft")), "person": ctx.get("person"), "draft": ctx.get("draft"),
-                           "prompt": ctx.get("prompt", "")[:6000], "conversation": ctx.get("conversation"), "profile": (ctx.get("profile") or "")[:4000]},
+                           "prompt": ctx.get("prompt", "")[:6000], "prompt_first": ctx.get("prompt_first", "")[:6000], "conversation": ctx.get("conversation"), "profile": (ctx.get("profile") or "")[:4000]},
                           ensure_ascii=False)
         user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
         try:
@@ -1858,20 +1863,28 @@ def process_card_notes(state):
         if add or rem:
             before["context"] = ctx_now
             patch["context"] = [x for x in ctx_now if x not in rem] + add
+        known_ids = {e.get("id"): e for e in (ctx.get("conversation") or []) if e.get("id")}
+        hide = [x for x in (j.get("remove_events") or []) if x in known_ids]
+        hide_labels = [f"{known_ids[x].get('type', '').replace('_', ' ')} {str(known_ids[x].get('at', ''))[:10]}" for x in hide]
         evs = []
         call_at = str(j.get("call_at") or "")
         if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$", call_at):
             evs.append({"id": "note-" + nid + "-call", "person": pid, "type": "call_booked", "at": iso(datetime.now(timezone.utc)), "call_at": call_at,
                         "source": "claude-note", "text": n.get("text", "")[:200]})
         draft, dkey = j.get("draft"), (ctx.get("draft") or {}).get("key")
+        if draft and draft.get("kind") and draft["kind"] != (ctx.get("draft") or {}).get("kind"):
+            dkey = f"{pid}:{draft['kind']}:note"                              # the right message is now another kind (e.g. a first message)
+        elif draft and not dkey and draft.get("kind"):
+            dkey = f"{pid}:{draft['kind']}:note"
         result = {"summary": str(j.get("summary") or "No change needed.")[:300], "question": str(j.get("question") or "")[:300],
-                  "patch": patch, "before": before, "events": [e["id"] for e in evs], "at": iso(datetime.now(timezone.utc))}
+                  "patch": patch, "before": before, "events": [e["id"] for e in evs], "hidden": hide, "hidden_labels": hide_labels, "at": iso(datetime.now(timezone.utc))}
         if DRY: log("note:", nid, result, draft); continue
-        if patch or evs:
+        if patch or evs or hide:
             sec = "people_new" if is_new else "people"
-            def mut(d, pid=pid, patch=patch, evs=evs, sec=sec):
-                d.setdefault(sec, {})[pid] = {**(d.get(sec, {}).get(pid) or {}), **patch}
+            def mut(d, pid=pid, patch=patch, evs=evs, sec=sec, hide=hide):
+                if patch: d.setdefault(sec, {})[pid] = {**(d.get(sec, {}).get(pid) or {}), **patch}
                 if evs: d["events"] = (d.get("events") or []) + evs
+                if hide: d["deleted_events"] = list(dict.fromkeys((d.get("deleted_events") or []) + hide))
                 return d
             gh_update("state/networking_overrides.json", mut, f"Note on {cur.get('name', pid)}: {result['summary'][:60]}")
         if draft and draft.get("text") and dkey:

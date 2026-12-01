@@ -1070,7 +1070,7 @@ const Networking = (() => {
      Each note shows what Claude changed, with Undo. */
   const notesOf = p => (st.notes || []).filter(n => n.person === p.id && n.status !== "undone").slice().sort((a, b) => b.at.localeCompare(a.at));
   const noteWaiting = (p, kind) => notesOf(p).some(n => n.status === "pending" && (!kind || (n.context && n.context.draft && n.context.draft.kind === kind)));
-  const FLBL = { firm: "Firm", title: "Title", email: "E-mail", phone: "Phone", lang: "Language", form_pref: "Tu / vous", seniority: "Seniority", relationship: "Relationship",
+  const FLBL = { civility: "Madame / Monsieur", firm: "Firm", title: "Title", email: "E-mail", phone: "Phone", lang: "Language", form_pref: "Tu / vous", seniority: "Seniority", relationship: "Relationship",
                  alumni: "Shared school", wait_until: "Wait until", how_known: "How you know them" };
   function notesBlock(p) {
     const known = [p.how_known ? `<div class="nk"><b>How you know them</b> ${esc(p.how_known)}</div>` : "",
@@ -1082,7 +1082,7 @@ const Networking = (() => {
       return `<div class="nitem"><div class="ntext">${n.on_draft ? "💬 " : ""}${esc(n.text)} <span class="muted small">· ${esc(fmtT(n.at))}</span> ${st_}</div>
         ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}${ch.length ? ` <span class="muted small">(${ch.join(" · ")})</span>` : ""}${r.draft_key ? ` <span class="muted small">· message rewritten</span>` : ""}
           ${r.question ? `<div class="nq">❓ ${esc(r.question)}</div>` : ""}
-          ${Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length ? ` <button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}</div>` : ""}
+          ${Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length ? ` <button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}</div>` : ""}
         ${n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "")}</div>` : ""}</div>`;
     }).join("");
     return `<div class="pnotes"><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
@@ -1092,14 +1092,16 @@ const Networking = (() => {
     const dk = kind || NetEngine.DRAFT_KIND[p.st.stage] || "";
     const cur = dk && (text != null ? { text, form: (st.drafts[p.id + ":" + dk] || {}).form } : (["reply", "thanks", "followup", "first", "keep_warm"].includes(dk) && !p.passive ? draftFor(p, dk) : null));
     const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "";
-    const conv = p.evs.filter(e => e.kind !== "call_sheet" && ["message_sent", "message_received", "call_done", "call_booked", "note"].includes(e.type))
-      .slice(-10).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 3000 : 1000) }));
+    // every event with its id and where it comes from, so Claude can remove the ones your note says are wrong ("I never wrote to her")
+    const conv = p.evs.filter(e => e.kind !== "call_sheet" && ["request_sent", "accepted", "message_sent", "message_received", "call_done", "call_booked", "contact_logged", "note"].includes(e.type))
+      .slice(-14).map(e => ({ id: e.id, source: e.source || "", at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 3000 : 1000) }));
     return { is_new: !!(st.ov.people_new || {})[p.id],
       person: { id: p.id, name: p.name, title: p.title || "", firm: p.firm || "", email: p.email || "", phone: p.phone || "", lang: p.lang || "", form_pref: p.form_pref || "",
-                seniority: p.seniority || "", relationship: p.relationship || "", alumni: p.alumni || "", wait_until: p.wait_until || "", how_known: p.how_known || "",
+                civility: p.civility || "", seniority: p.seniority || "", relationship: p.relationship || "", alumni: p.alumni || "", wait_until: p.wait_until || "", how_known: p.how_known || "",
                 context: p.context || [], stage: p.st.label, form_now: NetEngine.form(p) },
       draft: cur && cur.text ? { key: draftSlot(p, dk), kind: dk, text: cur.text, form: cur.form || NetEngine.form(p) } : null,
-      prompt: dk ? promptOf(KIND[dk]) : "", conversation: conv, profile: clean.slice(0, 4000) };
+      prompt: dk ? promptOf(KIND[dk]) : "", prompt_first: dk && dk !== "first" && ["followup", "first"].includes(dk) ? promptOf("first_message") : "",
+      conversation: conv, profile: clean.slice(0, 4000) };
   }
   async function addNote(pid, text, kind, draftText) {
     const p = person(pid); if (!p || !text.trim()) return;
@@ -1125,11 +1127,12 @@ const Networking = (() => {
       const msg = r.draft_text ? `<div class="ch-msg"><div><span class="muted small">Message before</span><div class="ch-t">${esc(((n.context || {}).draft || {}).text || "(template)")}</div></div>
         <div><span class="muted small">Message after</span><div class="ch-t">${esc(r.draft_text)}</div></div></div>` : "";
       const proof = fields || msg ? `<details class="ch-proof"><summary>Show before → after</summary>${fields ? `<table class="ch-tab"><tr><th></th><th>Before</th><th>After</th></tr>${fields}</table>` : ""}${msg}</details>` : "";
-      const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length);
+      const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length);
+      const hid = (r.hidden_labels || []).length ? `<div class="muted small" style="margin-top:4px">Removed from the history: ${r.hidden_labels.map(esc).join(" · ")}</div>` : "";
       return `<div class="ch-row"><div class="ch-main"><div><b class="click" data-person="${esc(n.person)}">${esc(n.name || (person(n.person) || {}).name || n.person)}</b> ${badge} <span class="muted small">· ${esc(fmtT(n.at))}</span></div>
           <div class="ch-note">${n.on_draft ? "💬 " : "📝 "}${esc(n.text)}</div>
           ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}</div>` : n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "Claude could not read this note.")}</div>` : ""}
-          ${q ? `<div class="nq">❓ ${esc(q)} <span class="muted small">(answer with a new note on the card)</span></div>` : ""}${proof}</div>
+          ${hid}${q ? `<div class="nq">❓ ${esc(q)} <span class="muted small">(answer with a new note on the card)</span></div>` : ""}${proof}</div>
         <div class="ch-side">${canUndo ? `<button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}${n.status !== "pending" ? `<button class="btn mini" data-noteseen="${esc(n.id)}">✓ Seen</button>` : ""}</div></div>`;
     };
     return card("Claude's changes", list.length, `<div class="hint">What Claude did with your notes and comments. Tick ✓ Seen once checked.</div>` + list.map(row).join(""));
@@ -1142,6 +1145,8 @@ const Networking = (() => {
     const n = (st.notes || []).find(x => x.id === nid); if (!n) return;
     const r = n.result || {}, p = person(n.person);
     if (p && Object.keys(r.before || {}).length) patchPerson(p.id, r.before, "undo note");
+    if ((r.hidden || []).length) { const back = new Set(r.hidden); st.ov.deleted_events = (st.ov.deleted_events || []).filter(x => !back.has(x)); model();
+      save(OVR, d => ({ ...d, deleted_events: (d.deleted_events || []).filter(x => !back.has(x)) }), "undo note (events back)"); }
     if ((r.events || []).length) { const gone = new Set(r.events); st.ov.events = (st.ov.events || []).filter(e => !gone.has(e.id)); model();
       save(OVR, d => ({ ...d, events: (d.events || []).filter(e => !gone.has(e.id)) }), "undo note (call)"); }
     if (r.draft_key) { const k = r.draft_key; if (st.ai[k] && st.ai[k].note === nid) delete st.ai[k]; if (p) delete st.drafts[p.id + ":" + k.split(":")[1]];
@@ -1212,6 +1217,7 @@ const Networking = (() => {
       <details class="pdetails"><summary>✎ Edit details</summary><div class="pform">${field("firm", "Firm")}${field("title", "Title")}${field("linkedin", "LinkedIn URL", "https://www.linkedin.com/in/…")}${field("email", "E-mail")}${field("phone", "Phone")}${field("alumni", "Shared school")}
         <label class="pf-edit"><span>Seniority</span><select data-field="seniority">${["", "senior", "junior", "student"].map(s => `<option ${p.seniority === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
         <label class="pf-edit"><span>Relationship</span><select data-field="relationship">${["", "friend", "classmate", "family", "not relevant"].map(s => `<option ${(p.relationship || "") === s ? "selected" : ""} value="${s}">${s || "networking contact"}</option>`).join("")}</select></label>
+        <label class="pf-edit"><span>Madame / Monsieur</span><select data-field="civility">${["", "Monsieur", "Madame"].map(s => `<option ${(p.civility || "") === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
         <label class="pf-edit"><span>Language</span><select data-field="lang">${["FR", "EN"].map(s => `<option ${String(p.lang).toUpperCase() === s ? "selected" : ""}>${s}</option>`).join("")}</select></label></div></details>`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
     loadPdfs();
@@ -1622,7 +1628,7 @@ const Networking = (() => {
       const th = (st.threads || {})[p.id];
       items[key] = { key, kind: "reply", prompt_id: "reply", form: NetEngine.form(p), channel: p.st.bestChannel, reason: p.st.info, at: nowIso(),
         person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
-                  how_known: p.how_known || "", context: p.context || [] },
+                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "" },
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "",
         agenda: st.m.P.filter(x => x.st.stage === "call" && x.st.s.callBooked).map(x => `${x.name}: call ${x.st.s.callBooked.call_at}`).slice(0, 10) };
     }
