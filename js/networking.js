@@ -6,7 +6,7 @@
    - state/networking_profiles.json    LinkedIn profile text pasted per person */
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
-        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", DREQ = "state/networking_draft_requests.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json";
+        PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", DREQ = "state/networking_draft_requests.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json", NOTES = "state/networking_notes.json";
   const PAGES = [["today", "Today"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Profiles to complete"], ["prompts", "Prompts"], ["stats", "Stats"], ["settings", "Settings"]];
@@ -31,7 +31,7 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
+    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
     st.loadedAt = Date.now();
     let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
@@ -44,6 +44,7 @@ const Networking = (() => {
     const filed = new Set(((inbox || {}).events || []).map(e => e.id)), keep = (st.liveMem || []).filter(e => !filed.has(e.id) && Date.now() - new Date(e.at) < 864e5);
     if (keep.length) inbox = { ...(inbox || {}), events: [...((inbox || {}).events || []), ...keep] };
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
+    st.notes = ((await GH.readJson(NOTES).catch(() => null)) || {}).notes || [];
     st.lastOv = clone(st.ov);
     persistAuto();
     model();
@@ -176,20 +177,29 @@ const Networking = (() => {
 
   // ------------------------------------------------------------ message drafts
   function promptOf(id) { const p = (st.prompts.prompts || []).find(x => x.id === id); return p ? p.versions[p.versions.length - 1].text : ""; }
-  function draftFor(p, kind, form) {
-    const key = p.id + ":" + kind;
-    // AI draft prepared by the scheduled task for this exact situation (same reply / acceptance / call)
-    const dk0 = p.st && NetEngine.draftKey(p), ai0 = dk0 && dk0.split(":")[1] === kind && (st.ai || {})[dk0];
-    // a template shown before the AI draft arrived is replaced by it, unless you already edited it
-    if (st.drafts[key] && st.drafts[key].form === form && !(ai0 && !st.drafts[key].ai && st.drafts[key].text === st.drafts[key].original)) return st.drafts[key];
-    // AI draft prepared by the scheduled task for this exact situation (same reply / acceptance / call)
+  // the best Claude draft for this person and kind: the scheduled / API draft for this exact situation,
+  // or a newer one rewritten from your note or comment
+  function bestAi(p, kind) {
     const dk = p.st && NetEngine.draftKey(p);
     let ai = dk && dk.split(":")[1] === kind && (st.ai || {})[dk];
     if (!ai && dk && kind === "thanks") {          // one thank-you per call: accept the latest one written after the recap
       const rc = recapsOf(p)[0];
       ai = Object.entries(st.ai || {}).filter(([k, v]) => k.startsWith(p.id + ":thanks:") && rc && (v.at || "") >= rc.at).map(([, v]) => v).sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0];
     }
-    if (ai && (!form || form === ai.form)) return (st.drafts[key] = { form: ai.form || form, text: ai.text, original: ai.text, ai });
+    const nd = (st.ai || {})[p.id + ":" + kind + ":note"];
+    if (nd && (nd.at || "") > ((p.st.s.lastContact || {}).at || "") && (!ai || (nd.at || "") > (ai.at || ""))) ai = nd;
+    return ai || null;
+  }
+  const draftSlot = (p, kind) => { const dk = p.st && NetEngine.draftKey(p); return dk && dk.split(":")[1] === kind ? dk : p.id + ":" + kind + ":note"; };
+  function draftFor(p, kind, form) {
+    const key = p.id + ":" + kind, ai = bestAi(p, kind), c = st.drafts[key];
+    const fromNote = ai && ai.by === "claude-note";
+    const fresh = ai && (!c || !c.ai || c.ai.at !== ai.at);          // a Claude draft this composer hasn't shown yet
+    // a new Claude draft replaces what's on screen, unless you edited it yourself (a draft rewritten from your comment always wins)
+    if (fresh && (!c || c.text === c.original || fromNote) && (!form || !c || form === ai.form || fromNote))
+      return (st.drafts[key] = { form: ai.form || form || NetEngine.form(p), text: ai.text, original: ai.text, ai });
+    if (c && (!form || c.form === form)) return c;
+    if (ai && form === ai.form) return (st.drafts[key] = { form, text: ai.text, original: ai.text, ai });
     form = form || NetEngine.form(p);
     const t = NetEngine.templates(promptOf(KIND[kind]));
     const tpl = t[form] || t.vous || t.tu || Object.values(t)[0] || "";
@@ -247,9 +257,13 @@ const Networking = (() => {
         : kind === "reply" && lr && (lr.partial || !lr.text) ? "Open the conversation once (LinkedIn) so Claude gets their full message and writes your reply" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
       ${miss.length ? `<div class="comp-miss">To fill: ${miss.map(esc).join(" · ")}</div>` : ""}
+      ${noteWaiting(p, kind) ? `<div class="note-wait">✨ Claude is rewriting this message from your comment…</div>` : ""}
+      <form class="note-form comment" data-notefor="${esc(p.id)}" data-notekind="${kind}" hidden><textarea name="text" rows="2" placeholder="What's wrong? e.g. He speaks English, write it in English · Mention that we met at his presentation in Mr. Wuh's course" required></textarea>
+        <div class="comp-btns"><span class="muted small">Claude rewrites the message and updates the card (about a minute)</span><span class="grow"></span><button class="btn mini primary">Send to Claude</button></div></form>
       <div class="comp-btns">
         <a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Open profile ↗</a>
         <span class="muted small">via ${esc(CH[ch] || ch)}</span><span class="grow"></span>
+        <button class="btn mini ghost" data-notecomment="${esc(p.id)}:${kind}" title="Tell Claude what's wrong with this message: it rewrites it and updates the card">💬 Comment</button>
         <button class="btn mini ghost" data-act="close-comp">Cancel</button>
         ${kind === "reply" ? `<button class="btn mini ghost" data-act="handled">No reply needed</button>` : ""}
         ${sendBtns(p, kind, ch)}
@@ -1049,6 +1063,87 @@ const Networking = (() => {
     openPerson(pid);
     setTimeout(() => document.querySelector("#person .composer textarea")?.focus(), 80);
   }, true);
+  /* ------------------------------------------------------------ notes for Claude
+     You write anything on a card ("speaks English", "new number …", "don't contact before 13/07", "met at his talk in Mr. Wuh's course")
+     or comment a message. Your Mac reads it with Claude (API) within a minute and updates the card and the waiting message.
+     Each note shows what Claude changed, with Undo. */
+  const notesOf = p => (st.notes || []).filter(n => n.person === p.id && n.status !== "undone").slice().sort((a, b) => b.at.localeCompare(a.at));
+  const noteWaiting = (p, kind) => notesOf(p).some(n => n.status === "pending" && (!kind || (n.context && n.context.draft && n.context.draft.kind === kind)));
+  const FLBL = { firm: "Firm", title: "Title", email: "E-mail", phone: "Phone", lang: "Language", form_pref: "Tu / vous", seniority: "Seniority", relationship: "Relationship",
+                 alumni: "Shared school", wait_until: "Wait until", how_known: "How you know them" };
+  function notesBlock(p) {
+    const known = [p.how_known ? `<div class="nk"><b>How you know them</b> ${esc(p.how_known)}</div>` : "",
+      p.wait_until && p.wait_until > todayIso() ? `<div class="nk"><b>⏸ Wait until</b> ${esc(fmt(p.wait_until))}</div>` : "",
+      ...(p.context || []).map(c => `<div class="nk">• ${esc(c)}</div>`)].filter(Boolean).join("");
+    const list = notesOf(p).slice(0, 5).map(n => {
+      const r = n.result || {}, ch = Object.keys(r.patch || {}).filter(k => k !== "context").map(k => `${FLBL[k] || k} → ${esc(r.patch[k] || "–")}`);
+      const st_ = n.status === "pending" ? `<span class="nst wait">Claude is reading it…</span>` : n.status === "failed" ? `<span class="nst bad">Not read</span>` : `<span class="nst ok">Done</span>`;
+      return `<div class="nitem"><div class="ntext">${n.on_draft ? "💬 " : ""}${esc(n.text)} <span class="muted small">· ${esc(fmtT(n.at))}</span> ${st_}</div>
+        ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}${ch.length ? ` <span class="muted small">(${ch.join(" · ")})</span>` : ""}${r.draft_key ? ` <span class="muted small">· message rewritten</span>` : ""}
+          ${r.question ? `<div class="nq">❓ ${esc(r.question)}</div>` : ""}
+          ${Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length ? ` <button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}</div>` : ""}
+        ${n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "")}</div>` : ""}</div>`;
+    }).join("");
+    return `<div class="pnotes"><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
+      ${known ? `<div class="nknown">${known}</div>` : ""}${list ? `<div class="nlist">${list}</div>` : ""}</div>`;
+  }
+  function noteContext(p, kind, text) {
+    const dk = kind || NetEngine.DRAFT_KIND[p.st.stage] || "";
+    const cur = dk && (text != null ? { text, form: (st.drafts[p.id + ":" + dk] || {}).form } : (["reply", "thanks", "followup", "first", "keep_warm"].includes(dk) && !p.passive ? draftFor(p, dk) : null));
+    const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "";
+    const conv = p.evs.filter(e => e.kind !== "call_sheet" && ["message_sent", "message_received", "call_done", "call_booked", "note"].includes(e.type))
+      .slice(-10).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 3000 : 1000) }));
+    return { is_new: !!(st.ov.people_new || {})[p.id],
+      person: { id: p.id, name: p.name, title: p.title || "", firm: p.firm || "", email: p.email || "", phone: p.phone || "", lang: p.lang || "", form_pref: p.form_pref || "",
+                seniority: p.seniority || "", relationship: p.relationship || "", alumni: p.alumni || "", wait_until: p.wait_until || "", how_known: p.how_known || "",
+                context: p.context || [], stage: p.st.label, form_now: NetEngine.form(p) },
+      draft: cur && cur.text ? { key: draftSlot(p, dk), kind: dk, text: cur.text, form: cur.form || NetEngine.form(p) } : null,
+      prompt: dk ? promptOf(KIND[dk]) : "", conversation: conv, profile: clean.slice(0, 4000) };
+  }
+  async function addNote(pid, text, kind, draftText) {
+    const p = person(pid); if (!p || !text.trim()) return;
+    const n = { id: uid(), person: pid, name: p.name, text: text.trim(), at: nowIso(), status: "pending", on_draft: draftText != null,
+                context: noteContext(p, kind, draftText) };
+    st.notes = [...(st.notes || []), n]; openPerson(pid);
+    try { await GH.updateJson(NOTES, d => ({ notes: [...((d || {}).notes || []), n] }), "Note for Claude: " + p.name); toast("Sent to Claude: the card updates in about a minute", true); }
+    catch (e) { st.notes = st.notes.filter(x => x.id !== n.id); openPerson(pid); toast("Not saved: " + e.message, false); }
+  }
+  async function undoNote(nid) {
+    const n = (st.notes || []).find(x => x.id === nid); if (!n) return;
+    const r = n.result || {}, p = person(n.person);
+    if (p && Object.keys(r.before || {}).length) patchPerson(p.id, r.before, "undo note");
+    if ((r.events || []).length) { const gone = new Set(r.events); st.ov.events = (st.ov.events || []).filter(e => !gone.has(e.id)); model();
+      save(OVR, d => ({ ...d, events: (d.events || []).filter(e => !gone.has(e.id)) }), "undo note (call)"); }
+    if (r.draft_key) { const k = r.draft_key; if (st.ai[k] && st.ai[k].note === nid) delete st.ai[k]; if (p) delete st.drafts[p.id + ":" + k.split(":")[1]];
+      GH.updateJson(DRAFTS, d => { const x = { ...((d || {}).drafts || {}) }; if (x[k] && x[k].note === nid) delete x[k]; return { ...(d || {}), drafts: x }; }, "undo note (draft)").catch(() => {}); }
+    st.notes = st.notes.map(x => x.id === nid ? { ...x, status: "undone" } : x);
+    GH.updateJson(NOTES, d => ({ notes: ((d || {}).notes || []).map(x => x.id === nid ? { ...x, status: "undone" } : x) }), "Note undone").catch(() => {});
+    render(); if (p) openPerson(p.id); toast("Undone", true);
+  }
+  document.addEventListener("click", e => {
+    const c = e.target.closest("[data-notecomment]");
+    if (c) { e.preventDefault(); const f = c.closest(".composer").querySelector(".note-form.comment"); f.hidden = !f.hidden; if (!f.hidden) f.querySelector("textarea").focus(); return; }
+    const u = e.target.closest("[data-noteundo]"); if (u) { e.preventDefault(); undoNote(u.dataset.noteundo); }
+  });
+  document.addEventListener("submit", e => {
+    const f = e.target.closest(".note-form"); if (!f) return;
+    e.preventDefault(); e.stopPropagation();
+    const comp = f.closest(".composer"), dt = comp ? comp.querySelector(".comp-text").value : null;
+    addNote(f.dataset.notefor, f.querySelector("textarea").value, f.dataset.notekind || "", dt);
+  }, true);
+  // while a note is with Claude: look every 10 s, then refresh the card, the drafts and the lists
+  async function pollNotes() {
+    if (preview() || !(st.notes || []).some(n => n.status === "pending")) return;
+    const d = await GH.readJson(NOTES).catch(() => null); if (!d) return;
+    const was = new Set(st.notes.filter(n => n.status === "pending").map(n => n.id));
+    const doneNow = (d.notes || []).filter(n => was.has(n.id) && n.status !== "pending");
+    if (!doneNow.length) return;
+    const pid = $("person") && !$("person-wrap").hidden && $("person").dataset.pid;
+    await load(); render(); if (pid) openPerson(pid);
+    toast(doneNow.length === 1 ? "✨ " + ((doneNow[0].result || {}).summary || "Note applied") : `✨ ${doneNow.length} notes applied`, true);
+  }
+  setInterval(pollNotes, 10000);
+
   function openPerson(id) {
     const p = person(id); if (!p) return;
     const T = todayIso();
@@ -1064,6 +1159,7 @@ const Networking = (() => {
         <div class="phead"><div><div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title || "")}</div></div><div class="pmain">${mainAction(p)}</div></div>
         <div class="pstage">LinkedIn connection you don't track · only the LinkedIn conversation is kept</div>
         <div class="pcontact"><a class="pc" href="${esc(p.linkedin || liUrl(p, "reply"))}" target="_blank" rel="noopener">in LinkedIn ↗</a></div>
+        ${notesBlock(p)}
         ${convSection(p) || empty("No LinkedIn messages with this person yet.")}`;
       $("person-wrap").hidden = false; $("person").dataset.pid = id; return;
     }
@@ -1075,6 +1171,7 @@ const Networking = (() => {
           ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
       <div class="pstage">${esc(p.st.label)}${p.st.due ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${p.st.paused ? " · paused" : ""}${p.introduced_by ? ` · referred by ${esc(p.introduced_by)}` : ""}${p.st.lastContactAt ? ` · last contact ${fmt(p.st.lastContactAt)}` : ""}</div>
       ${contactStrip(p)}
+      ${notesBlock(p)}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${convSection(p)}
       ${recapSection(p)}
@@ -1493,7 +1590,8 @@ const Networking = (() => {
         .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || "").slice(0, e.kind === "recap" ? 9000 : 1500), ...(e.digest && !e.text ? { note: "LinkedIn notice: text not available" } : {}), ...(e.partial ? { note: "first lines only" } : {}) }));
       const th = (st.threads || {})[p.id];
       items[key] = { key, kind: "reply", prompt_id: "reply", form: NetEngine.form(p), channel: p.st.bestChannel, reason: p.st.info, at: nowIso(),
-        person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "" },
+        person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
+                  how_known: p.how_known || "", context: p.context || [] },
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "",
         agenda: st.m.P.filter(x => x.st.stage === "call" && x.st.s.callBooked).map(x => `${x.name}: call ${x.st.s.callBooked.call_at}`).slice(0, 10) };
     }

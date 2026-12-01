@@ -643,3 +643,23 @@ dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 /* fit check: doubtful offers */
 .fit-doubt { font-size: 12px; margin-top: 4px; color: #E8C48A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.lvl-4 .fit-doubt, .card.lvl-5 .fit-doubt, .card.lvl-6 .fit-doubt, .card.lvl-7 .fit-doubt, .card.lvl-8 .fit-doubt { color: #8A5A1F; }
+
+/* notes for Claude on the contact card */
+.pnotes { margin: 10px 0 12px; }
+.note-form { display: flex; gap: 8px; align-items: flex-start; }
+.note-form textarea { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; resize: vertical; min-height: 34px; background: var(--bg); color: var(--fg); }
+.note-form.comment { display: block; margin-top: 8px; }
+.note-form.comment textarea { width: 100%; box-sizing: border-box; }
+.note-form[hidden] { display: none; }
+.nknown { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--s-apply-bg, #f3efe6); font-size: 13px; line-height: 1.45; }
+.nknown .nk b { font-weight: 600; margin-right: 4px; }
+.nlist { margin-top: 6px; }
+.nitem { padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.nitem:first-child { border-top: 0; }
+.nres { margin-top: 3px; color: var(--fg); }
+.nres.bad, .nst.bad { color: #b3261e; }
+.nq { margin-top: 3px; color: #8a5a00; }
+.nst { font-size: 11px; padding: 1px 7px; border-radius: 8px; margin-left: 4px; white-space: nowrap; }
+.nst.wait { background: #fff4d6; color: #8a5a00; }
+.nst.ok { background: #e3f1e6; color: #1e6b34; }
+.note-wait { margin-top: 6px; font-size: 12px; color: #8a5a00; }

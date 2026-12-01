@@ -93,7 +93,6 @@ const NetEngine = (() => {
     const people = new Map();
     (base.people || []).forEach(p => people.set(p.id, { ...p, origin: p.origin || "excel" }));
     Object.entries(ov.people_new || {}).forEach(([id, p]) => people.set(id, { ...p, id }));
-    Object.entries(ov.people || {}).forEach(([id, patch]) => { if (people.has(id)) people.set(id, { ...people.get(id), ...patch }); });
     // Every other LinkedIn connection (and anyone who wrote to you on LinkedIn): a contact you can read, not a target.
     // Only their LinkedIn conversation is kept. "Track" turns them into a normal contact.
     const tk = new Set([...people.values()].map(p => pkey(p.name))), ts = new Set([...people.values()].map(p => slugOf(p.linkedin)).filter(Boolean));
@@ -106,6 +105,7 @@ const NetEngine = (() => {
     };
     Object.entries(others || {}).forEach(([id, o]) => addPassive(id, o.name, o.url, ""));
     (base.network || []).forEach(n => { const id = netId(n.name); addPassive(id, n.name, n.url, n.headline); });
+    Object.entries(ov.people || {}).forEach(([id, patch]) => { if (people.has(id)) people.set(id, { ...people.get(id), ...patch }); });
     const hidden = new Set(ov.deleted_events || []);
     const seen = new Set(), events = [];
     // Mac sync events: LinkedIn e-mail notices older than the last archive import are already covered by the archive
@@ -303,6 +303,9 @@ const NetEngine = (() => {
       if (o && o.id !== p.id) p.st.paused = `${o.name} at ${p.firm} already answered`;
     });
 
+    // "Wait until" from your notes: nothing to do for that person before the date (their replies still show)
+    P.forEach(p => { if (p.wait_until && p.wait_until > today) p.st.paused = `Wait until ${p.wait_until.slice(8, 10)}/${p.wait_until.slice(5, 7)}`; });
+
     // Counters
     // only cold approaches count against the daily limit (1st message, follow-up, 3rd outreach); replies and thank-yous don't
     const sentToday = events.filter(e => e.type === "message_sent" && !e.approx && day(e.at) === today && (e.channel || "linkedin") === "linkedin" && ["first", "followup", "third"].includes(e.kind)).length;
@@ -360,17 +363,17 @@ const NetEngine = (() => {
       copies: by(p => p.st.s.copied),
       interviews: interviews.filter(x => !x.at || day(x.at) >= today),
       calls: by(p => p.st.stage === "call" && p.st.due && diff(today, p.st.due) <= 1 && p.st.due >= today),
-      thanks: by(p => p.st.stage === "thanks" && due(p.st)),
+      thanks: by(p => p.st.stage === "thanks" && due(p.st) && !p.st.paused),
       first: by(p => p.st.stage === "first" && due(p.st) && !p.st.paused),
       followups: by(p => p.st.stage === "followup" && due(p.st) && !p.st.paused),
-      keepWarm: by(p => p.st.stage === "keep_warm" && due(p.st)),
-      dormant: by(p => p.st.stage === "dormant", (a, b) => levelOf(a.title) - levelOf(b.title)).slice(0, Math.max(0, S.networkPerDay - netDoneToday)),
+      keepWarm: by(p => p.st.stage === "keep_warm" && due(p.st) && !p.st.paused),
+      dormant: by(p => p.st.stage === "dormant" && !p.st.paused, (a, b) => levelOf(a.title) - levelOf(b.title)).slice(0, Math.max(0, S.networkPerDay - netDoneToday)),
       network: [],
-      referred: by(p => p.st.stage === "to_contact" && p.introduced_by),
+      referred: by(p => p.st.stage === "to_contact" && p.introduced_by && !p.st.paused),
       cooling: by(p => p.st.stage === "withdrawn" && p.introduced_by && p.st.due > today, (a, b) => a.st.due.localeCompare(b.st.due)),
       firms: firmsToday.slice(0, Math.max(3, Math.ceil(reqLeft / 2))),
       withdraw: by(p => p.st.stage === "withdraw").slice(0, 10),
-      nudges: by(p => p.st.stage === "talking" && due(p.st) && p.st.info.startsWith("You wrote last")),
+      nudges: by(p => p.st.stage === "talking" && due(p.st) && !p.st.paused && p.st.info.startsWith("You wrote last")),
     };
     today_.network = netCandidates.slice(0, Math.max(0, S.networkPerDay - netDoneToday - today_.dormant.length));
     const tasks = (base.tasks || []).map(t => ({ ...t, status: (ov.tasks || {})[t.id]?.status || t.status }));
@@ -607,6 +610,7 @@ const NetEngine = (() => {
     return out;
   }
   function form(p) {
+    if (["tu", "vous", "en"].includes(p.form_pref)) return p.form_pref;
     if (String(p.lang || "").toUpperCase() === "EN") return "en";
     return (p.seniority === "student" || isStudent(p.title)) ? "tu" : "vous";
   }

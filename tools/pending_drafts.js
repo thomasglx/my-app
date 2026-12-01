@@ -33,7 +33,9 @@ for (const p of wanted) {
     key, kind, prompt_id: PROMPT[kind], stage: p.st.stage, reason: p.st.info,
     form: NetEngine.form(p), channel: kind === "reply" || kind === "keep_warm" ? p.st.bestChannel : "linkedin",
     person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni,
-              introduced_by: p.introduced_by, relationship: p.relationship || "", notes: (p.notes || []).slice(-6) },
+              introduced_by: p.introduced_by, relationship: p.relationship || "", notes: (p.notes || []).slice(-6),
+              // what Thomas told Claude about this person (card notes): always respect it
+              how_known: p.how_known || "", context: p.context || [], form_pref: p.form_pref || "" },
     profile: profileText(p),
     profile_source: (profiles[p.id] || {}).source || "",
     in_common: profileHooks(p),

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 43
+VERSION = 44
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1713,6 +1713,7 @@ DRAFT_RULES = """Tu écris pour Thomas Galoux (étudiant MSc FMI à SKEMA, vise 
 à une personne de son réseau. Suis exactement les consignes ci-dessous (son prompt « Reply »), le ton de la conversation et la même
 langue et le même tu/vous. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring. N'invente aucun fait : si une
 information manque (une date, une réponse à une question personnelle), mets-la entre crochets [à compléter].
+person.how_known et person.context sont des faits donnés par Thomas lui-même : respecte-les toujours.
 Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
 
 
@@ -1784,6 +1785,109 @@ def process_draft_requests(state):
         if cur2.get("sha"): body["sha"] = cur2["sha"]
         gh("state/networking_draft_requests.json", "PUT", body)
     return f"ok ({wrote} written)" if wrote else "ok"
+
+
+NOTE_RULES = """Tu es l'assistant de Thomas Galoux pour son réseau (networking). Il vient d'écrire une note sur la fiche d'un contact,
+ou un commentaire sur un message que tu avais préparé pour lui. Comprends ce qu'il veut et traduis-le en changements précis.
+
+Ce que tu peux changer (et rien d'autre) :
+- les infos de la fiche : firm, title, email, phone (format international si possible), lang ("FR" ou "EN"), form_pref ("tu", "vous" ou "en"),
+  seniority ("senior", "junior", "student"), relationship ("", "friend", "classmate", "family", "not relevant"), alumni (école en commun),
+  wait_until (date AAAA-MM-JJ avant laquelle il ne faut pas le recontacter ; "" pour annuler), how_known (comment Thomas connaît la personne, une phrase).
+- context_add : faits durables à retenir pour tous les prochains messages (une phrase courte chacun, en français), par ex. « Préfère WhatsApp »,
+  « Ne pas parler de sa candidature chez X ».
+- context_remove : faits de la liste « context » actuelle qui ne sont plus vrais (texte exact).
+- call_at : si la note donne la date d'un call prévu (« call jeudi 17h »), la date et l'heure AAAA-MM-JJTHH:MM, heure de Paris.
+- draft : si un message est en attente (« draft » dans les données) et que la note le rend faux (langue, tutoiement, contenu, contexte),
+  réécris-le en entier en suivant son prompt (« prompt ») et tout ce que tu sais. Sinon null.
+  Si la note est un commentaire sur ce message, réécris-le toujours en appliquant le commentaire.
+
+Jamais : supprimer un contact, annuler un call, envoyer un message, inventer un fait. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring.
+Si la note est ambiguë, fais seulement ce qui est sûr et pose la question dans « question ».
+Une note qui n'est qu'un fait à retenir va dans context_add (ou how_known si c'est la façon dont il connaît la personne).
+
+Réponds uniquement par un objet JSON :
+{"summary": "une ligne en anglais : ce que tu as changé", "patch": {...seulement les champs qui changent...}, "context_add": [], "context_remove": [],
+ "call_at": "" , "draft": null | {"text": "le message complet prêt à envoyer", "form": "tu" | "vous" | "en"}, "question": ""}"""
+
+NOTE_FIELDS = ("firm", "title", "email", "phone", "lang", "form_pref", "seniority", "relationship", "alumni", "wait_until", "how_known")
+
+
+def process_card_notes(state):
+    """Notes and comments written in MyApp (state/networking_notes.json) → read by Claude (API, key in the Keychain) →
+       applied at once: the contact card (state/networking_overrides.json), the waiting message (state/networking_drafts.json).
+       Each note keeps what it changed ("before"), so MyApp can undo it."""
+    doc, _ = gh_doc("state/networking_notes.json")
+    pend = [n for n in ((doc or {}).get("notes") or []) if n.get("status") == "pending"]
+    if not pend: return "ok"
+    key = secret("myapp-anthropic")
+    if not key: return "no key"
+    tries = state.setdefault("note_tries", {})
+    done = 0
+    for n in pend[:4]:
+        nid = n["id"]
+        if tries.get(nid, 0) >= 3:
+            gh_update("state/networking_notes.json", lambda d, nid=nid: _note_set(d, nid, {"status": "failed", "result": {"summary": "Claude could not read this note (3 tries)."}}), "Note failed")
+            continue
+        tries[nid] = tries.get(nid, 0) + 1
+        ctx = n.get("context") or {}
+        user = json.dumps({"note": n.get("text"), "on_message": bool(n.get("on_draft")), "person": ctx.get("person"), "draft": ctx.get("draft"),
+                           "prompt": ctx.get("prompt", "")[:6000], "conversation": ctx.get("conversation"), "profile": (ctx.get("profile") or "")[:4000]},
+                          ensure_ascii=False)
+        user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
+        try:
+            out = anthropic_call(key, NOTE_RULES, user, max_tokens=1500)
+            m = re.search(r"\{[\s\S]*\}", out)
+            j = json.loads(m.group(0)) if m else {}
+        except urllib.error.HTTPError as e:
+            log("note API error:", e.code, e.read()[:300])
+            if e.code in (401, 403): return f"error: API key refused ({e.code})"
+            continue
+        except Exception as e:
+            log("note failed:", repr(e)); continue
+        pid, is_new = n["person"], bool(ctx.get("is_new"))
+        cur = (ctx.get("person") or {})
+        patch = {k: str(v).strip() for k, v in (j.get("patch") or {}).items() if k in NOTE_FIELDS and v is not None}
+        if "lang" in patch: patch["lang"] = patch["lang"].upper()[:2]
+        if patch.get("wait_until") and not re.match(r"^\d{4}-\d{2}-\d{2}$", patch["wait_until"]): patch.pop("wait_until")
+        before = {k: cur.get(k, "") or "" for k in patch}
+        ctx_now = list(cur.get("context") or [])
+        add = [str(x).strip() for x in (j.get("context_add") or []) if str(x).strip() and str(x).strip() not in ctx_now]
+        rem = [x for x in (j.get("context_remove") or []) if x in ctx_now]
+        if add or rem:
+            before["context"] = ctx_now
+            patch["context"] = [x for x in ctx_now if x not in rem] + add
+        evs = []
+        call_at = str(j.get("call_at") or "")
+        if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$", call_at):
+            evs.append({"id": "note-" + nid + "-call", "person": pid, "type": "call_booked", "at": iso(datetime.now(timezone.utc)), "call_at": call_at,
+                        "source": "claude-note", "text": n.get("text", "")[:200]})
+        draft, dkey = j.get("draft"), (ctx.get("draft") or {}).get("key")
+        result = {"summary": str(j.get("summary") or "No change needed.")[:300], "question": str(j.get("question") or "")[:300],
+                  "patch": patch, "before": before, "events": [e["id"] for e in evs], "at": iso(datetime.now(timezone.utc))}
+        if DRY: log("note:", nid, result, draft); continue
+        if patch or evs:
+            sec = "people_new" if is_new else "people"
+            def mut(d, pid=pid, patch=patch, evs=evs, sec=sec):
+                d.setdefault(sec, {})[pid] = {**(d.get(sec, {}).get(pid) or {}), **patch}
+                if evs: d["events"] = (d.get("events") or []) + evs
+                return d
+            gh_update("state/networking_overrides.json", mut, f"Note on {cur.get('name', pid)}: {result['summary'][:60]}")
+        if draft and draft.get("text") and dkey:
+            result["draft_key"] = dkey
+            gh_update("state/networking_drafts.json", lambda d, dkey=dkey, draft=draft, nid=nid: {**d, "updated": iso(datetime.now(timezone.utc)), "drafts": {**(d.get("drafts") or {}),
+                dkey: {"text": draft["text"].strip(), "form": draft.get("form") or "", "why": "Rewritten from your note", "at": iso(datetime.now(timezone.utc)), "by": "claude-note", "note": nid}}},
+                f"Draft rewritten from a note ({cur.get('name', pid)})")
+        gh_update("state/networking_notes.json", lambda d, nid=nid, result=result: _note_set(d, nid, {"status": "done", "result": result}), f"Note applied: {cur.get('name', pid)}")
+        done += 1
+    if done: notify("MyApp", f"{done} note{'s' if done > 1 else ''} applied")
+    return f"ok ({done} notes applied)" if done else "ok"
+
+
+def _note_set(d, nid, upd):
+    d = d or {}
+    d["notes"] = [({**x, **upd} if x.get("id") == nid else x) for x in (d.get("notes") or [])]
+    return d
 
 
 def process_outbox(state):
@@ -2045,6 +2149,10 @@ def main():
         sources["drafts_api"] = process_draft_requests(state)
     except Exception as e:
         sources["drafts_api"] = "error: " + str(e)[:120]; log("drafts api failed:", repr(e))
+    try:
+        sources["notes"] = process_card_notes(state)
+    except Exception as e:
+        sources["notes"] = "error: " + str(e)[:120]; log("notes failed:", repr(e))
     try:
         sources["outbox"] = process_outbox(state)
     except Exception as e:
