@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 52
+VERSION = 53
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2070,6 +2070,72 @@ def publish_tracked(state, people, conns=()):
     state["tracked_hash"] = h
 
 
+# ------------------------------------------------------------------ LinkedIn archive (Downloads → export/networking.json)
+ARCH_RE = re.compile(r"linkedindataexport", re.I)
+
+
+def find_archive():
+    """Newest LinkedIn export in Downloads: the .zip, or the folder Safari unzipped it into."""
+    best = None
+    for n in os.listdir(DOWNLOADS):
+        if not ARCH_RE.search(n): continue
+        f = os.path.join(DOWNLOADS, n)
+        ok = n.lower().endswith(".zip") or (os.path.isdir(f) and any(x.lower() == "messages.csv" for x in os.listdir(f)))
+        if ok and (best is None or os.path.getmtime(f) > os.path.getmtime(best)): best = f
+    return best
+
+
+def process_archive(state):
+    """When a LinkedIn archive lands in Downloads, run the import (tools/import_linkedin*.py from MyOffers) here on the Mac
+    and upload the result. The raw messages never leave the Mac: only the updated networking files are uploaded."""
+    import tempfile, shutil, zipfile
+    f = find_archive()
+    if not f: return state.get("archive_status", "ok (waiting for an archive in Downloads)")
+    size = os.path.getsize(f) if os.path.isfile(f) else sum(os.path.getsize(os.path.join(f, x)) for x in os.listdir(f))
+    sig = f"{os.path.basename(f)}|{size}"
+    if sig in state.get("archives_done", []): return state.get("archive_status", "ok")
+    if state.get("archive_seen") != sig or time.time() - os.path.getmtime(f) < 60:   # still downloading: wait for a stable size
+        state["archive_seen"] = sig; return "ok (archive found, importing in a minute)"
+    names = [x.lower().split("/")[-1] for x in (zipfile.ZipFile(f).namelist() if os.path.isfile(f) else os.listdir(f))]
+    if "messages.csv" not in names:
+        state.setdefault("archives_done", []).append(sig)
+        state["archive_status"] = "error: this archive has no messages.csv. Request the larger archive."
+        notify("LinkedIn archive not usable", "It has no messages. On LinkedIn, request the larger archive.")
+        return state["archive_status"]
+    tmp = tempfile.mkdtemp(prefix="myapp-li-")
+    try:
+        for d in ("tools", "export", "state"): os.makedirs(os.path.join(tmp, d))
+        for path in ("tools/import_linkedin.py", "tools/import_linkedin_others.py", "state/networking_overrides.json"):
+            open(os.path.join(tmp, path), "wb").write(gh_bytes(path))
+        gh_doc_prev, net_sha = gh_doc("export/networking.json")
+        open(os.path.join(tmp, "export/networking.json"), "wb").write(gh_bytes("export/networking.json"))
+        oth, oth_sha = gh_doc("state/networking_linkedin_others.json")
+        if oth is not None: json.dump(oth, open(os.path.join(tmp, "state/networking_linkedin_others.json"), "w"), ensure_ascii=False)
+        r1 = subprocess.run([sys.executable, "tools/import_linkedin.py", f], cwd=tmp, capture_output=True, text=True, timeout=300)
+        if r1.returncode: raise RuntimeError("import: " + (r1.stderr or r1.stdout).strip().splitlines()[-1][:150])
+        r2 = subprocess.run([sys.executable, "tools/import_linkedin_others.py", f], cwd=tmp, capture_output=True, text=True, timeout=300)
+        if r2.returncode: log("others import failed:", r2.stderr[-300:])
+        net = open(os.path.join(tmp, "export/networking.json"), "rb").read()
+        prev = (gh_doc_prev or {}).get("linkedin_import", {})
+        li_new = json.loads(net).get("linkedin_import", {})
+        if prev.get("messages") and li_new.get("messages", 0) < 0.8 * prev["messages"]:   # an archive replaces all LinkedIn history: never shrink it
+            state.setdefault("archives_done", []).append(sig)
+            state["archive_status"] = f"error: this archive has {li_new.get('messages', 0)} messages, the last one had {prev['messages']}. Not imported."
+            notify("LinkedIn archive not imported", "It has fewer messages than the last one. Request the larger archive.")
+            return state["archive_status"]
+        gh_put("export/networking.json", None, "LinkedIn archive import (Mac)", net_sha, raw_bytes=net)   # 409 if changed meanwhile: retried next run
+        if not r2.returncode:
+            gh_put("state/networking_linkedin_others.json", None, "LinkedIn archive: other conversations (Mac)", oth_sha,
+                   raw_bytes=open(os.path.join(tmp, "state/networking_linkedin_others.json"), "rb").read())
+        li = json.loads(net).get("linkedin_import", {})
+        state.setdefault("archives_done", []).append(sig)
+        state["archive_status"] = f"ok (imported {datetime.now().strftime('%d/%m %H:%M')}: {li.get('messages', 0)} messages, {li.get('requests', 0)} requests)"
+        notify("LinkedIn archive imported", f"{li.get('messages', 0)} messages, {li.get('requests', 0)} requests, {li.get('accepted', 0)} acceptances. MyApp is up to date.")
+        return state["archive_status"]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def process_captures(state, people, conns=()):
     """Profiles saved by the Safari script (state/captures/*.json): put each on the right person's card, then delete the file.
        Profiles of people you don't track are just deleted (nothing kept)."""
@@ -2303,6 +2369,8 @@ def main():
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     if not DRY:
+        try: sources["archive"] = process_archive(state)
+        except Exception as e: sources["archive"] = "error: " + str(e)[:120]; log("archive failed:", repr(e))
         try: state["tab_status"] = keep_linkedin_tab(state)
         except Exception as e: state["tab_status"] = "error: " + str(e)[:80]
     sources["connections"] = conn_status or f"ok ({len(conns)})"

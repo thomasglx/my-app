@@ -499,7 +499,9 @@ const Networking = (() => {
   };
 
   P.today = () => {
-    const t = st.m.today, out = [deviceBar(), statBoxes()];
+    const t = st.m.today, out = [deviceBar(), statBoxes()], ar = archInfo();
+    let snooze = 0; try { snooze = +localStorage.getItem("myapp-arch-later") || 0; } catch (e) {}
+    if (ar.old && Date.now() - snooze > 3 * 864e5) out.splice(1, 0, `<div class="device arch-nudge">${ar.days === null ? "No LinkedIn archive imported yet." : `Your LinkedIn archive is ${ar.days} days old.`} Update it so your history stays exact. <button class="btn mini primary" data-arch="open">Update ↗</button><button class="btn mini ghost" data-arch="later">Later</button></div>`);
     const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.filter(free).map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
@@ -556,6 +558,27 @@ const Networking = (() => {
     return composer(fake, "first").replace('data-kind="first"', `data-kind="first" data-net="${esc(n.key)}"`);
   }
 
+  /* LinkedIn archive: the full export (messages, requests, acceptances) re-imported by the Mac → exact history.
+     The button opens LinkedIn's download page; the Mac imports the file as soon as it lands in Downloads. */
+  const ARCH_URL = "https://www.linkedin.com/mypreferences/d/download-my-data";
+  function archInfo() {
+    const li = st.base.linkedin_import || {}, days = li.at ? Math.floor((Date.now() - new Date(li.at)) / 864e5) : null;
+    const mac = String(((st.m.device || {}).sources || {}).archive || "");
+    return { li, days, mac, old: days === null || days >= 14 };
+  }
+  function archiveBlock() {
+    const a = archInfo(), open = st.open === "arch";
+    const when = a.days === null ? "Never imported" : `Last archive: ${fmt(a.li.at)} (${a.days === 0 ? "today" : a.days === 1 ? "yesterday" : a.days + " days ago"})`;
+    const mac = /found/.test(a.mac) ? `<span class="rc-ok small">Archive found in Downloads: importing…</span>`
+      : /^error/.test(a.mac) ? `<span class="bad small">⚠ ${esc(a.mac.replace(/^error:?\s*/, ""))}</span>` : "";
+    return `<div class="arch-line"><span class="muted small">${when}</span>${mac}<button class="btn mini ${a.old ? "primary" : ""}" data-arch="open">Update with a LinkedIn archive ↗</button>${tip("Re-imports your full LinkedIn history: exact message dates and texts, requests sent, acceptances. It fixes anything the live sync missed. Do it every 2 weeks.")}</div>` +
+      (open ? `<ol class="arch-steps small">
+        <li>On the LinkedIn page that just opened, click <b>Request new archive</b> (the larger one, with connections and messages).</li>
+        <li>Wait for LinkedIn's e-mail (up to 24 h).</li>
+        <li>Download the file from the e-mail and leave it in <b>Downloads</b>. Your Mac imports it within 2 minutes and notifies you.</li></ol>
+        <button class="btn mini ghost" data-arch="close">Close</button>` : "");
+  }
+
   P.requests = () => {
     const t = st.m.today, T = todayIso();
     const fdone = st.ov.firm_done || {};
@@ -565,7 +588,7 @@ const Networking = (() => {
     const addCard = card("Add someone yourself", null, `<div class="hint">For someone who is not in the list above (a person met elsewhere, a referral…): paste their LinkedIn link.</div><button class="btn mini ${st.open === "firm:" ? "" : "primary"}" data-open="firm:">${st.open === "firm:" ? "Close" : "Add a person"}</button>${st.open === "firm:" ? addForm(null) : ""}`);
     const syncCard = card("Sync with LinkedIn", null, `<div class="hint">Automatic: open one of these pages in Safari and scroll to the bottom. MyApp updates your requests and new connections within seconds. Requests you send with Connect are also recorded at once.</div>
         <div class="sync-links"><a class="btn mini" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a><a class="btn mini" href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a>
-        <span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (lastSync ? "Last sync " + fmtT(lastSync) : "Never synced")}</span></div>${syncMissingHtml()}`);
+        <span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (lastSync ? "Last sync " + fmtT(lastSync) : "Never synced")}</span></div>${syncMissingHtml()}<div class="arch-sep"></div>${archiveBlock()}`);
     return card("Firms for today", firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped. Press People to open LinkedIn filtered on the right people, send your requests, then press Request sent ✓.</div>` + firms.map(firmBlock).join("") || empty("Done for today.")) +
       `<div class="pair">${addCard}${syncCard}</div>` +
       card("Referred in calls", t.referred.length, t.referred.map(p => { const k = p.id + ":referral:skip";
@@ -929,6 +952,15 @@ const Networking = (() => {
     e.preventDefault(); e.stopPropagation(); st.openRecap = b.dataset.recapof; openPerson(b.dataset.recapof);
     setTimeout(() => $("p-recaps")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }, true);
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("[data-arch]"); if (!b) return;
+    e.preventDefault();
+    const a = b.dataset.arch;
+    if (a === "open") { openOut(ARCH_URL); st.open = "arch"; if (st.page !== "requests") { location.hash = "#networking/requests"; setTimeout(() => { st.open = "arch"; render(); }, 50); return; } }
+    if (a === "close") st.open = null;
+    if (a === "later") { try { localStorage.setItem("myapp-arch-later", String(Date.now())); } catch (e2) {} toast("Reminder hidden for 3 days", true); }
+    render();
+  });
   document.addEventListener("click", e => { const b = e.target.closest("[data-pdf]"); if (b) { e.preventDefault(); openPdf(b.dataset.pdf); } });
 
   /* ------------------------------------------------------------ call recording

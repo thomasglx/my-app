@@ -753,3 +753,12 @@ dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: stretch; margin-bottom: 14px; }
 .pair > .net-card { margin: 0; }
 @media (max-width: 1100px) { .pair { grid-template-columns: 1fr; } }
+
+/* LinkedIn archive (Sync card + Today nudge) */
+.arch-sep { border-top: 1px solid var(--line, #e5e5e5); margin: 10px 0 8px; }
+.arch-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.arch-line .btn { margin-left: auto; }
+.arch-steps { margin: 8px 0 6px 18px; padding: 0; line-height: 1.5; }
+.arch-nudge { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.arch-nudge .btn:first-of-type { margin-left: auto; }
+.arch-line .bad { color: #9A5B4B; }
