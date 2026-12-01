@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         MyApp – capture LinkedIn profiles and conversations
-// @description  Saves the LinkedIn profile, the job offer or the conversation you are looking at to MyApp (your private MyOffers repo). Conversations only with people you track in MyApp. It only reads the page you opened: no clicks, no extra requests to LinkedIn.
+// @description  Saves the LinkedIn profile, the job offer (LinkedIn or Welcome to the Jungle) or the conversation you are looking at to MyApp (your private MyOffers repo). Conversations only with people you track in MyApp. It only reads the page you opened: no clicks, no extra requests to LinkedIn.
 // @match        https://www.linkedin.com/*
+// @match        https://www.welcometothejungle.com/*
 // @grant        GM.xmlHttpRequest
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      19
+// @version      20
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -56,6 +57,33 @@
       if (t) await GM.setValue("token", t);
     }
     return t;
+  }
+
+  /* Welcome to the Jungle (v20): the offer page you open is saved once, so MyApp can check it against your target and write the letter.
+     Only the page you opened, nothing is clicked. Nothing else of the LinkedIn reader runs on this site. */
+  if (location.hostname.endsWith("welcometothejungle.com")) {
+    const seen = {};
+    setInterval(async () => {
+      const m = location.pathname.match(/\/companies\/([^/]+)\/jobs\/([^/?#]+)/); if (!m) return;
+      const key = m[1] + "/" + m[2];
+      let text = "";
+      for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try { const j = JSON.parse(sc.textContent); const x = [].concat(j["@graph"] || j).find(y => y && y["@type"] === "JobPosting");
+              if (x && x.description) { const d = document.createElement("div"); d.innerHTML = x.description; text = [x.title, (x.hiringOrganization || {}).name, d.innerText].filter(Boolean).join("\n"); } } catch {}
+      }
+      if (text.length < 400) text = ((document.querySelector("main") || document.body).innerText || "").trim();
+      if (text.length < 400 || (seen[key] || 0) >= text.length) return;
+      seen[key] = text.length;
+      const done = JSON.parse(await GM.getValue("wttj", "{}") || "{}"); if ((done[key] || 0) >= text.length) return;
+      const t = await token(); if (!t) return;
+      done[key] = text.length; GM.setValue("wttj", JSON.stringify(Object.fromEntries(Object.entries(done).slice(-500))));
+      const body = JSON.stringify({ kind: "page", site: "wttj", path: key, u: location.origin + location.pathname, title: document.title, t: text.slice(0, 30000), at: new Date().toISOString(), v: 20 });
+      gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-page-wttj.json`,
+        headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "Offer page: " + document.title.slice(0, 80), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+        onload: r => console.log("[MyApp] WTTJ offer", key, "→ GitHub", r.status) });
+    }, 1500);
+    return;
   }
 
   let lastLen = 0;

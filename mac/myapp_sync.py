@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 40
+VERSION = 41
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1073,6 +1073,20 @@ def file_job(c):
     return True
 
 
+def file_page(c):
+    """An offer page your Safari script read (Welcome to the Jungle) → state/offer_texts/<offer id>.json, matched on the page address."""
+    path = str(c.get("path") or "").lower()
+    if not path or len(c.get("t", "")) < 300: return False
+    for o in (gh("export/offers.json", raw=True) or {}).get("offers", []):
+        urls = [o.get("apply_url") or ""] + list(o.get("source_urls") or [])
+        if any(path in (u or "").lower() for u in urls):
+            _, sha = gh_doc(f"state/offer_texts/{o['offer_id']}.json")
+            gh_put(f"state/offer_texts/{o['offer_id']}.json", {"u": c.get("u", ""), "t": c["t"][:30000], "src": "page you opened", "at": c.get("at", "")},
+                   "Offer text: " + str(o.get("company"))[:80], sha)
+            return True
+    return False
+
+
 def page_text(html):
     """Readable text of a job page: the JobPosting data in the page if there is one, else the visible text."""
     for m in re.finditer(r'<script[^>]+application/ld\+json[^>]*>([\s\S]*?)</script>', html, re.I):
@@ -1853,6 +1867,14 @@ def process_captures(state, people, conns=()):
             state["live_events"] = [e for e in lev if e["at"] >= cut][-3000:]
             if not DRY:
                 gh(f["path"], "DELETE", {"message": "Live messages filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            continue
+        if c.get("kind") == "page":   # a Welcome to the Jungle offer you opened: kept for the fit check and the cover letter
+            try:
+                file_page(c)
+            except Exception as e:
+                log("offer page filing failed:", repr(e))
+            if not DRY:
+                gh(f["path"], "DELETE", {"message": "Offer page filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
             continue
         if c.get("kind") == "job":   # a LinkedIn job offer you opened: kept for the cover letter
             try:
