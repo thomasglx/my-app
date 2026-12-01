@@ -26,7 +26,7 @@ const Offers = (() => {
   const BAND_RANGE = { A: "P1–P2", B: "P3–P4", C: "P5–P6", D: "P7", E: "P8" };
   const SOURCE_LABEL = { gmail: "Gmail", manual: "Set by you", tracker: "Your tracker", discord: "Discord ✅", default: "MyOffers bot" };
 
-  const state = { exp: null, overrides: {}, tab: "todo", bands: new Set(), market: "", q: "", top: false };
+  const state = { exp: null, overrides: {}, tab: "todo", bands: new Set(), market: "", q: "", top: false, sort: "priority" };
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -129,6 +129,24 @@ const Offers = (() => {
     return "firm's site";
   }
 
+  // ------------------------------------------------------------ "New" = posted in the last 5 days
+  // posted date: firm's date (ISO, dd/mm/yyyy or "Posted N Days Ago"); else the day MyOffers found it,
+  // except offers from the first big import (that day says nothing about freshness)
+  let importDay = null;
+  function postedDate(v) {
+    const p = String(v.posted_at || "").trim(), seen = v.first_seen || "";
+    let m;
+    if (/^\d{4}-\d{2}-\d{2}/.test(p)) return new Date(p.slice(0, 10) + "T12:00:00Z");
+    if ((m = p.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) return new Date(`${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}T12:00:00Z`);
+    if (seen && (m = p.match(/(\d+)\+? days? ago/i))) return new Date(Date.parse(seen) - m[1] * 864e5);
+    if (seen && /today|just now|hours? ago/i.test(p)) return new Date(seen);
+    if (seen && /yesterday/i.test(p)) return new Date(Date.parse(seen) - 864e5);
+    if (importDay === null) importDay = state.exp.offers.map(o => (o.first_seen || "").slice(0, 10)).filter(Boolean).sort()[0] || "";
+    if (seen && seen.slice(0, 10) !== importDay) return new Date(seen);
+    return null;
+  }
+  const isNewOffer = v => { const d = postedDate(v); return !!d && Date.now() - d < 5 * 864e5; };
+
   // ------------------------------------------------------------ render
   function filtered() {
     const tab = TABS.find(t => t.id === state.tab);
@@ -139,6 +157,11 @@ const Offers = (() => {
       (!state.market || v.market === state.market) &&
       (!state.top || v.tier === 1) &&
       (!q || (v.company + " " + v.title + " " + v.location).toLowerCase().includes(q)));
+  }
+  function sorted(items) {
+    if (state.sort !== "newest") return items;
+    const t = v => { const d = postedDate(v); return d ? +d : -Infinity; };
+    return items.slice().sort((a, b) => t(b) - t(a));
   }
 
   function renderHead() {
@@ -172,7 +195,7 @@ const Offers = (() => {
 
   function card(v) {
     const st = STATUS[v.status] || STATUS.apply;
-    const isNew = v.status === "apply" && hoursSince(v.first_seen) < 48;
+    const isNew = v.status === "apply" && isNewOffer(v);
     const posted = /^\d{4}-\d{2}-\d{2}/.test(v.posted_at || "") ? v.posted_at : "";
     const when = v.status === "apply" ? (posted ? `posted ${fmtDate(posted)}` : `found ${fmtDate(v.first_seen)}`)
       : `${st.label.replace(" 🎉", "").toLowerCase()} ${fmtDate(v.status_at || v.first_seen)}`;
@@ -185,7 +208,7 @@ const Offers = (() => {
       <div class="card-top">
         <span class="prio lvl-${esc(v.level)}" title="${esc((v.priority_label || "").replace(/^[A-E]\d · /, ""))}">P${esc(v.level)}</span>
         ${v.tier === 1 ? `<span class="tag star" title="Top firm">★ Top firm</span>` : ""}
-        ${isNew ? `<span class="tag new">New</span>` : ""}
+        ${isNew ? `<span class="tag new" title="Posted in the last 5 days">New</span>` : ""}
         ${v.republished ? `<span class="tag" title="Republished">🔁</span>` : ""}
         ${v.review ? `<span class="tag review">Needs review</span>` : ""}
         <button class="icon-btn edit" title="Edit firm / role name" data-edit="${esc(v.offer_id)}">✎</button>
@@ -309,8 +332,9 @@ const Offers = (() => {
   function openCl(id) { const d = fillCl(id); if (!d.open) d.showModal(); }
 
   function renderList() {
-    const items = filtered();
+    const items = sorted(filtered());
     if (!items.length) { $("list").innerHTML = `<div class="empty">Nothing here.</div>`; return; }
+    if (state.sort === "newest") { $("list").innerHTML = `<div class="grid">${items.map(card).join("")}</div>`; return; }
     let html = "", band = null;
     for (const v of items) {
       if (v.band !== band) {
@@ -410,6 +434,7 @@ const Offers = (() => {
     $("search").addEventListener("input", e => { state.q = e.target.value; renderList(); });
     $("market").addEventListener("change", e => { state.market = e.target.value; render(); });
     $("top-only").addEventListener("change", e => { state.top = e.target.checked; render(); });
+    $("sort").addEventListener("change", e => { state.sort = e.target.value; renderList(); });
     $("list").addEventListener("change", e => {
       const s = e.target.closest("[data-status]"); if (!s) return;
       const o = state.exp.offers.find(x => x.offer_id === s.dataset.status);
