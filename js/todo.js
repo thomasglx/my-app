@@ -87,7 +87,7 @@ const Todo = (() => {
           <label>Priority <select name="prio">${[1, 2, 3].map(p => `<option value="${p}" ${+x.prio === p ? "selected" : ""}>P${p}</option>`).join("")}</select></label>
           <button class="btn mini primary">Save</button></form>` : ""}</div>`; };
     const cl = calls().filter(c => c.at.slice(0, 10) >= d).sort((a, b) => a.at.localeCompare(b.at));
-    const pending = (st.notes.notes || []).filter(n => n.status !== "done");
+    const pending = (st.notes.notes || []).filter(n => n.status === "pending");
     return `<div class="td-grid">
       <div class="net-card td-now"><div class="now-pair"><div><div class="kicker">NOW</div>${big(nn.now)}</div><div><div class="kicker">NEXT</div>${big(nn.next)}</div></div>
         ${clashes.length ? `<div class="clash-box">${clashes.join("")}</div>` : ""}
