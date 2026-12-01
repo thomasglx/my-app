@@ -711,3 +711,19 @@ dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 
 .nav-badge.ai { background: linear-gradient(90deg, #c96442, #9b5de5); color: #fff; }
 .page-intro .ai-badge { margin-right: 6px; }
+
+/* contact card: profile summary, next, buttons */
+.psum, .pnext { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; background: #fff; }
+.psum-h { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #a07c32; margin-bottom: 6px; }
+.psum-h .psrc { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.psum-r { display: flex; gap: 10px; padding: 3px 0; font-size: 13px; line-height: 1.4; }
+.psum-k { width: 64px; flex: none; color: #888; font-size: 12px; padding-top: 1px; }
+.psum-v { flex: 1; min-width: 0; }
+.phook.sm { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: #f3ead9; color: #6b5223; margin: 0 4px 2px 0; }
+.cbtns { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 6px; }
+.cbtn { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: inherit; cursor: pointer; }
+.cbtn span { color: #888; margin-left: 2px; }
+.cbtn.on { background: #22313f; color: #fff; border-color: #22313f; }
+.cbtn.on span { color: #cfd6dc; }
+.cbtn.mini { font-size: 12px; padding: 3px 10px; margin-top: 6px; }
+.cpanel { margin-top: 8px; }

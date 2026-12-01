@@ -38,7 +38,7 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
+    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
     st.loadedAt = Date.now();
     let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
@@ -1143,7 +1143,7 @@ const Networking = (() => {
     const pend = notesOf(p).filter(n => n.status === "pending").length;
     const list = pend ? `<div class="note-wait">✨ Claude is reading your note…</div>` : "";
     return `<div class="pnotes"><div class="ai-head"><span class="ai-badge">✨ Claude · AI</span></div><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
-      ${known ? `<div class="nknown">${known}</div>` : ""}${list}</div>`;
+      ${list}</div>`;
   }
   function noteContext(p, kind, text) {
     const dk = kind || NetEngine.DRAFT_KIND[p.st.stage] || "";
@@ -1223,6 +1223,11 @@ const Networking = (() => {
     const u = e.target.closest("[data-noteundo]"); if (u) { e.preventDefault(); undoNote(u.dataset.noteundo); return; }
     const sn = e.target.closest("[data-noteseen]"); if (sn) { e.preventDefault(); seenNote(sn.dataset.noteseen); }
   });
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-cpanel]"); if (!b || !$("person")) return;
+    e.preventDefault(); const pid = $("person").dataset.pid, k = b.dataset.cpanel;
+    st.cardPanel = st.cardPanel && st.cardPanel.pid === pid && st.cardPanel.k === k ? null : { pid, k }; openPerson(pid);
+  });
   document.addEventListener("submit", e => {
     const f = e.target.closest(".note-form"); if (!f) return;
     e.preventDefault(); e.stopPropagation();
@@ -1242,6 +1247,38 @@ const Networking = (() => {
   }
   setInterval(pollNotes, 10000);
 
+  // Profile in 4 lines: now, before, school, in common. The full profile opens below it.
+  function profileSummary(p, full) {
+    const pr = (st.profiles || {})[p.id], raw = pr?.text || "";
+    if (!raw) return `<div class="psum"><div class="psum-h">PROFILE</div><div class="muted small">No profile yet: open their LinkedIn and click <b>→ MyApp</b>.</div>
+      <button class="cbtn mini" data-cpanel="prof">${full ? "Hide" : "Paste it by hand"}</button>${full ? `<div class="cpanel">${profileView(p)}</div>` : ""}</div>`;
+    const pp = NetEngine.parseProfile(NetEngine.cleanProfile(raw, p.name).text), S = pp.sections, isD = NetEngine.isDates;
+    const junk = e => !e || !e[0] || /^\+?\d+$/.test(String(e[0]).trim()) || String(e[0]).trim().length < 3;
+    const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
+    const dates = e => (e.find((l, i) => i > 0 && isD(l)) || "");
+    const firmOf = e => (e[1] && !isD(e[1]) ? e[1].split(" · ")[0] : "");
+    const now = jobs.filter(e => /present|aujourd/i.test(dates(e))), cur = now[0] || jobs[0], prev = jobs.find(e => e !== cur && !now.includes(e));
+    const hooks = NetEngine.hooksFor(pp, (st.ov.settings || {}).hooks);
+    const line = (k, v, sub) => v ? `<div class="psum-r"><span class="psum-k">${k}</span><span class="psum-v">${v}${sub ? ` <span class="muted small">${sub}</span>` : ""}</span></div>` : "";
+    const job = e => e ? `<b>${esc(e[0])}</b>${firmOf(e) ? " · " + esc(firmOf(e)) : ""}` : "";
+    return `<div class="psum"><div class="psum-h">PROFILE <span class="psrc">${pr.source === "bookmark" ? "from LinkedIn" : esc(pr.source || "")} · ${fmt(pr.at)}</span></div>
+      ${line("Now", job(cur) || esc(p.title || ""), esc([dates(cur || []).split("·")[0].trim(), pp.location].filter(Boolean).join(" · ")))}
+      ${line("Before", job(prev), esc(dates(prev || []).split("·")[0].trim()))}
+      ${line("School", schools[0] ? `${esc(schools[0][0])}${schools[0][1] && !isD(schools[0][1]) ? " · " + esc(schools[0][1]) : ""}` : "")}
+      ${line("Common", hooks.length ? hooks.map(h => `<span class="phook sm">${esc(h.label)}</span>`).join(" ") : `<span class="muted small">nothing found</span>`)}
+      <button class="cbtn mini" data-cpanel="prof">${full ? "Hide full profile" : "▸ Full profile"}</button>${full ? `<div class="cpanel">${profileView(p)}</div>` : ""}</div>`;
+  }
+  // What's next with this person, and the last call, in two lines
+  function nextBlock(p) {
+    const T = todayIso(), rc = recapsOf(p)[0];
+    const sub = rc ? (rc.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "") : "";
+    const wait = p.wait_until && p.wait_until > T ? `⏸ until ${fmt(p.wait_until)}` : "";
+    const facts = (p.context || []).slice(-2);
+    return `<div class="pnext"><div class="psum-r"><span class="psum-k">Next</span><span class="psum-v"><b>${esc(p.st.label)}</b>${p.st.due && !wait ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${wait ? " · " + wait : ""}${p.st.lastContactAt ? ` <span class="muted small">· last contact ${fmt(p.st.lastContactAt)}</span>` : ""}
+        ${p.how_known ? `<div class="muted small">How you know them: ${esc(p.how_known)}</div>` : ""}${facts.map(f => `<div class="muted small">• ${esc(f)}</div>`).join("")}</span></div>
+      ${rc ? `<div class="psum-r"><span class="psum-k">Last call</span><span class="psum-v">${esc(recapWhen(sub, rc).replace(/^Call /, ""))}${recapMin(sub) ? " · " + esc(recapMin(sub)) : ""}
+        ${rc.file ? ` <button class="cbtn mini" data-pdfprev="${esc(rc.file)}">📄 Recap</button>` : ""}</span></div>` : ""}</div>`;
+  }
   function openPerson(id) {
     const p = person(id); if (!p) return;
     const T = todayIso();
@@ -1261,26 +1298,29 @@ const Networking = (() => {
         ${convSection(p) || empty("No LinkedIn messages with this person yet.")}`;
       $("person-wrap").hidden = false; $("person").dataset.pid = id; return;
     }
+    // Card, in the order you need it: who they are → what's next → Claude. Conversation, history and details open on demand.
+    const hist = `<div class="timeline">${tl || empty("Nothing yet.")}</div>${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}`;
+    const edit = `<div class="pform">${field("firm", "Firm")}${field("title", "Title")}${field("linkedin", "LinkedIn URL", "https://www.linkedin.com/in/…")}${field("email", "E-mail")}${field("phone", "Phone")}${field("alumni", "Shared school")}
+        <label class="pf-edit"><span>Seniority</span><select data-field="seniority">${["", "senior", "junior", "student"].map(s => `<option ${p.seniority === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
+        <label class="pf-edit"><span>Relationship</span><select data-field="relationship">${["", "friend", "classmate", "family", "not relevant"].map(s => `<option ${(p.relationship || "") === s ? "selected" : ""} value="${s}">${s || "networking contact"}</option>`).join("")}</select></label>
+        <label class="pf-edit"><span>Madame / Monsieur</span><select data-field="civility">${["", "Monsieur", "Madame"].map(s => `<option ${(p.civility || "") === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
+        <label class="pf-edit"><span>Language</span><select data-field="lang">${["FR", "EN"].map(s => `<option ${String(p.lang).toUpperCase() === s ? "selected" : ""}>${s}</option>`).join("")}</select></label></div>`;
+    const nMsg = p.evs.filter(e => ["message_sent", "message_received"].includes(e.type)).length;
+    const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
+    const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
-      <div class="phead"><div><div class="ptitle">${esc(p.name)}</div><div class="psub">${esc(p.title)}${p.firm ? " · " + esc(p.firm) : ""}</div></div>
+      <div class="phead"><div><div class="ptitle">${esc(p.name)}</div></div>
         <div class="pmain">${mainAction(p)}<details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="note">Add a note or recap</button>
           <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
           ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
-      <div class="pstage">${esc(p.st.label)}${p.st.due ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${p.st.paused ? " · paused" : ""}${p.introduced_by ? ` · referred by ${esc(p.introduced_by)}` : ""}${p.st.lastContactAt ? ` · last contact ${fmt(p.st.lastContactAt)}` : ""}</div>
       ${contactStrip(p)}
-      ${notesBlock(p)}
+      ${profileSummary(p, panel === "prof")}
+      ${nextBlock(p)}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
-      ${convSection(p)}
-      ${recapSection(p)}
-      <div class="pprofile">${profileView(p)}</div>
-      <details class="pfold"><summary class="psec">History <span class="psrc">${p.evs.length}</span></summary><div class="timeline">${tl || empty("Nothing yet.")}</div>
-      ${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}</details>
-      <details class="pdetails"><summary>✎ Edit details</summary><div class="pform">${field("firm", "Firm")}${field("title", "Title")}${field("linkedin", "LinkedIn URL", "https://www.linkedin.com/in/…")}${field("email", "E-mail")}${field("phone", "Phone")}${field("alumni", "Shared school")}
-        <label class="pf-edit"><span>Seniority</span><select data-field="seniority">${["", "senior", "junior", "student"].map(s => `<option ${p.seniority === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
-        <label class="pf-edit"><span>Relationship</span><select data-field="relationship">${["", "friend", "classmate", "family", "not relevant"].map(s => `<option ${(p.relationship || "") === s ? "selected" : ""} value="${s}">${s || "networking contact"}</option>`).join("")}</select></label>
-        <label class="pf-edit"><span>Madame / Monsieur</span><select data-field="civility">${["", "Monsieur", "Madame"].map(s => `<option ${(p.civility || "") === s ? "selected" : ""} value="${s}">${s || "–"}</option>`).join("")}</select></label>
-        <label class="pf-edit"><span>Language</span><select data-field="lang">${["FR", "EN"].map(s => `<option ${String(p.lang).toUpperCase() === s ? "selected" : ""}>${s}</option>`).join("")}</select></label></div></details>`;
+      ${notesBlock(p)}
+      <div class="cbtns">${pbtn("conv", `Conversation${nMsg ? ` <span>${nMsg}</span>` : ""}`)}${pbtn("hist", `History <span>${p.evs.length}</span>`)}${pbtn("edit", "✎ Edit details")}</div>
+      ${panel === "conv" ? `<div class="cpanel">${convSection(p) || empty("No messages yet.")}${recapSection(p)}</div>` : panel === "hist" ? `<div class="cpanel">${hist}</div>` : panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
     loadPdfs();
     if (st.profiles === null && !preview()) GH.readJson(PROFILES).then(x => { st.profiles = x || {}; if ($("person").dataset.pid === id) openPerson(id); }).catch(() => {});
