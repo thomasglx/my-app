@@ -7,7 +7,7 @@
 const Networking = (() => {
   const DATA = "export/networking.json", OVR = "state/networking_overrides.json",
         PROMPTS = "state/networking_prompts.json", PROFILES = "state/networking_profiles.json", OFFERS = "export/offers.json", INBOX = "state/networking_inbox_mac.json", DRAFTS = "state/networking_drafts.json", DREQ = "state/networking_draft_requests.json", ADVICE = "state/networking_advice.json", THREADS = "state/networking_threads.json", OTHERS = "state/networking_linkedin_others.json", OUTBOX = "state/networking_outbox.json", NOTES = "state/networking_notes.json";
-  const PAGES = [["today", "Today"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
+  const PAGES = [["today", "Today"], ["claude", "✨ Claude's changes"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
                  ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Profiles to complete"], ["prompts", "Prompts"], ["stats", "Stats"], ["settings", "Settings"]];
   const KIND = { first: "first_message", followup: "followup", reply: "reply", thanks: "thanks", keep_warm: "keep_warm" };
@@ -23,8 +23,15 @@ const Networking = (() => {
     const x = new Date(iso); return isNaN(x) ? "" : x.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
   const uid = () => "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const searchUrl = name => "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(name);
-  const peopleUrl = f => f.linkedin ? f.linkedin.replace(/\/$/, "") + "/people/"
-    : "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(String(f.firm || "").replace(/\b(S\.?A\.?|SAS|SARL|AG)\b\.?/g, "").replace(/\(.*?\)/g, "").trim());
+  // People page of the firm, already filtered on the role you aim at there: the role of its open offer in MyOffers, else your main track
+  const roleWords = t => { t = String(t || "").toLowerCase();
+    return /equity research|recherche action|analyste financier actions/.test(t) ? "equity research" : /portfolio|gérant|gerant|gestion/.test(t) ? "portfolio manager"
+      : /private debt|dette privée|direct lending/.test(t) ? "private debt" : /credit|crédit/.test(t) ? "credit analyst" : /m&a|fusions|corporate finance/.test(t) ? "M&A"
+      : /private equity|capital[- ]investissement|lbo/.test(t) ? "private equity" : /structured|structur|leveraged|acquisition finance/.test(t) ? "structured finance" : /ecm|dcm|capital markets/.test(t) ? "capital markets" : /risk|risque/.test(t) ? "risk" : "analyst"; };
+  const firmRole = f => { const o = ((st.offers || {}).offers || []).find(o => o.status === "apply" && NetEngine.firmMatch(o.company, f.firm)); return roleWords(o ? o.title : f.type); };
+  const peopleUrl = f => { const kw = firmRole(f);
+    return f.linkedin ? f.linkedin.replace(/\/$/, "") + "/people/?keywords=" + encodeURIComponent(kw)
+      : "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(String(f.firm || "").replace(/\b(S\.?A\.?|SAS|SARL|AG)\b\.?/g, "").replace(/\(.*?\)/g, "").trim() + " " + kw); };
   const profileUrl = p => p.linkedin || searchUrl(p.name + (p.firm ? " " + p.firm : ""));
   const CH = { linkedin: "LinkedIn", whatsapp: "WhatsApp", sms: "SMS", imessage: "iMessage", email: "E-mail", phone: "Phone" };
 
@@ -318,11 +325,11 @@ const Networking = (() => {
         ${f.why ? `<div class="row-sub"><span class="why">${esc(f.why)}</span></div>` : ""}
         ${f.newWave ? `<div class="row-sub"><span class="why">Nobody accepted: new wave</span></div>` : ""}
         ${ppl ? `<div class="row-sub">${ppl}</div>` : ""}</div>
-      <div class="row-side"><a class="btn mini ghost" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener">People ↗</a><button class="btn mini ${st.open === key ? "" : "primary"}" data-open="${esc(key)}">${st.open === key ? "Close" : "Add requests"}</button></div></div>
+      <div class="row-side"><a class="btn mini primary" href="${esc(peopleUrl(f))}" target="li" rel="noopener" title="LinkedIn People page, filtered on: ${esc(firmRole(f))}">People · ${esc(firmRole(f))} ↗</a><button class="btn mini ghost" data-open="${esc(key)}">${st.open === key ? "Close" : "Paste links"}</button></div></div>
       ${st.open === key ? addForm(f) : ""}`;
   }
   const addForm = f => `<form class="addp" data-firm="${esc(f ? f.firm_id : "")}">
-      <div class="addp-hint">Paste the LinkedIn profile link of each person you sent a request to (1 senior + 1 junior, no interns).</div>
+      <div class="addp-hint">Not needed any more: send your requests on LinkedIn, then open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="li" rel="noopener">Sent invitations ↗</a> once and MyApp adds them all. Use this only for someone the sync missed.</div>
       ${[0, 1].map(i => `<div class="addp-row"><input name="url${i}" placeholder="https://www.linkedin.com/in/…" autocomplete="off"><input name="name${i}" placeholder="Full name (auto)"><select name="sen${i}"><option value="senior"${i === 0 ? " selected" : ""}>Senior</option><option value="junior"${i === 1 ? " selected" : ""}>Junior</option></select></div>`).join("")}
       ${f ? "" : `<div class="addp-row"><input name="firm" placeholder="Firm"><input name="by" placeholder="Referred by (optional)"></div>`}
       <div class="comp-btns"><span class="grow"></span><button class="btn mini primary" type="submit">Request sent ✓</button></div></form>`;
@@ -415,7 +422,7 @@ const Networking = (() => {
     const next = tourQueue()[0]; if (!next) return tourStop("Every profile is done.");
     st.tourSeen.add(next.id); tourBump();
     try { t.win.location.href = next.linkedin; } catch { return tourStop("Couldn't open the next profile."); }
-    t.cur = next; t.count++;
+    t.cur = next; t.count++; tourLog(next);
     const wait = 30000 + Math.random() * 60000;
     t.nextAt = Date.now() + wait; t.timer = setTimeout(tourStep, wait);
     render();
@@ -426,17 +433,39 @@ const Networking = (() => {
     const win = window.open(first.linkedin, "li");                    // your click opens the window; the tour then moves it along
     if (!win) return toast("Safari blocked the window: allow pop-ups for MyApp.", false);
     st.tour = { win, count: 0 }; st.tourSeen = st.tourSeen || new Set(); st.tourSeen.add(first.id); tourBump();
-    st.tour.cur = first; st.tour.count = 1;
+    st.tour.cur = first; st.tour.count = 1; st.tour.log = []; tourLog(first);
+    st.tour.poll = setInterval(tourCheck, 15000);
     const wait = 30000 + Math.random() * 60000; st.tour.nextAt = Date.now() + wait; st.tour.timer = setTimeout(tourStep, wait);
     st.tour.tick = setInterval(() => { const el = $("tour-next"); if (el && st.tour) el.textContent = Math.max(0, Math.round((st.tour.nextAt - Date.now()) / 1000)) + " s"; }, 1000);
     render();
   }
-  function tourStop(msg) { if (!st.tour) return; clearTimeout(st.tour.timer); clearInterval(st.tour.tick); st.tour = null; render(); if (msg) toast(msg, true); }
+  function tourStop(msg) { if (!st.tour) return; clearTimeout(st.tour.timer); clearInterval(st.tour.tick); clearInterval(st.tour.poll);
+    st.tourDone = st.tour.log; st.tour = null; render(); if (msg) toast(msg, true); }
+  // "Next": open the following profile now instead of waiting
+  function tourNext() { const t = st.tour; if (!t) return; clearTimeout(t.timer); tourStep(); }
+  // each opened profile: waiting → ✓ saved (once your Mac has filed it) or ✗ not saved after 4 minutes
+  function tourLog(p) { (st.tour.log = st.tour.log || []).unshift({ id: p.id, name: p.name, at: new Date().toISOString(), state: "wait" }); }
+  async function tourCheck() {
+    const t = st.tour; if (!t || !(t.log || []).some(x => x.state === "wait")) return;
+    const prof = await GH.readJson(PROFILES).catch(() => null); if (!prof) return;
+    st.profiles = prof;
+    let changed = false;
+    for (const x of t.log) {
+      if (x.state !== "wait") continue;
+      const pr = prof[x.id];
+      if (pr && pr.text && (pr.at || "") >= x.at.slice(0, 16)) { x.state = "ok"; changed = true; toast(`✓ ${x.name}: profile saved`, true); }
+      else if (Date.now() - new Date(x.at) > 4 * 60000) { x.state = "fail"; changed = true; }
+    }
+    if (changed) render();
+  }
+  const tourLogHtml = log => (log || []).length ? `<div class="tour-log">${log.slice(0, 12).map(x => `<div class="tl-row ${x.state}">${x.state === "ok" ? "✓" : x.state === "fail" ? "✗" : "…"} <b>${esc(x.name)}</b>
+    <span class="muted small">${x.state === "ok" ? "saved" : x.state === "fail" ? "not saved: is it open in Safari (not the LinkedIn app)?" : "opened, waiting for your Mac to save it"}</span></div>`).join("")}</div>` : "";
   const tourCard = () => {
     const n = tourQueue().length, done = tourCount();
-    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${st.tour.count} opened this tour · ${done}/${tourMax()} today<br><span class="muted small">Now: ${esc(st.tour.cur ? st.tour.cur.name : "")} · next profile in <b id="tour-next">…</b></span></div><button class="btn mini" data-tour="stop">Stop</button></div>`);
+    if (st.tour) return card("Assisted tour", null, `<div class="tour on"><div><b>Running</b> · ${st.tour.count} opened this tour · ${done}/${tourMax()} today<br><span class="muted small">Now: ${esc(st.tour.cur ? st.tour.cur.name : "")} · next profile in <b id="tour-next">…</b></span></div>
+      <div class="tour-btns"><button class="btn mini primary" data-tour="next" ${done >= tourMax() || !n ? "disabled" : ""}>Next ›</button><button class="btn mini" data-tour="stop">Stop</button></div></div>${tourLogHtml(st.tour.log)}`);
     return card("Assisted tour", null, `<div class="tour"><div>Opens the next profile in your LinkedIn window every 30–90 s (random), ${tourMax()} a day at most. The Safari script saves each one; your Mac files it within 2 minutes.<br><span class="muted small">${done}/${tourMax()} opened today.</span></div>
-      <button class="btn mini primary" data-tour="start" ${done >= tourMax() || !n ? "disabled" : ""}>Start the tour</button></div>`);
+      <button class="btn mini primary" data-tour="start" ${done >= tourMax() || !n ? "disabled" : ""}>Start the tour</button></div>${tourLogHtml(st.tourDone)}`);
   };
 
   P.retrieve = () => {
@@ -469,10 +498,9 @@ const Networking = (() => {
 
   P.today = () => {
     const t = st.m.today, out = [deviceBar(), line()];
-    const ch = changesCard(); if (ch) out.push(ch);
     const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
-      ...t.replies.map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
+      ...t.replies.filter(free).map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
     out.push(card("Replies to send", rep.length, rep.join("") || empty("Nobody waiting for your answer."), "accent"));
     const oth = otherMsgs();
     if (oth.length) out.push(card("Other LinkedIn messages", oth.length, `<div class="hint">People you don't track who wrote to you on LinkedIn.</div>` + oth.map(p => prow(p, snipT(p.st.s.lastRecv) + ` · ${esc(fmtT(p.st.s.lastRecv.at))}`,
@@ -482,21 +510,27 @@ const Networking = (() => {
       ...t.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
         ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
         <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`),
-      ...t.thanks.map(p => msgRow(p, "thanks", esc(p.st.info)))];
+      ...t.thanks.filter(free).map(p => msgRow(p, "thanks", esc(p.st.info)))];
     out.push(card("Calls & thank-yous", calls.length, calls.join("") || empty("No call today.")));
     // Cold messages for today: follow-ups due first, then new connections, then old connections; the first ones fit in your daily limit
     const left = st.m.counters.msgLeft, T = todayIso();
-    const cold = [...t.followups.map(p => msgRow(p, "followup", esc(p.st.info))), ...t.first.map(p => msgRow(p, "first", esc(p.st.info))),
-                  ...t.dormant.map(p => msgRow(p, "first", esc(p.st.info)))];
-    const warm = t.keepWarm.map(p => msgRow(p, "keep_warm", esc(p.st.info)));
+    const cold = [...t.followups.filter(free).map(p => msgRow(p, "followup", esc(p.st.info))), ...t.first.filter(free).map(p => msgRow(p, "first", esc(p.st.info))),
+                  ...t.dormant.filter(free).map(p => msgRow(p, "first", esc(p.st.info)))];
+    const warm = t.keepWarm.filter(free).map(p => msgRow(p, "keep_warm", esc(p.st.info)));
+    const waiting = st.m.P.filter(p => !free(p)).length;
+    // only what fits in today's limit: the others come back tomorrow
     out.push(card("Cold messages for today", Math.min(cold.length, left),
       (left ? "" : `<div class="hint">Daily limit reached (${st.m.S.messagesDayMax}). The rest waits for tomorrow.</div>`) +
-      (cold.length ? cold.slice(0, left).join("") + (cold.length > left ? more("today-cold-over", cold.slice(left), 0) : "") : empty("No cold message due today."))));
+      (cold.length ? cold.slice(0, left).join("") + (cold.length > left && left ? `<div class="hint">${cold.length - left} more wait for tomorrow.</div>` : "") : empty("No cold message due today.")) +
+      (waiting ? `<div class="hint">✨ ${waiting} message${waiting > 1 ? "s are" : " is"} being rewritten by Claude from your comment: back here when ready (see <a href="#networking/claude">Claude's changes</a>).</div>` : "")));
     if (warm.length) out.push(card("Keep in touch", warm.length, more("today-warm", warm, 3)));
     const pr = promises();
     if (pr.length) out.push(todoCard("today-prom", pr));
     return out.join("");
   };
+  // a message you commented on leaves Today until Claude has rewritten it
+  const free = p => !(st.notes || []).some(n => n.person === p.id && n.status === "pending" && n.on_draft);
+  P.claude = () => changesCard() || `<div class="page-intro">What Claude did with your notes and comments shows here. Write a note on any contact card (✨ Claude · AI box), or 💬 Comment a message.</div>` + empty("Nothing new: everything is checked.");
   const snipT = e => e && e.text ? `“${esc(e.text.replace(/\s+/g, " ").slice(0, 110))}${e.text.length > 110 ? "…" : ""}”` : `<span class="muted">LinkedIn notice: open the conversation once to load the text</span>`;
   const otherMsgs = () => st.m.P.filter(p => p.st.stage === "other_msg").sort((a, b) => b.st.s.lastRecv.at.localeCompare(a.st.s.lastRecv.at));
   function trackPerson(id) {
@@ -528,7 +562,7 @@ const Networking = (() => {
       `</div><div class="net-col">` +
       card("Referred in calls", t.referred.length, t.referred.map(p => { const k = p.id + ":referral:skip";
         return prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button><button class="btn mini ghost" data-open="${esc(k)}" title="Not sending a request">${st.open === k ? "Close" : "✕"}</button>`, k) + (st.open === k ? refForm(p) : ""); }).join("") || empty("None.")) +
-      (t.cooling.length ? card("Invite again later", t.cooling.length, `<div class="hint">You withdrew a request to them: LinkedIn blocks a new invitation for 3 weeks. They come back under "Referred in calls" on that date.</div>` + t.cooling.map(p => prow(p, `Referred by ${esc(p.introduced_by)} · withdrawn ${fmt(p.st.s.withdrawn.at)}`, `<span class="soon">from ${fmt(p.st.due)}</span>`)).join("")) : "") +
+      (t.cooling.length ? card("Invite again later", t.cooling.length, `<div class="hint">You withdrew a request to them. They come back under "Referred in calls" 6 months later, once your network has grown.</div>` + t.cooling.map(p => prow(p, `Referred by ${esc(p.introduced_by)} · withdrawn ${fmt(p.st.s.withdrawn.at)}`, `<span class="soon">from ${fmt(p.st.due)}</span>`)).join("")) : "") +
       card("Sync with LinkedIn", null, `<form id="sent-sync" class="addp"><div class="addp-hint"><b>Automatic:</b> just open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> or <a href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a> page in Safari and scroll to the bottom: MyApp syncs within seconds. Pasting the page here still works as a backup.</div>
         <textarea name="text" rows="3" placeholder="Paste the Sent invitations page"></textarea><div class="comp-btns"><span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (st.ov.sent_sync_at ? "Last sync " + fmtT(st.ov.sent_sync_at) : "Never synced")}</span><span class="grow"></span><button class="btn mini primary">Sync</button></div></form>${syncMissingHtml()}`) +
       card("Withdraw (3+ weeks)", st.m.P.filter(p => p.st.stage === "withdraw").length, st.m.P.filter(p => p.st.stage === "withdraw").map(p => prow(p, esc(p.st.info), `<button class="btn mini" data-act="withdrawn" data-pid="${esc(p.id)}">Withdrawn ✓</button>`)).join("") || empty("None.")) +
@@ -699,8 +733,7 @@ const Networking = (() => {
     const sortBy = COLS.find(c => c[0] === st.sortBy), dir = st.sortDir === "desc" ? -1 : 1;
     const list = TP.filter(p => (!grp || grp[2].includes(p.st.stage)) && (!q || (p.name + " " + p.firm + " " + p.title).toLowerCase().includes(q)))
       .sort(sortBy ? (a, b) => { const x = String(sortBy[2](a)), y = String(sortBy[2](b)); return (!x) - (!y) || dir * x.localeCompare(y); } : (a, b) => a.st.prio - b.st.prio || (b.st.lastContactAt || "").localeCompare(a.st.lastContactAt || ""));
-    let hist = []; try { hist = JSON.parse(localStorage.getItem("myapp.netq") || "[]"); } catch {}
-    return tabs() + (hist.length ? `<div class="qhist"><span class="muted small">Recent searches:</span>${hist.map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : "") +
+    return tabs() +
       `<div class="seg wrap"><button class="seg-b ${!grp ? "on" : ""}" data-stage="">All <span>${TP.length}</span></button>${GROUPS.map(g => `<button class="seg-b ${grp && grp[0] === g[0] ? "on" : ""}" data-stage="${g[0]}">${g[1]} <span>${TP.filter(p => g[2].includes(p.st.stage)).length}</span></button>`).join("")}</div>
       <table class="ftable"><thead><tr>${COLS.map(c => `<th class="sortable" data-sort="${c[0]}">${c[1]}${st.sortBy === c[0] ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
       list.map(p => `<tr data-person="${esc(p.id)}" class="click"><td class="b">${esc(p.name)}</td><td>${esc(p.firm || "")}</td><td><span class="stage-chip">${esc(p.st.label)}</span>${p.st.paused ? ' <span class="muted small">paused</span>' : ""}</td>
@@ -721,14 +754,32 @@ const Networking = (() => {
       </div></div>`;
   };
 
+  /* Stats: "This week" starts again at zero every Monday; "Since the start" keeps the totals (what you did, what MyApp did for you) */
   P.stats = () => {
-    const f = NetEngine.funnel(st.m, todayIso()), S = st.m.S;
+    const T = todayIso(), f = NetEngine.funnel(st.m, T, 60), wk = f.rows[f.rows.length - 1], S = st.m.S;
     const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
+    const START = "2026-11-16";                                         // the week you started networking with MyApp
+    const sum = k => f.rows.filter(r => r.week >= START).reduce((n, r) => n + r[k], 0);
+    const E = st.m.events, inWeek = e => (e.at || "") >= wk.week;
+    const sent = (pred) => E.filter(e => e.type === "message_sent" && !e.approx && pred(e)).length;
+    const notes = (st.notes || []).filter(n => n.status === "done"), aiDrafts = Object.values(st.ai || {});
+    const recaps = E.filter(e => e.kind === "recap"), sheets = E.filter(e => e.kind === "call_sheet");
+    const block = (title, x) => card(title, null, `<div class="kpis">${x.map(([l, v, sub]) => kpi(l, v, sub || "")).join("")}</div>`);
+    const week = block(`This week · from Monday ${fmt(wk.week)}`, [
+      ["Requests sent", wk.requests], ["Accepted", wk.accepted, pct(wk.accepted, wk.requests) + " of this week's requests"],
+      ["First messages", wk.first], ["Messages sent", sent(e => e.at >= wk.week)], ["Replies received", wk.replies],
+      ["Calls booked", wk.booked], ["Calls done", wk.calls]]);
+    const you = block(`Since the start (${fmt(START)}) · what you did`, [
+      ["Requests sent", sum("requests")], ["Accepted", sum("accepted"), pct(sum("accepted"), sum("requests"))], ["Messages sent", sent(e => e.at >= START)],
+      ["Replies received", sum("replies")], ["Calls done", sum("calls")], ["People tracked", trackedP().length]]);
+    const app = block("Since the start · what MyApp did for you", [
+      ["Messages drafted by Claude", aiDrafts.length], ["Call sheets", sheets.length], ["Call recaps", recaps.length],
+      ["Notes applied by Claude", notes.length], ["Profiles saved", Object.keys(st.profiles || {}).length]]);
     const rows = f.rows.filter(r => r.week >= "2026-11-23").reverse().map(r => `<tr><td class="b">${fmt(r.week)} – ${fmt(NetEngine.addDays(r.week, 6))}</td><td>${r.requests}</td><td>${r.accepted} <span class="muted">${pct(r.accepted, r.requests)}</span></td><td>${r.first}</td><td>${r.replies} <span class="muted">${pct(r.replies, r.first)}</span></td><td>${r.booked}</td><td>${r.calls}</td></tr>`).join("");
     const seg = Object.entries(f.seg).map(([k, [n, a]]) => kpi(`Acceptance · ${k}`, pct(a, n), `${a} of ${n} requests`)).join("");
-    return `<div class="page-intro">Where people drop off, week by week, since the week of 23 November (newest first).</div>` +
-      card("Weekly funnel", null, `<table class="ftable"><thead><tr><th>Week</th><th>Requests</th><th title="Share of that week's requests accepted so far">Accepted so far</th><th>First messages</th><th>Replies</th><th>Calls booked</th><th>Calls done</th></tr></thead><tbody>${rows}</tbody></table>`) +
-      `<div class="kpis three">${seg}</div><div class="hint">Senior / junior is recorded for every request you add from now on.</div>`;
+    return `<div class="page-intro">This week starts again at zero every Monday. The totals since the start stay.</div>` + week + you + app +
+      card("Week by week", null, `<table class="ftable"><thead><tr><th>Week</th><th>Requests</th><th title="Share of that week's requests accepted so far">Accepted so far</th><th>First messages</th><th>Replies</th><th>Calls booked</th><th>Calls done</th></tr></thead><tbody>${rows}</tbody></table>`) +
+      `<div class="kpis three">${seg}</div>`;
   };
 
   P.settings = () => { const S = st.m.S; return `<div class="page-intro">Your limits and what you share with people. Saved in your private repo.</div>` +
@@ -826,13 +877,17 @@ const Networking = (() => {
     return `<div class="psec">LinkedIn conversation <span class="psrc">seen ${esc(fmtT(t.at))}</span></div>
       <details class="tl-doc"><summary>Show the conversation${t.thread ? ` · <a href="${esc(t.thread)}" target="_blank" rel="noopener">open on LinkedIn ↗</a>` : ""}</summary><div class="tl-t" style="white-space:pre-wrap">${esc(t.text.slice(-6000))}</div></details>`;
   }
+  // "call du 30/11/2026, 16 h 30 (Paris, heure à confirmer) · tutoiement · français · environ 27 min" → "Call 30/11/2026, 16:30" + "27 min"
+  const recapWhen = (sub, r) => { const d = sub.match(/(\d{2}\/\d{2}\/\d{4})/), t = d && sub.slice(d.index + 10).match(/(?<!\d)(\d{1,2})\s*(?:h\s*(\d{2})?|:(\d{2}))(?!\d)/);
+    return d ? `Call ${d[1]}${t ? `, ${t[1].padStart(2, "0")}:${t[2] || t[3] || "00"}` : ""}` : "Call " + fmt(r.at); };
+  const recapMin = sub => { const m = sub.match(/(\d+(?:\s*[-–]\s*\d+)?)\s*min/); return m ? m[1].replace(/\s/g, "") + " min" : ""; };
   function recapSection(p) {
     const rs = recapsOf(p);
     if (!rs.length) return p.st.s.callDone ? `<div class="psec" id="p-recaps">Call recaps</div><div class="pb-empty">No recap yet for the call of ${fmt(p.st.s.callDone.at)}. Record your next call with <b>● Record call</b>, or add one with Note → "This is a call recap".</div>` : "";
     return `<div class="psec" id="p-recaps">Call recaps <span class="psrc">${rs.length}</span></div>` + rs.map((r, i) => {
       const keys = recapKeys(r.text).slice(0, 5), sub = (r.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "");
       return `<div class="rc-card">
-        <div class="rc-top"><b>${esc(sub.split("·").slice(1, 2).join("").trim() || fmt(r.at))}</b><span class="muted small">${esc(sub.split("·").slice(2).join(" · ").trim())}</span></div>
+        <div class="rc-top"><b>${esc(recapWhen(sub, r))}</b><span class="muted small">${esc(recapMin(sub))}</span></div>
         <div class="rc-row">${keys.length ? `<div class="rc-keybox"><div class="rc-keyt">Key points</div><ul class="rc-keys">${keys.map(k => `<li>${esc(short(k))}</li>`).join("")}</ul></div>` : `<div class="grow"></div>`}
         ${r.file ? `<button class="rc-doc" data-pdfprev="${esc(r.file)}" title="Open the recap"><span class="rc-doc-ico">📄</span><span>Call recap</span><span class="muted small">${esc(fmt(r.at))}</span></button>`
           : `<details><summary>Read the recap</summary><div class="rc-full">${recapHtml(r.text)}</div></details>`}</div></div>`;
@@ -983,7 +1038,15 @@ const Networking = (() => {
         ${loc ? `<div class="pb-m">${esc(loc)}</div>` : ""}
         ${rest.length ? `<div class="pb-d">${rest.map(esc).join("<br>")}</div>` : ""}</div>`;
     };
-    const sec = (key, label, kind) => (S[key] || []).length ? `<div class="psec">${label}</div><div class="pb-list">${S[key].map(e => entry(e, kind)).join("")}</div>` : "";
+    // junk lines from the page ("+5", "…see more") are dropped; the current entries show, the rest opens with the arrow
+    const junk = e => !e || !e[0] || /^\+?\d+$/.test(String(e[0]).trim()) || String(e[0]).trim().length < 3 || /^(…|\.\.\.)?\s*(see more|voir plus|show all|afficher tout)/i.test(e[0]);
+    const sec = (key, label, kind) => {
+      const all = (S[key] || []).filter(e => !junk(e)); if (!all.length) return "";
+      const isNow = e => { const di = e.findIndex((l, i) => i > 0 && isD(l)); return di > 0 && /present|aujourd/i.test(e[di]); };
+      const head = kind === "job" ? (all.filter(isNow).length ? all.filter(isNow) : all.slice(0, 1)) : all.slice(0, 1), rest = all.filter(e => !head.includes(e));
+      return `<div class="psec">${label}</div><div class="pb-list">${head.map(e => entry(e, kind)).join("")}</div>` +
+        (rest.length ? `<details class="pmore"><summary>▸ ${rest.length} more</summary><div class="pb-list">${rest.map(e => entry(e, kind)).join("")}</div></details>` : "");
+    };
     const chipSec = (key, label, pair) => {
       const items = (S[key] || []).flat();
       const out = pair ? items.reduce((a, l, i) => (/proficiency|bilingu|natif|native|professionnel|élémentaire|elementary|limited|courant/i.test(l) && a.length ? (a[a.length - 1] += ` · ${l}`) : a.push(l), a), []) : items;
@@ -1007,15 +1070,15 @@ const Networking = (() => {
   }
   /* ---- contact card helpers */
   function contactStrip(p) {
-    const ph = intl(p.phone), best = p.st.bestChannel, star = c => best === c ? ' <span class="pbest" title="The channel this person answers on most">★ preferred</span>' : "";
+    const ph = intl(p.phone), best = p.st.bestChannel, star = c => best === c ? '<span class="pbest-in" title="The channel this person answers on most">★ preferred</span>' : "";
     // WhatsApp only for mobile numbers (a French 01–05/09 number is a landline)
     const mobile = ph && !/^\+33[1-59]/.test(ph);
     const fromMsg = v => { const a = suggs().find(x => x.pid === p.id && x.value === v); return a ? ` <button class="pmini" data-sugg-no="${esc(a.id)}" title="Taken from their message of ${esc(fmtT(a.at))}. Wrong? Remove it">✕</button>` : ""; };
     const items = [
-      p.phone ? `<a class="pc" href="tel:${esc(ph)}">📞 <b>${esc(p.phone)}</b></a>${fromMsg(p.phone)}${star("sms") || star("imessage")}` : `<span class="pc muted">📞 no number</span>`,
-      mobile ? `<a class="pc" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}">💬 WhatsApp</a>${star("whatsapp")}` : "",
-      p.email ? `<a class="pc" href="mailto:${esc(p.email)}">✉️ ${esc(p.email)}</a>${fromMsg(p.email)}${star("email")}` : "",
-      `<a class="pc" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">in LinkedIn ↗</a>${star("linkedin")}`];
+      p.phone ? `<a class="pc ${star("sms") || star("imessage") ? "best" : ""}" href="tel:${esc(ph)}">📞 <b>${esc(p.phone)}</b>${star("sms") || star("imessage")}</a>${fromMsg(p.phone)}` : `<span class="pc muted">📞 no number</span>`,
+      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}">💬 WhatsApp${star("whatsapp")}</a>` : "",
+      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}">✉️ ${esc(p.email)}${star("email")}</a>${fromMsg(p.email)}` : "",
+      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">in LinkedIn ↗${star("linkedin")}</a>`];
     return `<div class="pcontact">${items.filter(Boolean).join("")}</div>`;
   }
   // one main button, depending on where you are with this person
@@ -1040,9 +1103,9 @@ const Networking = (() => {
     if (!msgs.length) return "";
     const th = (st.threads || {})[p.id];
     const bub = e => `<div class="bub ${e.type === "message_sent" ? "me" : "them"}"><div class="bub-meta">${chan(e.channel)} ${esc(fmtT(e.at))}</div>${e.text ? `<div class="bub-t">${esc(e.text)}</div>` : `<div class="bub-t muted">${e.digest ? "LinkedIn notice: open the conversation once to load the text" : "(no text)"}</div>`}</div>`;
-    const older = msgs.slice(0, -10), last = msgs.slice(-10);
+    const older = msgs.slice(0, -3), last = msgs.slice(-3);
     return `<div class="psec">Conversation <span class="psrc">${msgs.length} messages</span>${th && th.thread ? ` <a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">open on LinkedIn ↗</a>` : ""}</div>
-      <div class="chat">${older.length ? `<details class="chat-older"><summary>${older.length} older messages</summary>${older.map(bub).join("")}</details>` : ""}${last.map(bub).join("")}</div>`;
+      <div class="chat">${older.length ? `<details class="chat-older"><summary>${older.length} earlier message${older.length > 1 ? "s" : ""}</summary>${older.map(bub).join("")}</details>` : ""}${last.map(bub).join("")}</div>`;
   }
   // call recap PDF in a preview over MyApp (✕ or Esc to close)
   async function previewPdf(name) {
@@ -1076,16 +1139,8 @@ const Networking = (() => {
     const known = [p.how_known ? `<div class="nk"><b>How you know them</b> ${esc(p.how_known)}</div>` : "",
       p.wait_until && p.wait_until > todayIso() ? `<div class="nk"><b>⏸ Wait until</b> ${esc(fmt(p.wait_until))}</div>` : "",
       ...(p.context || []).map(c => `<div class="nk">• ${esc(c)}</div>`)].filter(Boolean).join("");
-    const list = notesOf(p).slice(0, 5).map(n => {
-      const r = n.result || {}, ch = Object.keys(r.patch || {}).filter(k => k !== "context").map(k => `${FLBL[k] || k} → ${esc(r.patch[k] || "–")}`);
-      const st_ = n.status === "pending" ? `<span class="nst wait">Claude is reading it…</span>` : n.status === "failed" ? `<span class="nst bad">Not read</span>` : `<span class="nst ok">Done</span>`;
-      return `<div class="nitem"><div class="ntext">${n.on_draft ? "💬 " : ""}${esc(n.text)} <span class="muted small">· ${esc(fmtT(n.at))}</span> ${st_}</div>
-        ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}${ch.length ? ` <span class="muted small">(${ch.join(" · ")})</span>` : ""}${r.draft_key ? ` <span class="muted small">· message rewritten</span>` : ""}
-          ${r.question ? `<div class="nq">❓ ${esc(r.question)}</div>` : ""}
-          ${Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length ? ` <button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}</div>` : ""}
-        ${n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "")}</div>` : ""}</div>`;
-    }).join("");
-    return `<div class="pnotes"><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
+    const list = notesOf(p).slice(0, 5).map(n => noteRow(n, false)).join("");
+    return `<div class="pnotes"><div class="ai-head"><span class="ai-badge">✨ Claude · AI</span><span class="muted small">Tell Claude anything: it updates this card and the waiting message</span></div><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
       ${known ? `<div class="nknown">${known}</div>` : ""}${list ? `<div class="nlist">${list}</div>` : ""}</div>`;
   }
   function noteContext(p, kind, text) {
@@ -1110,35 +1165,37 @@ const Networking = (() => {
     st.notes = [...(st.notes || []), n];
     if (draftText != null) { st.open = null; st.cardWrite = null; }          // a comment on a message: the message closes
     render(); if ($("person") && !$("person-wrap").hidden && $("person").dataset.pid === pid) openPerson(pid);
-    toast("Request for a change sent ✓ · you'll see the result in Claude's changes (Today)", true);
+    toast("Request for a change sent ✓ · the result shows in ✨ Claude's changes", true);
     try { await GH.updateJson(NOTES, d => ({ notes: [...((d || {}).notes || []), n] }), "Note for Claude: " + p.name); }
     catch (e) { st.notes = st.notes.filter(x => x.id !== n.id); openPerson(pid); toast("Not saved: " + e.message, false); }
   }
   /* "Claude's changes" on Today: every note you sent, what Claude did with it, before → after, Undo and ✓ Seen.
      Seen lines leave the box; pending, failed and "needs your answer" lines stay until you tick them. */
+  // one note: what you wrote, its status, Claude's one-line summary; the details (before → after) and Undo open with the arrow
+  function noteRow(n, withName) {
+    const r = n.result || {}, q = n.status === "done" && r.question;
+    const badge = n.status === "pending" ? `<span class="nst wait">Claude is reading it…</span>` : n.status === "failed" ? `<span class="nst bad">Failed</span>`
+      : q ? `<span class="nst ask">Needs your answer</span>` : `<span class="nst ok">Done</span>`;
+    const show = (k, v) => Array.isArray(v) ? (v.length ? v.join(" · ") : "–") : k === "form_pref" ? ({ en: "English", tu: "tu", vous: "vous" }[v] || "–") : (v || "–");
+    const fields = Object.keys(r.patch || {}).map(k => `<tr><td class="ch-k">${esc(k === "context" ? "Facts to remember" : FLBL[k] || k)}</td><td class="ch-b">${esc(show(k, (r.before || {})[k]))}</td><td class="ch-a">${esc(show(k, r.patch[k]))}</td></tr>`).join("");
+    const msg = r.draft_text ? `<div class="ch-msg"><div><span class="muted small">Message before</span><div class="ch-t">${esc(((n.context || {}).draft || {}).text || "(template)")}</div></div>
+      <div><span class="muted small">Message after</span><div class="ch-t">${esc(r.draft_text)}</div></div></div>` : "";
+    const hid = (r.hidden_labels || []).length ? `<div class="muted small">Removed from the history: ${r.hidden_labels.map(esc).join(" · ")}</div>` : "";
+    const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length);
+    const proof = fields || msg || hid ? `<details class="ch-proof"><summary>Show before → after</summary>${fields ? `<table class="ch-tab"><tr><th></th><th>Before</th><th>After</th></tr>${fields}</table>` : ""}${hid}${msg}
+      ${canUndo ? `<div class="ch-undo"><button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo these changes</button></div>` : ""}</details>` : "";
+    return `<div class="ch-row"><div class="ch-main"><div>${withName ? `<b class="click" data-person="${esc(n.person)}">${esc(n.name || (person(n.person) || {}).name || n.person)}</b> ` : ""}${badge} <span class="muted small">· ${esc(fmtT(n.at))}</span></div>
+        <div class="ch-note">${n.on_draft ? "💬 " : "📝 "}${esc(n.text)}</div>
+        ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}</div>` : n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "Claude could not read this note.")}</div>` : ""}
+        ${q ? `<div class="nq">❓ ${esc(q)} <span class="muted small">(answer with a new note)</span></div>` : ""}${proof}</div>
+      ${withName && n.status !== "pending" && !n.seen ? `<div class="ch-side"><button class="btn mini" data-noteseen="${esc(n.id)}">✓ Seen</button></div>` : ""}</div>`;
+  }
   function changesCard() {
     const list = (st.notes || []).filter(n => !n.seen && n.status !== "undone").slice().sort((a, b) => b.at.localeCompare(a.at));
     if (!list.length) return "";
-    const row = n => {
-      const r = n.result || {}, q = n.status === "done" && r.question;
-      const badge = n.status === "pending" ? `<span class="nst wait">Claude is reading it…</span>` : n.status === "failed" ? `<span class="nst bad">Failed</span>`
-        : q ? `<span class="nst ask">Needs your answer</span>` : `<span class="nst ok">Done</span>`;
-      const fields = Object.keys(r.patch || {}).map(k => {
-        const b = (r.before || {})[k], a = r.patch[k], show = v => Array.isArray(v) ? (v.length ? v.join(" · ") : "–") : k === "form_pref" ? ({ en: "English", tu: "tu", vous: "vous" }[v] || "–") : (v || "–");
-        return `<tr><td class="ch-k">${esc(k === "context" ? "Facts to remember" : FLBL[k] || k)}</td><td class="ch-b">${esc(show(b))}</td><td class="ch-a">${esc(show(a))}</td></tr>`;
-      }).join("");
-      const msg = r.draft_text ? `<div class="ch-msg"><div><span class="muted small">Message before</span><div class="ch-t">${esc(((n.context || {}).draft || {}).text || "(template)")}</div></div>
-        <div><span class="muted small">Message after</span><div class="ch-t">${esc(r.draft_text)}</div></div></div>` : "";
-      const proof = fields || msg ? `<details class="ch-proof"><summary>Show before → after</summary>${fields ? `<table class="ch-tab"><tr><th></th><th>Before</th><th>After</th></tr>${fields}</table>` : ""}${msg}</details>` : "";
-      const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length);
-      const hid = (r.hidden_labels || []).length ? `<div class="muted small" style="margin-top:4px">Removed from the history: ${r.hidden_labels.map(esc).join(" · ")}</div>` : "";
-      return `<div class="ch-row"><div class="ch-main"><div><b class="click" data-person="${esc(n.person)}">${esc(n.name || (person(n.person) || {}).name || n.person)}</b> ${badge} <span class="muted small">· ${esc(fmtT(n.at))}</span></div>
-          <div class="ch-note">${n.on_draft ? "💬 " : "📝 "}${esc(n.text)}</div>
-          ${n.status === "done" ? `<div class="nres">✨ ${esc(r.summary || "")}</div>` : n.status === "failed" ? `<div class="nres bad">${esc(r.summary || "Claude could not read this note.")}</div>` : ""}
-          ${hid}${q ? `<div class="nq">❓ ${esc(q)} <span class="muted small">(answer with a new note on the card)</span></div>` : ""}${proof}</div>
-        <div class="ch-side">${canUndo ? `<button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo</button>` : ""}${n.status !== "pending" ? `<button class="btn mini" data-noteseen="${esc(n.id)}">✓ Seen</button>` : ""}</div></div>`;
-    };
-    return card("Claude's changes", list.length, `<div class="hint">What Claude did with your notes and comments. Tick ✓ Seen once checked.</div>` + list.map(row).join(""));
+    const seen = (st.notes || []).filter(n => n.seen && n.status !== "undone").length;
+    return `<div class="page-intro"><span class="ai-badge">✨ Claude · AI</span> What Claude did with your notes and comments. Tick ✓ Seen once checked${seen ? ` (${seen} already checked)` : ""}.</div>` +
+      card("To check", list.length, list.map(n => noteRow(n, true)).join(""));
   }
   function seenNote(nid) {
     st.notes = (st.notes || []).map(x => x.id === nid ? { ...x, seen: true } : x); render();
@@ -1214,7 +1271,7 @@ const Networking = (() => {
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${convSection(p)}
       ${recapSection(p)}
-      <details class="pfold"><summary class="psec">Profile</summary>${profileView(p)}</details>
+      <div class="pprofile">${profileView(p)}</div>
       <details class="pfold"><summary class="psec">History <span class="psrc">${p.evs.length}</span></summary><div class="timeline">${tl || empty("Nothing yet.")}</div>
       ${(p.notes || []).length ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}</details>
       <details class="pdetails"><summary>✎ Edit details</summary><div class="pform">${field("firm", "Firm")}${field("title", "Title")}${field("linkedin", "LinkedIn URL", "https://www.linkedin.com/in/…")}${field("email", "E-mail")}${field("phone", "Phone")}${field("alumni", "Shared school")}
@@ -1342,7 +1399,7 @@ const Networking = (() => {
     const so = t.closest("[data-sort]"); if (so) { st.sortDir = st.sortBy === so.dataset.sort && st.sortDir !== "desc" ? "desc" : "asc"; st.sortBy = so.dataset.sort; return render(); }
     const pr = t.closest("[data-prompt]"); if (pr) { st.promptSel = pr.dataset.prompt; return render(); }
     const rs = t.closest("[data-restore]"); if (rs) { const cur = st.prompts.prompts.find(p => p.id === st.promptSel); $("prompt-text").value = cur.versions[+rs.dataset.restore].text; return toast("Loaded. Press Save to make it the current version.", true); }
-    const tb = t.closest("[data-tour]"); if (tb) return tb.dataset.tour === "start" ? tourStart() : tourStop("Tour stopped.");
+    const tb = t.closest("[data-tour]"); if (tb) return tb.dataset.tour === "start" ? tourStart() : tb.dataset.tour === "next" ? tourNext() : tourStop("Tour stopped.");
     const qh = t.closest("[data-q]"); if (qh) { st.q = qh.dataset.q; $("net-search").value = st.q; return render(); }
     const ac = t.closest("[data-advcat]"); if (ac) { st.advCat = ac.dataset.advcat; return render(); }
     const ir = t.closest("[data-ivrole]"); if (ir) { st.ivRole = ir.dataset.ivrole; return render(); }
@@ -1470,6 +1527,7 @@ const Networking = (() => {
                 requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length, others: otherMsgs().length,
                 cold: t.first.length + t.followups.length + t.keepWarm.length,
                 calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length + NetEngine.proposals(st.m, todayIso(), st.ov.proposals_done).length,
+                claude: (st.notes || []).filter(n => !n.seen && n.status !== "undone" && n.status !== "pending").length,
                 retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
     Object.entries(n).forEach(([k, v]) => { const el = $("nb-" + k); if (el) el.textContent = v || ""; });
     const nr = $("nav-retrieve"); if (nr && st.profiles) nr.hidden = !n.retrieve;   // temporary tab: gone once every profile is filled
@@ -1510,7 +1568,7 @@ const Networking = (() => {
     $("net-title").textContent = label;
     const li = st.base.linkedin_import;
     $("net-fresh").innerHTML = freshness();
-    $("net-search").hidden = page !== "network";
+    $("net-searchbar").hidden = page !== "network";
     const y = window.scrollY;
     try { $("net-body").innerHTML = (page === "retrieve" || st.capOn ? captureBar() : "") + (P[page] || P.today)(); }
     catch (e) { console.error(e); $("net-body").innerHTML = `<div class="empty error">This page hit a bug: ${esc(e.message)}. The other pages still work. Send me a screenshot.</div>`; }
@@ -1525,9 +1583,18 @@ const Networking = (() => {
   let bound = false;
   function bind() {
     $("net-search").addEventListener("input", e => { st.q = e.target.value; render(); });
+    // recent searches open inside the search box when you click in it (this browser only)
+    const qhist = () => { try { return JSON.parse(localStorage.getItem("myapp.netq") || "[]"); } catch { return []; } };
+    const drop = () => { const d = $("net-qdrop"), h = qhist(), show = document.activeElement === $("net-search") && !$("net-search").value && h.length;
+      d.hidden = !show; if (show) d.innerHTML = `<div class="sb-t">Recent searches</div>` + h.map(q => `<button class="chip" data-qh="${esc(q)}">${esc(q)}</button>`).join(""); };
+    $("net-search").addEventListener("focus", drop);
+    $("net-search").addEventListener("input", drop);
+    $("net-search").addEventListener("blur", () => setTimeout(() => { $("net-qdrop").hidden = true; }, 150));
+    $("net-qdrop").addEventListener("mousedown", e => { const b = e.target.closest("[data-qh]"); if (!b) return; e.preventDefault();
+      st.q = b.dataset.qh; $("net-search").value = st.q; $("net-qdrop").hidden = true; render(); });
     $("net-search").addEventListener("change", e => {                // remember searches (this browser only)
       const q = e.target.value.trim(); if (q.length < 2) return;
-      try { const h = JSON.parse(localStorage.getItem("myapp.netq") || "[]").filter(x => x !== q); h.unshift(q); localStorage.setItem("myapp.netq", JSON.stringify(h.slice(0, 8))); } catch {}
+      try { const h = qhist().filter(x => x !== q); h.unshift(q); localStorage.setItem("myapp.netq", JSON.stringify(h.slice(0, 8))); } catch {}
     });
     $("net-body").addEventListener("click", onClick);
     $("net-body").addEventListener("change", onChange);

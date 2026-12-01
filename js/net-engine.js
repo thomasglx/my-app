@@ -252,9 +252,9 @@ const NetEngine = (() => {
       if (age >= S.withdrawDays) return set("withdraw", "Not accepted: withdraw?", today, 20, `Sent ${sd(s.req.at)} · ${age} days`);
       return set("pending", "Waiting for acceptance", null, 30, `Sent ${sd(s.req.at)} · day ${age}`);
     }
-    // LinkedIn blocks a new invitation for 3 weeks after you withdraw one
+    // invite again 6 months after a withdrawn request: time to grow your network first (LinkedIn itself blocks 3 weeks)
     if (s.withdrawn) {
-      const again = addDays(day(s.withdrawn.at), 21);
+      const again = addDays(day(s.withdrawn.at), 182);
       if (today < again) return set("withdrawn", "Withdrawn · invite again " + sd(again), again, 60, `LinkedIn lets you invite again from ${sd(again)}`);
       if (p.introduced_by) return set("to_contact", "Referred: send a new request", null, 3, "Your earlier request was withdrawn; you can invite again");
       return set("withdrawn", "Withdrawn", again, 60, "Can be invited again");
@@ -564,7 +564,8 @@ const NetEngine = (() => {
       if (p && ["pending", "withdraw"].includes(p.st.stage)) return;
       if (p && p.st.s.req && !p.st.s.withdrawn) return;
       const id = p ? p.id : "p-" + keyOf(x.name).replace(/\s+/g, "-");
-      if (!p) people.push({ id, name: x.name, title: x.headline, firm: "", lang: "FR", seniority: "", origin: "app", notes: [] });
+      const fm = !p && (model.firms || []).find(f => f.firm && (firmMatch(f.firm, x.headline) || new RegExp("(^|[^a-z0-9])" + norm(f.firm).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)").test(norm(x.headline))));
+      if (!p) people.push({ id, name: x.name, title: x.headline, firm: fm ? fm.firm : "", lang: "FR", seniority: isStudent(x.headline) ? "student" : "", origin: "app", notes: [] });
       events.push({ id: uid(), person: id, type: "request_sent", at, approx: true, source: "sync", channel: "linkedin" });
     });
     return { list, events, people };

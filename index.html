@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=202612011452">
+  <link rel="stylesheet" href="css/app.css?v=202612012007">
 </head>
 <body>
   <div id="app">
@@ -31,6 +31,7 @@
           <a href="#networking/requests" data-page="requests">Requests<span class="nav-badge" id="nb-requests"></span></a>
           <a href="#networking/calls" data-page="calls">Calls<span class="nav-badge" id="nb-calls"></span></a>
           <a href="#networking/network" data-page="network">People</a>
+          <a href="#networking/claude" data-page="claude">✨ Claude's changes<span class="nav-badge ai" id="nb-claude"></span></a>
           <button class="nav-more-t" id="nav-more-t" type="button"><span>More</span><span class="nav-caret" id="nav-more-c">▸</span></button>
           <div class="nav-more" id="nav-more" hidden>
             <a href="#networking/interview" data-page="interview">Interview questions</a>
@@ -66,8 +67,9 @@
       <section id="networking" hidden>
         <header class="page-head">
           <div><h1 id="net-title">Today</h1><div class="freshness" id="net-fresh"></div></div>
-          <div class="head-right"><input id="net-search" type="search" placeholder="Search people…"></div>
         </header>
+        <div id="net-searchbar" class="searchbar" hidden><span class="sb-ico">🔍</span><input id="net-search" type="search" placeholder="Search a name, a firm or a role…" autocomplete="off">
+          <div id="net-qdrop" class="sb-drop" hidden></div></div>
         <div id="net-body"></div>
       </section>
 
@@ -115,10 +117,10 @@
     </form>
   </dialog>
 
-  <script src="js/github.js?v=202612011452"></script>
-  <script src="js/offers.js?v=202612011452"></script>
-  <script src="js/net-engine.js?v=202612011452"></script>
-  <script src="js/networking.js?v=202612011452"></script>
-  <script src="js/app.js?v=202612011452"></script>
+  <script src="js/github.js?v=202612012007"></script>
+  <script src="js/offers.js?v=202612012007"></script>
+  <script src="js/net-engine.js?v=202612012007"></script>
+  <script src="js/networking.js?v=202612012007"></script>
+  <script src="js/app.js?v=202612012007"></script>
 </body>
 </html>

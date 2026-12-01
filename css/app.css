@@ -681,3 +681,33 @@ dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 .ch-a { color: #1e6b34; }
 .ch-msg { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 .ch-t { white-space: pre-wrap; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 3px; background: var(--bg); font-size: 12px; max-height: 260px; overflow: auto; }
+
+/* contact card: preferred channel inside its bubble, Claude AI box, profile "more" arrows */
+.pcontact .pc.best { border-color: var(--gold, #a07c32); }
+.pbest-in { font-size: 11px; color: #a07c32; margin-left: 6px; font-weight: 600; }
+.ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ai-badge { white-space: nowrap; font-size: 11px; font-weight: 700; letter-spacing: .02em; color: #fff; background: linear-gradient(90deg, #c96442, #9b5de5); padding: 2px 9px; border-radius: 999px; }
+.pnotes { border: 1px solid #e9d8cf; background: #fdf8f5; border-radius: 12px; padding: 10px 12px; }
+.pmore > summary { cursor: pointer; list-style: none; font-size: 12px; color: #888; margin: 2px 0 6px; }
+.pmore > summary::-webkit-details-marker { display: none; }
+.pmore[open] > summary { color: #555; }
+.ch-undo { margin-top: 8px; }
+
+/* People: big search box on the left, recent searches inside it */
+.searchbar { position: relative; display: flex; align-items: center; max-width: 640px; margin: 0 0 14px; }
+.searchbar .sb-ico { position: absolute; left: 14px; font-size: 14px; opacity: .55; pointer-events: none; }
+.searchbar input { -webkit-appearance: none; appearance: none; width: 100%; height: 46px; padding: 10px 14px 10px 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel, #fff); color: var(--fg); font: inherit; font-size: 15px; }
+.searchbar input:focus { outline: none; border-color: var(--gold, #a07c32); }
+.searchbar:has(.sb-drop:not([hidden])) input { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.sb-drop { position: absolute; top: 46px; left: 0; right: 0; z-index: 20; background: var(--panel, #fff); border: 1px solid var(--gold, #a07c32); border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; padding: 8px 12px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; box-shadow: 0 8px 20px rgba(0,0,0,.06); }
+.sb-drop[hidden] { display: none; }
+.sb-t { width: 100%; font-size: 11px; color: #888; }
+
+.tour-btns { display: flex; gap: 6px; }
+.tour-log { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; font-size: 13px; }
+.tour-log .tl-row { padding: 3px 0; }
+.tour-log .tl-row.ok { color: #1e6b34; }
+.tour-log .tl-row.fail { color: #b3261e; }
+
+.nav-badge.ai { background: linear-gradient(90deg, #c96442, #9b5de5); color: #fff; }
+.page-intro .ai-badge { margin-right: 6px; }

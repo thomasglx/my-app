@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 47
+VERSION = 48
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1208,11 +1208,17 @@ def offer_text(offer):
     return "", ""
 
 
+def cached(system):
+    """The system prompt, marked for prompt caching: when the same long prompt is sent again within 5 minutes
+       (fit check batches, several notes), the repeated part costs about a tenth."""
+    return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+
+
 def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choice=None, model=None):
     """One answer from Claude. With web search, Claude may pause mid-way (pause_turn): send its partial answer back so it finishes."""
     messages = list(messages); usage = {"input_tokens": 0, "output_tokens": 0}
     for _ in range(4):
-        payload = {"model": model or CL_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
+        payload = {"model": model or CL_MODEL, "max_tokens": max_tokens, "system": cached(system), "messages": messages}
         if tools: payload["tools"] = tools
         if tool_choice: payload["tool_choice"] = tool_choice
         req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(payload).encode())
@@ -1341,14 +1347,15 @@ def process_cl_requests(state):
             user["change_requested_by_thomas"] = rq["note"]
         try:
             # 1) research (web search), once per offer: kept 14 days, reused by retries and redos (no new search cost)
-            cache = state.setdefault("cl_facts", {}).get(oid) or {}
+            fkey = "firm:" + re.sub(r"[^a-z0-9]+", "", str(offer.get("company") or oid).lower())
+            cache = state.setdefault("cl_facts", {}).get(fkey) or state["cl_facts"].get(oid) or {}
             facts, usage = cache.get("facts", ""), {}
-            if not cache or cache.get("at", "") < iso(datetime.now(timezone.utc) - timedelta(days=14)):
+            if not rq.get("note") and (not cache or cache.get("at", "") < iso(datetime.now(timezone.utc) - timedelta(days=30))):
                 try:
                     q = {"firm": offer.get("company"), "role": offer.get("title"), "location": offer.get("location"), "offer_excerpt": text[:3000]}
                     facts, usage, _ = anthropic_msg(key, CL_RESEARCH, [{"role": "user", "content": json.dumps(q, ensure_ascii=False)}],
                                                     max_tokens=1500, tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
-                    state["cl_facts"][oid] = {"facts": facts, "at": now()}
+                    state["cl_facts"][fkey] = {"facts": facts, "at": now()}
                 except Exception as e:
                     log("cover letter research skipped:", repr(e)[:200])
             if facts.strip(): user["firm_facts_from_web_search"] = facts.strip()[:4000]
@@ -1418,16 +1425,38 @@ def fetch_cover_letters(state):
 
 # ------------------------------------------------------------------ Fit check: only offers that match your Internship target stay in MyOffers
 FIT_MODEL = "claude-haiku-5-5"
-FIT_SYSTEM = """You check ONE job offer for Thomas Galoux against his internship target below. Part A decides; Part B is only for
+FIT_SYSTEM = """You check job offers for Thomas Galoux against his internship target below. Part A decides; Part B is only for
 ranking: ignore it. Read the offer's full text (the actual tasks decide, not the title). Today is {today}.
 - keep: the offer fits Part A.
 - doubt: it probably fits but something is unclear or borderline (Part A: "when in doubt, apply and flag the doubt").
 - reject: it clearly fails Part A: contract or dates (A1), location or language (A2), an excluded role (A4), or tasks (A5).
-Answer EXACTLY these two lines, nothing else:
+The offers are numbered (### OFFER 1, ### OFFER 2…). For EACH offer answer EXACTLY these lines, nothing else:
+OFFER n
 VERDICT: keep | doubt | reject
 REASON: one short line in English. For reject and doubt, the precise reason ("Starts January 2027", "Compliance role", "Fluent German
 required", "10-week summer internship"). For keep, the role in a few words."""
 FIT_PER_RUN = 20
+FIT_BATCH = 10
+# Free pre-filter: titles that are clearly not finance roles, places clearly outside your markets (no API call, reason shown)
+FIT_SKIP_TITLE = re.compile(r"microbiolog|laborato|\bR&D\b|recherche et d[ée]veloppement|contr[ôo]l(eur|e) de gestion|\bFP&A\b|[ée]v[ée]nementiel|"
+                            r"marketing|communication|ressources humaines|\bRH\b|\bHR\b|recrut|juriste|\blegal\b|d[ée]veloppeur|developer|"
+                            r"software engineer|data engineer|qualit[ée]|HACCP|logisti|supply chain|\bachats?\b|procurement|commercial terrain|"
+                            r"vendeu|t[ée]l[ée]conseil|accueil|BAC\s*\+\s*2", re.I)
+FIT_SKIP_PLACE = re.compile(r"amsterdam|rotterdam|dublin|sydney|melbourne|singapore|hong kong|tokyo|new york|chicago|colorado|"
+                            r"toronto|montr[ée]al|dubai|madrid|milan|frankfurt|munich|warsaw|lisbon|\bUSA?\b|united states|australia|canada", re.I)
+
+
+def fit_parse_many(out, n):
+    """Verdicts of a batch, by offer number. Missing numbers are simply not answered (tried again next minute)."""
+    res = {}
+    for blk in re.split(r"(?im)^\W*OFFER\s+(?=\d+)", out)[1:]:
+        m = re.match(r"(\d+)", blk)
+        if not m: continue
+        try:
+            res[int(m.group(1))] = fit_parse(blk)
+        except ValueError:
+            pass
+    return {i: v for i, v in res.items() if 1 <= i <= n}
 
 
 def fit_parse(out):
@@ -1476,8 +1505,14 @@ def fit_check(state):
     if not target: return "no Internship target prompt"
     system = FIT_SYSTEM.replace("{today}", datetime.now().strftime("%d %B %Y")) + "\n\n## His internship target\n" + target
     checked = changed = 0
+    batch = []
     for o in todo[:FIT_PER_RUN]:
         oid = o["offer_id"]
+        skip = FIT_SKIP_TITLE.search(o.get("title") or "") or (not o.get("market") or o.get("market") == "?") and FIT_SKIP_PLACE.search(o.get("location") or "")
+        if skip:                                   # clearly not for you: decided for free, no API call
+            V[oid] = {"verdict": "reject", "reason": ("Not a target role" if FIT_SKIP_TITLE.search(o.get("title") or "") else "Outside your markets")
+                      + f" ({skip.group(0).strip()})", "at": nowi, "company": o.get("company"), "title": o.get("title"), "free": True}
+            changed += 1; continue
         needs_fetch = not ({f"{oid}.json"} & files or any(f"li-{i}.json" in files for i in li_ids(o))) and \
             any(u and "linkedin.com" not in u for u in [o.get("apply_url")] + list(o.get("source_urls") or []))
         if needs_fetch and not is_new(o):
@@ -1510,20 +1545,27 @@ def fit_check(state):
                    "reason": "Open it once on LinkedIn to have it checked" if is_li else f"Its page couldn't be read ({why or 'unknown'})"}
             if (V.get(oid) or {}).get("verdict") != "pending" or (V.get(oid) or {}).get("why") != why: V[oid] = new; changed += 1
             continue
-        user = json.dumps({k: o.get(k) for k in ("company", "title", "location", "market", "posted_at")}, ensure_ascii=False) + \
-               "\n\nOFFER TEXT:\n" + text[:12000]
+        batch.append((o, text))
+    # 10 offers per call (the long Internship target is sent once per batch, and cached)
+    for b0 in range(0, len(batch), FIT_BATCH):
+        part = batch[b0:b0 + FIT_BATCH]
+        user = "\n\n".join(f"### OFFER {i + 1}\n" + json.dumps({k: o.get(k) for k in ("company", "title", "location", "market", "posted_at")}, ensure_ascii=False)
+                           + "\nTEXT:\n" + t[:5000] for i, (o, t) in enumerate(part))
         try:
-            out, _u, _s = anthropic_msg(key, system, [{"role": "user", "content": user}], max_tokens=200, model=FIT_MODEL)
-            verdict, reason = fit_parse(out)
+            out, _u, _s = anthropic_msg(key, system, [{"role": "user", "content": user}], max_tokens=90 * len(part) + 100, model=FIT_MODEL)
+            got = fit_parse_many(out, len(part))
         except urllib.error.HTTPError as e:
             body = e.read()[:200]; log("fit check API error:", e.code, body)
             if e.code in (401, 403): return f"error: API key refused ({e.code})"
             if e.code == 400 and b"credit" in body.lower(): return "error: API credit balance empty"
             continue
         except Exception as e:
-            log("fit check failed:", oid, repr(e)[:160]); continue
-        V[oid] = {"verdict": verdict, "reason": reason, "at": nowi, "company": o.get("company"), "title": o.get("title")}
-        checked += 1; changed += 1
+            log("fit check failed:", repr(e)[:160]); continue
+        for i, (o, _t) in enumerate(part):
+            if i + 1 not in got: continue
+            verdict, reason = got[i + 1]
+            V[o["offer_id"]] = {"verdict": verdict, "reason": reason, "at": nowi, "company": o.get("company"), "title": o.get("title")}
+            checked += 1; changed += 1
     if changed and not DRY:
         gh_update("state/offer_fit.json", lambda d: {**d, "hide": (d or {}).get("hide", False),
                                                      "verdicts": {**((d or {}).get("verdicts") or {}), **V}, "updated": nowi},
@@ -1717,9 +1759,9 @@ person.how_known et person.context sont des faits donnés par Thomas lui-même :
 Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
 
 
-def anthropic_call(key, system, user, max_tokens=1200):
+def anthropic_call(key, system, user, max_tokens=1200, model=None):
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
-                                 data=json.dumps({"model": DRAFT_MODEL, "max_tokens": max_tokens, "system": system,
+                                 data=json.dumps({"model": model or DRAFT_MODEL, "max_tokens": max_tokens, "system": cached(system),
                                                   "messages": [{"role": "user", "content": user}]}).encode())
     req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
     with urllib.request.urlopen(req, timeout=90) as r:
@@ -1846,7 +1888,7 @@ def process_card_notes(state):
                           ensure_ascii=False)
         user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
         try:
-            out = anthropic_call(key, NOTE_RULES, user, max_tokens=1500)
+            out = anthropic_call(key, NOTE_RULES, user, max_tokens=1500, model=None if n.get("on_draft") else FIT_MODEL)
             m = re.search(r"\{[\s\S]*\}", out)
             j = json.loads(m.group(0)) if m else {}
         except urllib.error.HTTPError as e:
