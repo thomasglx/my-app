@@ -111,9 +111,18 @@ const Todo = (() => {
     const dl = (st.mis.missions || []).filter(x => x.deadline && !(st.state.mission_cancelled || {})[x.id]);
     const cols = days.map(d => {
       const r = day(d);
+      // blocks at the same time sit side by side (a call during your commute stays visible)
+      const lane = new Map(), groups = [];
+      r.blocks.forEach(b => { const s = Planner.m(b.start), e = Planner.m(b.end);
+        let g = groups.find(g => g.some(x => Planner.m(x.start) < e && s < Planner.m(x.end)));
+        if (!g) { g = []; groups.push(g); }
+        let l = 0; while (g.some(x => lane.get(x) === l && Planner.m(x.start) < e && s < Planner.m(x.end))) l++;
+        lane.set(b, l); g.push(b); });
+      const lanesOf = b => Math.max(...groups.find(g => g.includes(b)).map(x => lane.get(x))) + 1;
       const blocks = r.blocks.map(b => { const s = Planner.m(b.start), e = Planner.m(b.end); if (e <= H0 * 60) return "";
         const top = Math.max(0, (s - H0 * 60) / 60 * px) + 1, h = Math.max(16, (e - Math.max(s, H0 * 60)) / 60 * px - 3);
-        return `<div class="cal-b ${b.done && !b.passed ? "done" : ""} ${b.passed ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(b.id.split("#")[0])}">
+        const n = lanesOf(b), w = 100 / n, left = lane.get(b) * w;
+        return `<div class="cal-b ${b.done && !b.passed ? "done" : ""} ${b.passed ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(b.id.split("#")[0])}">
           <b>${esc(b.start)}</b> ${esc(b.title)}${b.passed ? " ?" : b.done ? " ✓" : ""}</div>`; }).join("");
       const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("");
       return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
