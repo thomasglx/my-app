@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 42
+VERSION = 43
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -799,6 +799,18 @@ def vm_schema(db):
     return cols
 
 
+def save_state(state):
+    """Write state.json at once (tmp file + rename), so a run stopped half-way never loses what it already did."""
+    sp = os.path.join(DIR, "state.json"); tmp = sp + ".tmp"
+    with open(tmp, "w") as fh: json.dump(state, fh)
+    os.replace(tmp, sp)
+
+
+def app_uid(fname):
+    """Same id for MyApp-call__X.m4a (Downloads) and Call__X.m4a (Calls Audio)."""
+    return "app-" + hashlib.sha1(("MyApp-call__" + re.sub(r"^(MyApp-call__|Call__)", "", fname)).encode()).hexdigest()[:10]
+
+
 def read_app_recordings(state, people):
     """Recordings made with the ● Record call button in MyApp (saved to Downloads as MyApp-call__<id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a).
        The person is in the file name: no guessing. The file moves to Calls Recap/Audio and joins the transcription queue."""
@@ -813,26 +825,34 @@ def read_app_recordings(state, people):
     log("app recordings: looking in", DOWNLOADS, "→", AUDIO_DIR, [os.path.basename(f) for f in glob.glob(os.path.join(DOWNLOADS, "MyApp-call*"))])
     audio_dir = AUDIO_DIR
     n = 0
-    for f in sorted(glob.glob(os.path.join(DOWNLOADS, "MyApp-call__*"))):
-        m = re.match(r"MyApp-call__(.+?)__(.*?)__(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})\.(m4a|mp4|webm)$", os.path.basename(f))
+    # recordings already moved to Calls Audio but forgotten (a run stopped half-way): pick them up again
+    found = [(f, False) for f in sorted(glob.glob(os.path.join(DOWNLOADS, "MyApp-call__*")))]
+    found += [(f, True) for f in sorted(glob.glob(os.path.join(audio_dir, "Call__*"))) if app_uid(os.path.basename(f)) not in vm]
+    for f, moved in found:
+        m = re.match(r"(?:MyApp-call|Call)__(.+?)__(.*?)__(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})\.(m4a|mp4|webm)$", os.path.basename(f))
         if not m or time.time() - os.path.getmtime(f) < 20: continue          # still being written
         pid, nm, d, hh, mi, ext = m.groups()
         if ext == "webm": log("webm recording not supported (use Safari):", f); continue
-        uid = "app-" + hashlib.sha1(os.path.basename(f).encode()).hexdigest()[:10]
+        uid = app_uid(os.path.basename(f))
         if uid in vm: continue
-        os.makedirs(audio_dir, exist_ok=True)
-        dest = os.path.join(audio_dir, os.path.basename(f).replace("MyApp-call__", "Call__"))
-        os.replace(f, dest)
+        if moved: log("recovering a forgotten recording:", os.path.basename(f))
         start = datetime.fromisoformat(f"{d}T{hh}:{mi}:00").astimezone()
         wav = os.path.join(DIR, "audio", uid + ".wav")
         os.makedirs(os.path.join(DIR, "audio"), exist_ok=True)
-        subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", dest, wav], check=True, capture_output=True)
+        if not os.path.exists(wav) and not os.path.exists(os.path.join(DIR, "audio", uid + ".json")):   # convert first, move after
+            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", f, wav], check=True, capture_output=True)
+        os.makedirs(audio_dir, exist_ok=True)
+        dest = os.path.join(audio_dir, os.path.basename(f).replace("MyApp-call__", "Call__"))
+        if not moved: os.replace(f, dest)
         import wave as _w
-        with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
+        if os.path.exists(wav):
+            with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
+        else: dur = 600                                                       # already transcribed: only the upload is left
         if dur < 60:                                                          # a test, not a call
-            vm[uid] = {"status": "skipped", "why": "test (< 1 min)", "path": dest}; os.remove(wav); continue
+            vm[uid] = {"status": "skipped", "why": "test (< 1 min)", "path": dest}; os.remove(wav); save_state(state); continue
         vm[uid] = {"status": "converted", "person": pid, "name": names.get(pid, nm.replace("-", " ")), "firm": "", "start": iso(start),
                    "duration": dur, "path": dest, "source": "app"}
+        save_state(state)                                                     # never lose a recording that has left Downloads
         n += 1
     return n
 
@@ -907,7 +927,7 @@ def transcription_queue(state, vm_status=""):
                 gh(f"state/transcripts/{key_}.json", "PUT", {"message": f"Transcript: call with {st['name']}",
                    "content": base64.b64encode(json.dumps(doc, ensure_ascii=False, indent=1).encode()).decode(),
                    "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
-            st.update({"status": "done", "transcript": key_})
+            st.update({"status": "done", "transcript": key_}); save_state(state)
             for f in (wav, out):
                 try: os.remove(f)
                 except OSError: pass
@@ -930,6 +950,8 @@ def transcription_queue(state, vm_status=""):
                              shell=True, start_new_session=True, stdout=open(os.path.join(DIR, "transcribe.log"), "a"), stderr=subprocess.STDOUT)
         elif todo:
             return "Whisper not installed: run the update command"
+    failed = [s.get("name") or u for u, s in vm.items() if s.get("status") == "failed"]
+    if failed: return f"error: transcription failed for {', '.join(failed)} (see transcribe.log)"
     return (vm_status or "ok") + (f" ({busy} to transcribe)" if busy else "")
 
 
@@ -2107,7 +2129,7 @@ def main():
         state["last_upload"] = iso(now)
     state["seen"] = list(seen | {e["id"] for e in events})[-5000:]
     state["sources"] = sources
-    json.dump(state, open(sp, "w"))
+    save_state(state)
 
 
 if __name__ == "__main__":
