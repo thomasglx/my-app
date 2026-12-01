@@ -85,7 +85,12 @@ const NetEngine = (() => {
       cur.lines.push(raw.replace(/\s+$/, ""));
     }
     flush();
-    return out;
+    // The stored text can hold several captures glued together; "TODAY" / "TUESDAY" in an older one are read against the
+    // latest capture time and land on the wrong day. A message can't be later than the capture: drop those, then keep
+    // one copy of each message (the latest valid time).
+    const limit = cap.getTime() + 5 * 6e4, best = new Map(), key = m => m.type + "|" + m.text.toLowerCase().replace(/\s+/g, " ").slice(0, 120);
+    out.filter(m => new Date(m.at).getTime() <= limit).forEach(m => { const k = key(m), b = best.get(k); if (!b || m.at > b.at) best.set(k, m); });
+    return [...best.values()].sort((a, b) => a.at.localeCompare(b.at));
   }
   const pkey = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\(.*?\)|,\s*(cfa|caia|frm|phd|msc).*$/g, " ").replace(/[^a-z]+/g, " ").trim();
   const slugOf = u => ((String(u || "").match(/\/in\/([^/?#]+)/) || [])[1] || "").toLowerCase();
