@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 46
+VERSION = 47
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1808,7 +1808,11 @@ Ce que tu peux changer (et rien d'autre) :
   avec « prompt_first » et mets son type dans draft.kind ("first", "followup", "reply", "thanks", "keep_warm").
 
 Jamais : supprimer un contact, annuler un call, envoyer un message, inventer un fait. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring.
-Si la note est ambiguë, fais seulement ce qui est sûr et pose la question dans « question ».
+Ce que Thomas écrit est toujours vrai : il connaît sa situation mieux que les données (l'ancien Excel, les e-mails, l'historique
+peuvent être faux). Si la note contredit l'historique, c'est l'historique qui a tort : applique la note sans la discuter ni demander
+de confirmation (par ex. « je ne lui ai jamais écrit » → retire les message_sent de cette personne). Ne critique jamais sa demande.
+Pose une question dans « question » seulement si tu ne peux vraiment pas savoir quoi faire (ex. « call la semaine prochaine » sans jour) ;
+sinon « question » reste vide.
 Une note qui n'est qu'un fait à retenir va dans context_add (ou how_known si c'est la façon dont il connaît la personne).
 
 Réponds uniquement par un objet JSON :
