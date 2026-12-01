@@ -205,7 +205,7 @@ const Offers = (() => {
   }
 
   // ------------------------------------------------------------ fit check (your Mac reads each offer against your Internship target)
-  const fitOf = id => (((state.fit || {}).verdicts) || {})[id];
+  const fitOf = id => (((state.fit || {}).manual) || {})[id] || (((state.fit || {}).verdicts) || {})[id];   // your own decision wins
   const hiddenByFit = v => (state.fit || {}).hide && v.status === "apply" && (fitOf(v.offer_id) || {}).verdict === "reject";
 
   // ------------------------------------------------------------ cover letters
