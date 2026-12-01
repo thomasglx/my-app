@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 41
+VERSION = 42
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1427,9 +1427,10 @@ def fit_check(state):
     fit, _ = gh_doc("state/offer_fit.json"); fit = fit or {"hide": False, "verdicts": {}}
     V = fit.setdefault("verdicts", {})
     files = {f["name"] for f in (gh("state/offer_texts") or []) if isinstance(f, dict)}
-    if state.get("fit_ver") != 40: state["fit_try"] = {}; state["fit_ver"] = 40   # new reader: try every unread page again now
+    if state.get("fit_ver") not in (40, 42): state["fit_try"] = {}
+    state["fit_ver"] = 42
     tries = state.setdefault("fit_try", {})
-    nowi = iso(datetime.now(timezone.utc)); hour_ago = iso(datetime.now(timezone.utc) - timedelta(hours=1))
+    nowi = iso(datetime.now(timezone.utc)); day_ago = iso(datetime.now(timezone.utc) - timedelta(hours=24))
 
     def li_ids(o):
         return [m.group(1) or m.group(2) for u in [o.get("apply_url") or ""] + list(o.get("source_urls") or [])
@@ -1440,16 +1441,27 @@ def fit_check(state):
         if not v: return True
         if v.get("verdict") != "pending": return False
         if any(f"li-{i}.json" in files for i in li_ids(o)) or f"{o['offer_id']}.json" in files: return True   # its text just arrived
-        return v.get("kind") == "page" and tries.get(o["offer_id"], "") < hour_ago                             # page unreadable: once an hour
+        return v.get("kind") == "page" and tries.get(o["offer_id"], "") < day_ago                              # page refused or unreadable: once a day
 
-    todo = [o for o in offers if due(o)]
+    # new offers (found in the last 2 days) first, all of them; old ones: 20 page reads a day, best first (P1, top firms)
+    fresh_cut = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+    is_new = lambda o: (o.get("first_seen") or "")[:10] >= fresh_cut
+    todo = sorted([o for o in offers if due(o)], key=lambda o: (not is_new(o), o.get("level") or 9, o.get("tier") or 9, -len(o.get("first_seen") or "")))
+    today_k = datetime.now().strftime("%Y-%m-%d")
+    old_used = state.setdefault("fit_old", {}).get(today_k, 0)
     prompts = {x["id"]: x["versions"][-1]["text"] for x in (gh("state/networking_prompts.json", raw=True) or {}).get("prompts", [])}
     target = prompts.get("targeting", "")
     if not target: return "no Internship target prompt"
     system = FIT_SYSTEM.replace("{today}", datetime.now().strftime("%d %B %Y")) + "\n\n## His internship target\n" + target
     checked = changed = 0
     for o in todo[:FIT_PER_RUN]:
-        oid = o["offer_id"]; tries[oid] = nowi
+        oid = o["offer_id"]
+        needs_fetch = not ({f"{oid}.json"} & files or any(f"li-{i}.json" in files for i in li_ids(o))) and \
+            any(u and "linkedin.com" not in u for u in [o.get("apply_url")] + list(o.get("source_urls") or []))
+        if needs_fetch and not is_new(o):
+            if old_used >= 20: continue          # daily quota for old offers reached: tomorrow
+            old_used += 1; state["fit_old"] = {today_k: old_used}
+        tries[oid] = nowi
         text = ""
         if f"{oid}.json" in files:
             d, _ = gh_doc(f"state/offer_texts/{oid}.json"); text = (d or {}).get("t", "")
