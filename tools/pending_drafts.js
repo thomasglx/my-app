@@ -19,7 +19,7 @@ const PROMPT = { reply: "reply", first: "first_message", followup: "followup", t
 const clean = p => (profiles[p.id] || {}).text ? NetEngine.cleanProfile(profiles[p.id].text, p.name).text : "";
 const profileText = p => clean(p);
 const profileHooks = p => clean(p) ? NetEngine.hooksFor(NetEngine.parseProfile(clean(p)), (ov.settings || {}).hooks).map(h => `${h.label} (${h.where.join(", ")})`) : [];
-const wanted = [...t.replies, ...t.nudges, ...m.P.filter(p => p.st.stage === "thanks"), ...t.first, ...t.followups, ...t.keepWarm, ...t.dormant];
+const wanted = [...t.replies, ...(t.reschedule || []), ...t.nudges, ...m.P.filter(p => p.st.stage === "thanks"), ...t.first, ...t.followups, ...t.keepWarm, ...t.dormant];
 const seen = new Set(), out = [];
 for (const p of wanted) {
   const key = NetEngine.draftKey(p);

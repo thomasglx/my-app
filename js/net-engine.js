@@ -189,7 +189,8 @@ const NetEngine = (() => {
           }
           break;
         case "call_booked": s.callBooked = e; break;
-        case "call_done": s.callDone = e; s.lastContact = e; s.callBooked = null; s.thanked = null; break;
+        case "call_done": s.callDone = e; s.lastContact = e; s.callBooked = null; s.thanked = null; s.missed = null; break;
+        case "call_missed": s.missed = e; s.callBooked = null; break;     // "It didn't happen": reschedule after resched_days
         case "note": if (e.kind === "recap") s.recap = e; break;
         case "closed": s.closed = e; break;
         case "reopened": s.closed = null; break;
@@ -220,7 +221,7 @@ const NetEngine = (() => {
     // basis = the event a draft answers to: a new reply / acceptance / call gives a new draft
     const B = { reply: () => s.lastRecv && s.lastRecv.id, talking: () => s.lastSent && s.lastSent.id, first: () => (s.acc && s.acc.id) || "conn",
                 dormant: () => "dormant", followup: () => s.out[0] && s.out[0].id, thanks: () => s.callDone && s.recap && s.recap.at >= s.callDone.at.slice(0, 10) ? s.recap.id : null,  // no recap, no thank-you draft
-                keep_warm: () => s.lastContact && s.lastContact.id };
+                keep_warm: () => s.lastContact && s.lastContact.id, reschedule: () => s.missed && s.missed.id };
     const set0 = set;
     set = (stage, ...rest) => { set0(stage, ...rest); r.basis = B[stage] ? B[stage]() : null; return r; };
     // LinkedIn e-mail notices arrive ~15 min after the message: a reply sent just before the e-mail still counts
@@ -229,6 +230,11 @@ const NetEngine = (() => {
       && !(s.callDone && day(s.callDone.at) >= day(s.lastRecv.at)) && !(s.callBooked && day(s.callBooked.at) >= day(s.lastRecv.at))
       && diff(s.lastRecv.at, today) <= 30;
     if (recvOpen) return set("reply", "Reply to send", day(s.lastRecv.at), 1, `They wrote ${sd(s.lastRecv.at)}`);
+    // a call that didn't happen: write to them again (default the next day) to find another moment
+    if (s.missed && !(s.lastSent && s.lastSent.at > s.missed.at)) {
+      const again = addDays(day(s.missed.at), +s.missed.resched_days || 1);
+      return set("reschedule", "Call didn't happen: reschedule", again, 2, `Call of ${sd(s.missed.call_at || s.missed.at)} didn't happen`);
+    }
     if (s.callBooked) {
       const at = s.callBooked.call_at || "";
       if (at && day(at) < today) return set("call_log", "Did the call happen?", day(at), 1);
@@ -360,6 +366,7 @@ const NetEngine = (() => {
     const today_ = {
       replies: by(p => p.st.stage === "reply"),
       callLog: by(p => p.st.stage === "call_log"),
+      reschedule: by(p => p.st.stage === "reschedule" && due(p.st)),
       copies: by(p => p.st.s.copied),
       interviews: interviews.filter(x => !x.at || day(x.at) >= today),
       calls: by(p => p.st.stage === "call" && p.st.due && diff(today, p.st.due) <= 1 && p.st.due >= today),
@@ -462,6 +469,17 @@ const NetEngine = (() => {
   const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
   const REFER = /contact|ecri|de ma part|il s'agit de|s'agit de|en relation|present|recommand|reach out|introduc|get in touch|colleague|collegue|connect with|son nom|leurs? noms?|their names?|you could ask|tu peux demander|vous pouvez demander/;
   const NOT_NAME = /^(Bonjour|Bonne|Merci|Cordialement|Bien|Hello|Dear|Thanks|Best|Paris|Gen[eè]ve|London|Asset|Management|Equity|Research|Capital|Partners|Linked[Ii]n|Monsieur|Madame|Thomas|Galoux|BNP|Paribas|Société|Generale|Générale|Crédit|Banque|Bank|Fund|Funds|Group|Investment|Investments)$/;
+  /* Time zones: a time written by someone in London ("18:30") is London time unless the message says Paris/CET.
+     Hours to add to get Paris time, from where they work (city, firm, title in MyApp). */
+  const tzShift = p => { const t = norm([p.market, p.firm, p.title, p.location].join(" "));
+    return /london|londres|\buk\b|united kingdom|royaume-uni|dublin|edinburgh|lisbon|lisbonne/.test(t) ? [1, "London"] : /new york|boston|chicago|toronto|montreal/.test(t) ? [6, "New York"] : [0, ""]; };
+  function toParis(w, text, p) {
+    const [sh, city] = tzShift(p);
+    if (!sh || /paris|\bcet\b|french time|heure (de paris|francaise|française)|your time|ton heure|votre heure/i.test(text)) return [w, ""];
+    const d = new Date(+w.slice(0, 4), +w.slice(5, 7) - 1, +w.slice(8, 10), +w.slice(11, 13) + sh, +w.slice(14, 16));
+    const z = n => String(n).padStart(2, "0");
+    return [`${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`, ` (${w.slice(11, 16)} ${city} time)`];
+  }
   function suggestions(model, today, done) {
     const out = [], seen = new Set(Object.keys(done || {}));
     const lo = addDays(today, -21);
@@ -502,10 +520,11 @@ const NetEngine = (() => {
         const when = findWhen(e.text, e.at);
         if (when.length && e.at > lastCallMsg) { lastCallMsg = e.at; out.splice(0, out.length, ...out.filter(o => !(o.kind === "call" && o.pid === p.id))); }
         if (mine && !msgs.some(r => r.type === "message_received" && r.at > e.at)) return;   // his own proposal, not answered yet ("To be confirmed")
-        when.forEach(w => {
+        when.forEach(w0 => {
+          const [w, tzNote] = mine ? [w0, ""] : toParis(w0, e.text, p);   // their "18:30" from London = 19:30 Paris
           if (w.slice(0, 10) < today || booked.has(w) || (callDone && callDone.at >= e.at)) return;
           if (lastBook && lastBook.at > e.at && !booked.has(w)) return;   // a call was booked after this message
-          add("call", w, `Booked the call ${new Date(w).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${w.slice(11)}`, e);
+          add("call", w, `Booked the call ${new Date(w).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${w.slice(11)} Paris${tzNote}`, e);
         });
       });
     });
@@ -749,8 +768,8 @@ const NetEngine = (() => {
     return found;
   }
 
-  const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm" };
+  const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm", reschedule: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
-  return { DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
+  return { tzShift, DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
            addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, proposals, findWhen, pkey, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();

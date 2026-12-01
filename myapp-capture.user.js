@@ -8,7 +8,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      20
+// @version      21
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -324,6 +324,38 @@
         onload: r => log(kind, "list → GitHub", r.status) });
     }, 2500);
   }, 2000);
+
+  /* Invitations you send yourself (v21): when you click Connect and then Send, the person is saved at once so MyApp knows
+     whom you invited. It only notices your own clicks; nothing on the page is clicked or changed. */
+  let pendingConnect = null;
+  async function sendConnect() {
+    const c = pendingConnect; pendingConnect = null; if (!c || !c.n) return;
+    const t = await token(); if (!t) return;
+    const body = JSON.stringify({ kind: "connect", n: c.n, u: c.u, head: c.head, at: new Date().toISOString(), v: 21 });
+    gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-connect.json`,
+      headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      data: JSON.stringify({ message: "Request: " + c.n.slice(0, 60), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      onload: r => log("connect", c.n, "→ GitHub", r.status) });
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("button, a"); if (!b) return;
+    const lab = ((b.getAttribute("aria-label") || "") + " " + (b.innerText || "")).replace(/\s+/g, " ").trim();
+    const m = lab.match(/Invite (.+?) to connect/i) || lab.match(/Inviter (.+?) à rejoindre/i);
+    if (m || /^(Connect|Se connecter)\b/i.test((b.innerText || "").trim())) {
+      const card = b.closest("li, .entity-result, [data-chameleon-result-urn], [data-view-name='search-entity-result-universal-template']");
+      const a = card && card.querySelector('a[href*="/in/"]');
+      const onProfile = slug(location.href);
+      const u = (a ? a.href : onProfile ? location.href : "").split("?")[0];
+      const n = m ? m[1].trim() : a ? (a.innerText || "").split("\n")[0].trim() : document.title.replace(/^\(\d+\)\s*/, "").split(" | ")[0].trim();
+      const lines = card ? (card.innerText || "").split("\n").map(x => x.trim()).filter(Boolean) : (document.querySelector("main h1") ? [n, (document.querySelector("main .text-body-medium") || {}).innerText || ""] : []);
+      const head = lines.find((x, i) => i > 0 && x !== n && !/^(•|·)|degree|^(1st|2nd|3rd)|connect|message|follow/i.test(x)) || "";
+      pendingConnect = { n, u, head, at: Date.now() };
+      // no "Send" step (LinkedIn sometimes sends at once): saved when the button turns to Pending
+      setTimeout(() => { if (pendingConnect && pendingConnect.n === n && /pending|en attente/i.test((b.innerText || "") + (b.getAttribute("aria-label") || ""))) sendConnect(); }, 4000);
+      return;
+    }
+    if (pendingConnect && Date.now() - pendingConnect.at < 120000 && /(^|\s)(Send|Send without a note|Send now|Envoyer|Envoyer sans note)(\s|$)/i.test(lab)) sendConnect();
+  }, true);
 
   /* Job offers (v19): when you open a LinkedIn job (its own page, or the right-hand pane in a job search), its description is
      saved once so MyApp can write the cover letter. Only the page you opened, nothing is clicked. */
