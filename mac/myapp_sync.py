@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 54
+VERSION = 55
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2071,6 +2071,87 @@ def publish_tracked(state, people, conns=()):
     state["tracked_hash"] = h
 
 
+# ------------------------------------------------------------------ Apple Calendar (MyCalendar → your own calendars, with alerts)
+CAL_OF = {"class": "SKEMA lessons", "exam": "SKEMA lessons", "study": "work for school", "interview": "work for school", "networking": "work for school",
+          "admin": "work for school", "build": "work for school", "news": "time for me/commute", "commute": "time for me/commute",
+          "housework": "time for me/commute", "chores": "time for me/commute", "lunch": "time for me/commute", "dinner": "time for me/commute",
+          "break": "time for me/commute", "free": "time for me/commute", "rest": "time for me/commute", "sport": "SPORT",
+          "call": "RDV", "event": "RDV", "travel": "RDV", "busy": "RDV", "deadline": "RDV", "other": "Personnel"}
+ALERT_MIN = {"call": [30], "exam": [60], "class": [15], "travel": [120], "event": [30], "deadline": [900], "study": [0], "networking": [0],
+             "build": [0], "interview": [0], "sport": [15], "news": [0], "commute": [0], "housework": [0], "admin": [0]}
+CAL_TAG = "[MyApp]"
+
+
+def _as_date(var, date, hhmm):
+    y, mo, d = map(int, date.split("-")); h, mi = map(int, (hhmm or "00:00").split(":"))
+    return f"set {var} to my mk({y}, {mo}, {d}, {h}, {mi})\n"
+
+
+# dates are built outside the "tell Calendar" block ("current date" is safer there), locale-proof
+MK = ("on mk(y, mo, d, h, mi)\nset t to current date\nset day of t to 1\nset year of t to y\nset month of t to mo\n"
+      "set day of t to d\nset hours of t to h\nset minutes of t to mi\nset seconds of t to 0\nreturn t\nend mk\n")
+
+
+def process_calendar(state):
+    """Mirror state/calendar_out.json (what MyCalendar shows for the next 14 days) into Apple Calendar, in your own calendars,
+    with alerts (they reach your iPhone through iCloud). Only events MyApp created are ever changed or deleted (tag [MyApp])."""
+    if state.get("cal_next", "") > iso(datetime.now(timezone.utc)): return state.get("cal_status", "ok")
+    state["cal_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=3))
+    doc, _ = gh_doc("state/calendar_out.json")
+    if not doc: return "ok (no calendar yet)"
+    sig_all = hashlib.sha1(json.dumps(doc.get("events", []), sort_keys=True).encode()).hexdigest()
+    if sig_all == state.get("cal_sig") and state.get("cal_status", "").startswith("ok"): return state["cal_status"]
+    today = datetime.now().strftime("%Y-%m-%d")
+    cmap = state.setdefault("cal_map", {})                 # id -> {"uid", "cal", "sig", "date"}
+    want = {}
+    for e in doc.get("events", []):
+        if e.get("date", "") < today: continue
+        cal = CAL_OF.get(e.get("kind"), "Personnel")
+        sig = hashlib.sha1(json.dumps([e.get("date"), e.get("start"), e.get("end"), e.get("title"), cal, e.get("allday", False)]).encode()).hexdigest()[:12]
+        want[e["id"]] = dict(e, cal=cal, sig=sig)
+    for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)   # past events stay in your calendar as history
+    dele = [(k, v) for k, v in cmap.items() if k not in want or want[k]["sig"] != v["sig"]]
+    make = [e for k, e in want.items() if k not in cmap or cmap[k]["sig"] != e["sig"]]
+    ops = 0
+    for i in range(0, len(dele), 40):
+        lines = []
+        for k, v in dele[i:i + 40]:
+            if v.get("uid") and v["uid"] != "skip":
+                lines.append(f'try\ntell calendar {_as(v["cal"])} to delete (every event whose uid is {_as(v["uid"])})\nend try')
+        if lines: osa_long('tell application "Calendar"\n' + "\n".join(lines) + "\nend tell")
+        for k, v in dele[i:i + 40]: cmap.pop(k, None); ops += 1
+    for i in range(0, len(make), 25):
+        chunk, body = make[i:i + 25], []
+        for n, e in enumerate(chunk):
+            if e.get("allday"):
+                body.append(_as_date("d1", e["date"], "00:00") + "set d2 to d1 + (1 * days)")
+            else:
+                body.append(_as_date("d1", e["date"], e["start"]) + _as_date("d2", e["date"], e["end"]))
+            notes = ((e.get("detail") or "") + "\n" + CAL_TAG).strip()
+            props = f'{{summary:{_as(e["title"])}, start date:d1, end date:d2, description:{_as(notes)}' + (", allday event:true}" if e.get("allday") else "}")
+            skip = ""
+            if e.get("kind") in ("class", "exam"):   # your own SKEMA lessons calendar may already have it
+                skip = (f'set dup to (count of (every event of calendar {_as(e["cal"])} whose start date = d1 and description does not contain {_as(CAL_TAG)}))\n')
+            alarms = "".join(f"\ntell ev to make new display alarm at end of display alarms with properties {{trigger interval:{-m}}}" for m in ALERT_MIN.get(e.get("kind"), []))
+            create = (f"try\nset ev to make new event at end of events of calendar {_as(e['cal'])} with properties {props}{alarms}\n"
+                      f"set out to out & {_as(e['id'])} & \"=\" & (uid of ev) & linefeed\non error\nset out to out & {_as(e['id'])} & \"=err\" & linefeed\nend try")
+            body.append((skip + "if dup > 0 then\nset out to out & " + _as(e["id"]) + ' & "=skip" & linefeed\nelse\n' + create + "\nend if") if skip else create)
+        res = osa_long(MK + 'set out to ""\ntell application "Calendar"\n' + "\n".join(body) + "\nend tell\nreturn out")
+        got = dict(l.split("=", 1) for l in res.splitlines() if "=" in l)
+        for e in chunk:
+            if got.get(e["id"]) == "err": errs = state.setdefault("cal_errs", 0); state["cal_errs"] = errs + 1; continue
+            if e["id"] in got: cmap[e["id"]] = {"uid": got[e["id"]], "cal": e["cal"], "sig": e["sig"], "date": e["date"]}; ops += 1
+    state["cal_sig"] = sig_all
+    state["cal_status"] = f"ok ({len(want)} events, {ops} changes {datetime.now().strftime('%H:%M')})"
+    save_state(state)
+    return state["cal_status"]
+
+
+def osa_long(script):
+    r = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=300)
+    if r.returncode != 0: raise RuntimeError(r.stderr.strip()[:200])
+    return r.stdout.strip()
+
 # ------------------------------------------------------------------ MyNews inputs (newsletters + Yahoo market data) and PDF archive
 NEWS_FROM = re.compile(r"(?i)ft\.com|reuters|zonebourse|lesechos|businessoffashion|fooddive|deeplearning\.ai|importai|jack-clark|simonwillison|"
                        r"latent\.space|latentspace|tldrnewsletter|tldr\.tech|substack\.com")
@@ -2478,6 +2559,8 @@ def main():
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     if not DRY:
+        try: sources["calendar"] = process_calendar(state)
+        except Exception as e: sources["calendar"] = "error: " + str(e)[:120]; log("calendar failed:", repr(e))
         try: sources["news_in"] = news_inputs(state)
         except Exception as e: sources["news_in"] = "error: " + str(e)[:120]; log("news inputs failed:", repr(e))
         try: sources["news_pdf"] = fetch_news_pdfs(state)

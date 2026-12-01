@@ -29,7 +29,7 @@ const News = (() => {
     return st.idx.briefs.filter(b => (b.text || "").toLowerCase().includes(q) || (b.title || "").toLowerCase().includes(q)).map(b => {
       const t = b.text || "", i = t.toLowerCase().indexOf(q), a = Math.max(0, i - 80);
       const snip = i < 0 ? "" : esc(t.slice(a, i)) + "<mark>" + esc(t.slice(i, i + q.length)) + "</mark>" + esc(t.slice(i + q.length, i + q.length + 120));
-      return `<div class="nw-hit" data-nw="open" data-d="${b.date}"><b>${esc(fmtDay(b.date))}</b> · ${esc(b.title || "")}<div class="muted small">…${snip}…</div></div>`;
+      return `<div class="nw-hit" data-nw="open" data-d="${b.date}"><b>${esc(fmtDay(b.date))}</b> · ${esc(b.title || "")}<div class="nw-snip">…${snip}…</div></div>`;
     });
   }
 
@@ -41,7 +41,7 @@ const News = (() => {
     const src = n => (b.sources || []).find(s => s.n === n);
     const done = st.qr.results[b.date];
     return `<article class="nw">
-      <div class="nw-mast"><div class="nw-logo">MyNews</div><div class="muted">${b.edition === "weekend" ? "Weekend edition" : "Morning brief"} · ${esc(fmtDay(b.date))} · about ${b.read_minutes || 30} min</div>
+      <div class="nw-mast"><div class="nw-logo">MyNews</div><div class="nw-meta">${b.edition === "weekend" ? "Weekend edition" : "Morning brief"} · ${esc(fmtDay(b.date))} · about ${b.read_minutes || 30} min</div>
         <div class="nw-top-btns"><button class="btn mini" data-nw="pdf">PDF</button>${st.quiz ? `<button class="btn mini primary" data-nw="quiz">${done ? `Quiz: ${done.score}/20 · redo` : "Take the quiz (20)"}</button>` : ""}</div></div>
       <h2 class="nw-kick">The 5 things to know today</h2>
       <ol class="nw-top5">${(b.top5 || []).map(t => `<li><b>${esc(t.h)}</b><div>${esc(t.text)}</div></li>`).join("")}</ol>
@@ -54,7 +54,7 @@ const News = (() => {
         <div class="nw-src">${(x.src || []).map(n => { const s0 = src(n); return s0 ? `<a href="${esc(s0.url)}" target="_blank" rel="noopener">[${n}] ${esc(s0.outlet)}</a>` : ""; }).join(" ")}</div></section>`).join("")}`).join("")}
       ${(b.agenda || []).length ? `<h2 class="nw-h">Agenda</h2><div class="nw-ag">${b.agenda.map(a => `<div><b>${esc(a.when)}</b><span>${esc(a.what)}</span></div>`).join("")}</div>` : ""}
       <h2 class="nw-h">Sources</h2><div class="nw-sources small">${(b.sources || []).map(s => `<div>[${s.n}] ${esc(s.outlet)}: <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a></div>`).join("")}</div>
-      ${b.quality ? `<p class="muted small">Quality: ${b.quality.articles_read ?? "?"} articles read · ${b.quality.sources ?? (b.sources || []).length} sources · ${(b.quality.unchecked || []).length ? "not verified: " + esc(b.quality.unchecked.join("; ")) : "everything checked against its source"}</p>` : ""}
+      ${b.quality ? `<p class="nw-q">Quality: ${b.quality.articles_read ?? "?"} articles read · ${b.quality.sources ?? (b.sources || []).length} sources · ${(b.quality.unchecked || []).length ? "not verified: " + esc(b.quality.unchecked.join("; ")) : "everything checked against its source"}</p>` : ""}
     </article>`;
   }
 
@@ -63,12 +63,12 @@ const News = (() => {
     const qs = (st.quiz || {}).questions || [];
     if (st.qi >= qs.length) {
       const score = qs.filter((q, i) => same(st.ans[i], q.correct)).length;
-      return `<div class="net-card qz"><h3>Score: ${score}/20</h3><p class="muted">${score >= 16 ? "Very good." : score >= 12 ? "Good. Reread the stories you missed." : "Reread the brief: the questions you missed come back in a few days."}</p>
-        ${qs.map((q, i) => same(st.ans[i], q.correct) ? "" : `<div class="qz-miss"><b>${esc(q.q)}</b><div class="small">Right: ${q.correct.map(c => esc(q.options[c])).join(" · ")}</div><div class="muted small">${esc(q.explain)}</div></div>`).join("")}
+      return `<div class="net-card qz"><h3>Score: ${score}/20</h3><p>${score >= 16 ? "Very good." : score >= 12 ? "Good. Reread the stories you missed." : "Reread the brief: the questions you missed come back in a few days."}</p>
+        ${qs.map((q, i) => same(st.ans[i], q.correct) ? "" : `<div class="qz-miss"><b>${esc(q.q)}</b><div>Right: ${q.correct.map(c => esc(q.options[c])).join(" · ")}</div><div>${esc(q.explain)}</div></div>`).join("")}
         <button class="btn mini" data-nw="read">Back to the brief</button></div>`;
     }
     const q = qs[st.qi], answered = st.ans[st.qi];
-    return `<div class="net-card qz"><div class="muted small">Question ${st.qi + 1}/20 · one or more right answers${q.past ? " · from a past brief" : ""}</div><h3>${esc(q.q)}</h3>
+    return `<div class="net-card qz"><div class="kicker">QUESTION ${st.qi + 1}/20${q.past ? " · REVIEW" : ""} <span class="qtip" tabindex="0" data-tip-text="One or more right answers: tick all of them.">?</span></div><h3>${esc(q.q)}</h3>
       ${q.options.map((o, i) => { const on = answered ? answered.includes(i) : st.sel.has(i), ok = q.correct.includes(i);
         return `<button class="qz-opt ${on ? "on" : ""} ${answered ? (ok ? "ok" : on ? "bad" : "") : ""}" data-nw="opt" data-i="${i}" ${answered ? "disabled" : ""}>${esc(o)}</button>`; }).join("")}
       ${answered ? `<div class="qz-exp ${same(answered, q.correct) ? "ok" : "bad"}"><b>${same(answered, q.correct) ? "Right." : "Not quite."}</b> ${esc(q.explain)} ${q.story && !String(q.story).startsWith("past") ? `<a href="#" data-nw="goto" data-id="${esc(q.story)}">Read the story</a>` : ""}</div>
@@ -78,8 +78,8 @@ const News = (() => {
 
   function pastList() {
     const brs = st.idx.briefs.slice(0, 30);
-    return `<details class="net-card nw-past"><summary><b>Past briefs</b> <span class="muted small">${st.idx.briefs.length}</span></summary>${brs.map(b => `<div class="nw-hit" data-nw="open" data-d="${b.date}"><b>${esc(fmtDay(b.date))}</b>${st.qr.results[b.date] ? ` <span class="tag">quiz ${st.qr.results[b.date].score}/20</span>` : ""}<div class="muted small">${esc((b.top || []).slice(0, 2).join(" · "))}</div></div>`).join("")}</details>
-      <details class="net-card"><summary><b>Tell Claude about MyNews</b> <span class="muted small">(more of this, less of that, a topic to follow…)</span></summary><textarea id="nw-note" rows="3" placeholder="e.g. More on Swiss watchmakers; less US politics; explain the yield curve again"></textarea><button class="btn mini primary" data-nw="note">Send</button></details>`;
+    return `<details class="net-card nw-past"><summary><b>Past briefs</b> <span class="count">${st.idx.briefs.length}</span></summary>${brs.map(b => `<div class="nw-hit" data-nw="open" data-d="${b.date}"><b>${esc(fmtDay(b.date))}</b>${st.qr.results[b.date] ? ` <span class="tag">quiz ${st.qr.results[b.date].score}/20</span>` : ""}</div>`).join("")}</details>
+      <details class="net-card"><summary><b>✨ Tell Claude about MyNews</b></summary><textarea id="nw-note" rows="3"></textarea><button class="btn mini primary" data-nw="note">Send</button></details>`;
   }
 
   function render() {

@@ -32,6 +32,8 @@ const Planner = (() => {
     if (doneFlex.length && nowMin != null) prevEnd = Math.max(start, ...doneFlex.map(b => b.e));
     for (const b of todo) {
       let need = Math.max(5, b.e - b.s), part = 0;
+      // a block already under way only needs the rest of its time
+      if (nowMin != null && b.s < start && start < b.e && cur <= start) need = b.e - start;
       const chained = b.s <= cur || freeBetween(prevEnd, b.s) <= 10;
       if (!chained) cur = Math.max(cur, b.s);
       prevEnd = b.e;
@@ -58,6 +60,48 @@ const Planner = (() => {
     const next = live.find(b => m(b.start) >= nowMin && b !== now);
     return { now, next };
   }
-  return { reflow, nowNext, m, hm, isFixed };
+  /* One day, from everything MyApp knows (used by the app AND by the morning run, so both show the same day):
+     plan: day_plan.json; tt: timetable.json; calls: [{pid,name,firm,at}]; st: todo_state.json;
+     d: "YYYY-MM-DD"; today: "YYYY-MM-DD"; now: minutes since midnight (only used when d === today). */
+  function buildDay(plan, tt, calls, st, d, today, now) {
+    st = st || {};
+    const cancelled = st.cancelled || {}, done = { ...((st.done || {})[d] || {}) }, notdone = (st.undone || {})[d] || {};
+    const moved = st.moved || {};   // {blockId: {date, start, end}}: a block you gave a new date/time
+    let blocks = ((((plan || {}).days || {})[d]) || {}).blocks || [];
+    blocks = blocks.filter(b => !cancelled[b.id] && !(moved[b.id] && moved[b.id].date !== d));
+    // blocks moved TO this day
+    Object.entries(moved).forEach(([id, mv]) => { if (mv.date !== d || cancelled[id]) return;
+      const src = Object.values((plan || {}).days || {}).flatMap(x => x.blocks || []).find(b => b.id === id) || (st.added || []).find(b => b.id === id);
+      if (src && !blocks.some(b => b.id === id)) blocks = blocks.concat({ ...src, start: mv.start || src.start, end: mv.end || src.end, fixed: !!mv.start });
+      else blocks = blocks.map(b => b.id === id ? { ...b, start: mv.start || b.start, end: mv.end || b.end, fixed: !!mv.start || b.fixed } : b);
+    });
+    // things you added yourself (+ in the calendar)
+    (st.added || []).filter(a => a.date === d && !cancelled[a.id] && !(moved[a.id] && moved[a.id].date !== d)).forEach(a => { if (!blocks.some(b => b.id === a.id)) blocks = blocks.concat(a); });
+    // classes not already in the plan (a class overlapping a fixed block of the plan, e.g. the midterm, is the same thing)
+    const fixedPlan = blocks.filter(isFixed);
+    ((tt || {}).classes || []).filter(c => c.date === d).forEach(c => {
+      const id = `cls-${d}-${c.start}`;
+      if (cancelled[id] || fixedPlan.some(b => m(b.start) < m(c.end) && m(c.start) < m(b.end))) return;
+      blocks = blocks.concat({ id, start: c.start, end: c.end, kind: /exam/i.test(c.title) ? "exam" : "class", title: c.title, detail: c.room });
+    });
+    (calls || []).filter(c => c.at.slice(0, 10) === d).forEach(c => { const id = "call-" + c.pid;
+      if (cancelled[id] || blocks.some(b => b.id === id)) return; const s = m(c.at.slice(11, 16));
+      blocks = blocks.concat({ id, start: hm(s), end: hm(s + 30), kind: "call", title: `Call ${c.name}${c.firm ? " (" + c.firm + ")" : ""}`, detail: "Prep 10 min before (MyNetworking → Calls)" }); });
+    // today: what you marked "Not done" on earlier days comes back as a task to place
+    const isToday = d === today, postponed = [];
+    if (isToday) Object.entries(st.postponed || {}).forEach(([id, p]) => { if (!cancelled[id] && !done[id] && !blocks.some(b => b.id === id))
+      postponed.push({ ...p, id, fixed: false, start: p.start, end: p.end, postponed: true }); });
+    // a task whose time passed with no answer counts as done until you say ✗ Not done
+    const passed = new Set();
+    if (isToday) blocks.forEach(b => { if (!done[b.id] && !notdone[b.id] && !isFixed(b) && m(b.end) <= now) { done[b.id] = "passed"; passed.add(b.id); } });
+    // postponed tasks go after now, in front of the rest
+    const pp = postponed.map((p, i) => ({ ...p, start: hm(Math.ceil(now / 5) * 5), end: hm(Math.ceil(now / 5) * 5 + (m(p.end) - m(p.start))) }));
+    const r = reflow(pp.concat(blocks), done, (st.busy || {})[d] || [], isToday ? now : null);
+    r.blocks.forEach(b => { if (passed.has(b.id)) b.passed = true; if (b.postponed) b.detail = "From " + (b.from || "an earlier day") + (b.detail ? " · " + b.detail : ""); });
+    const fx = r.blocks.filter(b => isFixed(b) && !b.done);
+    fx.forEach(a => fx.forEach(b => { if (a !== b && m(a.start) < m(b.end) && m(b.start) < m(a.end)) a.clash = (a.clash ? a.clash + ", " : "") + b.title; }));
+    return r;
+  }
+  return { reflow, nowNext, m, hm, isFixed, buildDay };
 })();
 if (typeof module !== "undefined") module.exports = Planner;

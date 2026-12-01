@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=202612012317">
+  <link rel="stylesheet" href="css/app.css?v=202612012358">
 </head>
 <body>
   <div id="app">
@@ -21,13 +21,13 @@
       <div class="brand"><img src="icon.svg" alt=""><span>MyApp</span></div>
       <nav>
         <a class="nav-item" data-section="news" href="#news"><span class="nav-ico">✦</span><span>MyNews</span><span class="nav-badge gold" id="nav-news"></span></a>
-        <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>To Do</span></a>
-        <a class="nav-item" data-section="calendar" href="#calendar"><span class="nav-ico">▦</span><span>Calendar</span></a>
+        <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>MyToDo</span></a>
+        <a class="nav-item" data-section="calendar" href="#calendar"><span class="nav-ico">▦</span><span>MyCalendar</span></a>
         <a class="nav-item" data-section="offers" href="#offers">
           <span class="nav-ico">◇</span><span>MyOffers</span><span class="nav-badge gold" id="nav-actions" title="Actions needed"></span><span class="nav-badge" id="nav-count" title="Offers to apply to"></span>
         </a>
         <a class="nav-item nav-folder" data-section="networking" href="#networking/today">
-          <span class="nav-ico">◎</span><span>Networking</span><span class="nav-caret">▾</span>
+          <span class="nav-ico">◎</span><span>MyNetworking</span><span class="nav-caret">▾</span>
         </a>
         <div class="nav-sub" id="nav-sub">
           <a href="#networking/today" data-page="today">Today<span class="nav-badge gold" id="nb-today"></span></a>
@@ -68,22 +68,22 @@
 
       <!-- MyNews -->
       <section id="news" hidden>
-        <header class="page-head"><div><h1>MyNews</h1><div class="freshness">Your morning brief, its quiz, and every past brief</div></div>
+        <header class="page-head"><div><h1>MyNews<span class="qtip" tabindex="0" data-tip-text="Your morning brief, its 20-question quiz, and every past brief. Search finds a word in all of them.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-news-refresh">↻ Refresh</button></header>
-        <div class="searchbar"><span class="sb-ico">🔍</span><input id="news-search" type="search" placeholder="Search every brief (a name, a company, a topic…)" autocomplete="off"></div>
+        <div class="searchbar"><span class="sb-ico">🔍</span><input id="news-search" type="search" placeholder="Search every brief" autocomplete="off"></div>
         <div id="news-body"></div>
       </section>
 
       <!-- To Do -->
       <section id="todo" hidden>
-        <header class="page-head"><div><h1>To Do</h1><div class="freshness">Do what's in Now. Tick it, the day rebuilds itself.</div></div>
+        <header class="page-head"><div><h1>MyToDo<span class="qtip" tabindex="0" data-tip-text="Do what is in Now. Tick it when done: the rest of the day rebuilds itself.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-todo-refresh">↻ Refresh</button></header>
         <div id="todo-body"></div>
       </section>
 
       <!-- Calendar -->
       <section id="calendar" hidden>
-        <header class="page-head"><div><h1>Calendar</h1><div class="freshness">The next 7 days</div></div>
+        <header class="page-head"><div><h1>MyCalendar<span class="qtip" tabindex="0" data-tip-text="Your weeks, Monday to Sunday, in the colours of your Apple calendars. Click a block to validate, move or cancel it. Your Mac copies everything into Apple Calendar, with alerts.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-cal-refresh">↻ Refresh</button></header>
         <div id="cal-body"></div>
       </section>
@@ -142,13 +142,13 @@
     </form>
   </dialog>
 
-  <script src="js/github.js?v=202612012317"></script>
-  <script src="js/offers.js?v=202612012317"></script>
-  <script src="js/net-engine.js?v=202612012317"></script>
-  <script src="js/networking.js?v=202612012317"></script>
-  <script src="js/planner.js?v=202612012317"></script>
-  <script src="js/todo.js?v=202612012317"></script>
-  <script src="js/news.js?v=202612012317"></script>
-  <script src="js/app.js?v=202612012317"></script>
+  <script src="js/github.js?v=202612012358"></script>
+  <script src="js/offers.js?v=202612012358"></script>
+  <script src="js/net-engine.js?v=202612012358"></script>
+  <script src="js/networking.js?v=202612012358"></script>
+  <script src="js/planner.js?v=202612012358"></script>
+  <script src="js/todo.js?v=202612012358"></script>
+  <script src="js/news.js?v=202612012358"></script>
+  <script src="js/app.js?v=202612012358"></script>
 </body>
 </html>
