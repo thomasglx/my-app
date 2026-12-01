@@ -1107,8 +1107,11 @@ const Networking = (() => {
     const p = person(pid); if (!p || !text.trim()) return;
     const n = { id: uid(), person: pid, name: p.name, text: text.trim(), at: nowIso(), status: "pending", on_draft: draftText != null,
                 context: noteContext(p, kind, draftText) };
-    st.notes = [...(st.notes || []), n]; openPerson(pid);
-    try { await GH.updateJson(NOTES, d => ({ notes: [...((d || {}).notes || []), n] }), "Note for Claude: " + p.name); toast("Sent to Claude: the card updates in about a minute", true); }
+    st.notes = [...(st.notes || []), n];
+    if (draftText != null) { st.open = null; st.cardWrite = null; }          // a comment on a message: the message closes
+    render(); if ($("person") && !$("person-wrap").hidden && $("person").dataset.pid === pid) openPerson(pid);
+    toast("Request for a change sent ✓ · you'll see the result in Claude's changes (Today)", true);
+    try { await GH.updateJson(NOTES, d => ({ notes: [...((d || {}).notes || []), n] }), "Note for Claude: " + p.name); }
     catch (e) { st.notes = st.notes.filter(x => x.id !== n.id); openPerson(pid); toast("Not saved: " + e.message, false); }
   }
   /* "Claude's changes" on Today: every note you sent, what Claude did with it, before → after, Undo and ✓ Seen.
