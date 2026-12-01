@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-VERSION = 48
+VERSION = 49
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1858,7 +1858,7 @@ sinon « question » reste vide.
 Une note qui n'est qu'un fait à retenir va dans context_add (ou how_known si c'est la façon dont il connaît la personne).
 
 Réponds uniquement par un objet JSON :
-{"summary": "une ligne en anglais : ce que tu as changé", "patch": {...seulement les champs qui changent...}, "context_add": [], "context_remove": [],
+{"summary": "ce que tu as changé, en anglais simple, 12 mots maximum, sans nom de champ technique (ex. « Reminder set for 20 Dec, no message to send »)", "patch": {...seulement les champs qui changent...}, "context_add": [], "context_remove": [],
  "remove_events": [], "call_at": "" , "draft": null | {"text": "le message complet prêt à envoyer", "form": "tu" | "vous" | "en", "kind": "first"}, "question": ""}"""
 
 NOTE_FIELDS = ("civility", "firm", "title", "email", "phone", "lang", "form_pref", "seniority", "relationship", "alumni", "wait_until", "how_known")

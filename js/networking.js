@@ -1139,9 +1139,11 @@ const Networking = (() => {
     const known = [p.how_known ? `<div class="nk"><b>How you know them</b> ${esc(p.how_known)}</div>` : "",
       p.wait_until && p.wait_until > todayIso() ? `<div class="nk"><b>⏸ Wait until</b> ${esc(fmt(p.wait_until))}</div>` : "",
       ...(p.context || []).map(c => `<div class="nk">• ${esc(c)}</div>`)].filter(Boolean).join("");
-    const list = notesOf(p).slice(0, 5).map(n => noteRow(n, false)).join("");
-    return `<div class="pnotes"><div class="ai-head"><span class="ai-badge">✨ Claude · AI</span><span class="muted small">Tell Claude anything: it updates this card and the waiting message</span></div><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
-      ${known ? `<div class="nknown">${known}</div>` : ""}${list ? `<div class="nlist">${list}</div>` : ""}</div>`;
+    // on the card: only what Claude knows now; the history of your notes lives in ✨ Claude's changes
+    const pend = notesOf(p).filter(n => n.status === "pending").length;
+    const list = pend ? `<div class="note-wait">✨ Claude is reading your note…</div>` : "";
+    return `<div class="pnotes"><div class="ai-head"><span class="ai-badge">✨ Claude · AI</span></div><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
+      ${known ? `<div class="nknown">${known}</div>` : ""}${list}</div>`;
   }
   function noteContext(p, kind, text) {
     const dk = kind || NetEngine.DRAFT_KIND[p.st.stage] || "";
