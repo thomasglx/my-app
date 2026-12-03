@@ -297,7 +297,7 @@ const Networking = (() => {
   const empty = t => `<div class="empty-s">${t}</div>`;
   const when = due => { const T = todayIso(); return !due ? "" : due < T ? `<span class="late">${NetEngine.diff(due, T)} d late</span>` : due === T ? `<span class="due">today</span>` : `<span class="soon">${fmt(due)}</span>`; };
   const pname = p => `<a class="pname" data-person="${esc(p.id)}">${esc(p.name)}</a>`;
-  const prow = (p, sub, side = "", key = "") => `<div class="row ${st.open === key ? "is-open" : ""}"><div class="row-main click" data-person="${esc(p.id)}"><div class="row-title">${pname(p)} <span class="muted">· ${esc(p.firm || p.title)}</span></div>${sub ? `<div class="row-sub">${sub}</div>` : ""}</div><div class="row-side">${side}</div></div>`;
+  const prow = (p, sub, side = "", key = "") => `<div class="row ${st.open === key ? "is-open" : ""}"><div class="row-main click" data-person="${esc(p.id)}"><div class="row-title">${pname(p)}${p.firm || p.title ? ` <span class="muted">· ${esc(p.firm || p.title)}</span>` : ""}</div>${sub ? `<div class="row-sub">${sub}</div>` : ""}</div><div class="row-side">${side}</div></div>`;
   const writeBtn = (p, kind, label = "Write") => { const k = p.id + ":" + kind; return `<button class="btn mini ${st.open === k ? "" : "primary"}" data-open="${esc(k)}">${st.open === k ? "Close" : label}</button>`; };
   const REASONS = [["friend", "Friend"], ["classmate", "Classmate"], ["family", "Family"], ["elsewhere", "Handled elsewhere (call, WhatsApp…)"],
                    ["finished", "Conversation finished"], ["not relevant", "Not relevant for my search"]];
@@ -728,7 +728,7 @@ const Networking = (() => {
     const callCard = p => { const at = p.st.s.callBooked.call_at, isToday = NetEngine.day(at) === T || !at, ck = "calldt:" + p.id;
       const [sh, city] = NetEngine.tzShift(p), their = sh && /T\d\d:\d\d/.test(at || "") ? new Date(new Date(at).getTime() - sh * 36e5).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
       return `<div class="call-card"><div class="call-time">${esc(time(at))}${their ? `<div class="call-tz">${esc(their)} ${esc(city)}</div>` : ""}</div>
-        <div class="call-main"><div class="row-title">${pname(p)} <span class="muted">· ${esc(p.firm || p.title)}</span></div>
+        <div class="call-main"><div class="row-title">${pname(p)}${p.firm || p.title ? ` <span class="muted">· ${esc(p.firm || p.title)}</span>` : ""}</div>
           <div class="row-sub">${p.phone ? esc(p.phone) + " · " : ""}best channel ${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</div>
           ${sheetLine(p, at)}
           <div class="call-btns">${st.open === ck || !at ? `<input type="datetime-local" class="dt" data-calldt="${esc(p.id)}" value="${esc((at || "").slice(0, 16))}">` : ""}

@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 57
+VERSION = 58
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2675,6 +2675,14 @@ def process_archive(state):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _del_capture(f, message):
+    """Remove a filed capture; already gone or changed meanwhile (404 / 409) is fine: it is read again next time."""
+    try: gh(f["path"], "DELETE", {"message": message, "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+    except urllib.error.HTTPError as e:
+        if e.code not in (404, 409, 422): raise
+        log("capture delete skipped:", f.get("name"), e.code)
+
+
 def process_captures(state, people, conns=()):
     """Profiles saved by the Safari script (state/captures/*.json): put each on the right person's card, then delete the file.
        Profiles of people you don't track are just deleted (nothing kept)."""
@@ -2689,13 +2697,15 @@ def process_captures(state, people, conns=()):
     profiles = json.loads(base64.b64decode(cur["content"]).decode()) if cur.get("content") else {}
     curt = gh("state/networking_threads.json") or {}
     threads = json.loads(base64.b64decode(curt["content"]).decode()) if curt.get("content") else {}
+    profiles0, threads0 = dict(profiles), dict(threads)
+    filed = []
     saved = conv = 0
     done_names = []
     for f in files:
         m_list = re.match(r"(\d{13})-(sent|connections|connect)\.json$", f.get("name", ""))   # read by MyApp itself
         if m_list:   # Sent / Connections pages: read by MyApp (requests sync), not here; removed after 2 days
             if not DRY and time.time() * 1000 - int(m_list.group(1)) > 2 * 86400e3:
-                gh(f["path"], "DELETE", {"message": "Old list removed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+                _del_capture(f, "Old list removed")
             continue
         try:
             c = json.loads(gh_bytes(f["path"]).decode("utf-8"))
@@ -2721,7 +2731,7 @@ def process_captures(state, people, conns=()):
             cut = iso(datetime.now(timezone.utc) - timedelta(days=120))
             state["live_events"] = [e for e in lev if e["at"] >= cut][-3000:]
             if not DRY:
-                gh(f["path"], "DELETE", {"message": "Live messages filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+                _del_capture(f, "Live messages filed")
             continue
         if c.get("kind") == "page":   # a Welcome to the Jungle offer you opened: kept for the fit check and the cover letter
             try:
@@ -2729,7 +2739,7 @@ def process_captures(state, people, conns=()):
             except Exception as e:
                 log("offer page filing failed:", repr(e))
             if not DRY:
-                gh(f["path"], "DELETE", {"message": "Offer page filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+                _del_capture(f, "Offer page filed")
             continue
         if c.get("kind") == "job":   # a LinkedIn job offer you opened: kept for the cover letter
             try:
@@ -2737,7 +2747,7 @@ def process_captures(state, people, conns=()):
             except Exception as e:
                 log("job offer filing failed:", repr(e))
             if not DRY:
-                gh(f["path"], "DELETE", {"message": "Job offer filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+                _del_capture(f, "Job offer filed")
             continue
         if c.get("kind") == "ping":
             if c.get("status") == "same": done_names.append(("same", c.get("n", "")[:40], True))
@@ -2748,7 +2758,7 @@ def process_captures(state, people, conns=()):
                     state["live_status"] = c["status"][6:] + " " + c.get("at", "")[11:16]
             elif str(c.get("status", "")).startswith("debug_"): log("capture problem in Safari:", c.get("status"))
             if not DRY:
-                gh(f["path"], "DELETE", {"message": "Ping read", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+                _del_capture(f, "Ping read")
             continue
         if c.get("n"):
             # same text as what MyApp already has → "already up to date" instead of "saved"
@@ -2768,19 +2778,18 @@ def process_captures(state, people, conns=()):
             profiles[pid] = {"text": c["t"][:15000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",
                              "tried": (profiles.get(pid) or {}).get("tried", [])}
             saved += 1
-        if not DRY:
-            gh(f["path"], "DELETE", {"message": "Capture filed", "sha": f["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+        filed.append(f)
+    # write first (merged into the latest file, retried if something else wrote meanwhile: no more 409), then remove the captures
     if saved and not DRY:
-        body = {"message": f"Profiles: {saved} captured in Safari", "content": base64.b64encode(json.dumps(profiles, ensure_ascii=False, indent=1).encode()).decode(),
-                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
-        if cur.get("sha"): body["sha"] = cur["sha"]
-        gh("state/networking_profiles.json", "PUT", body)
+        new_p = {k: v for k, v in profiles.items() if v is not (profiles0.get(k))}
+        gh_update("state/networking_profiles.json", lambda d: {**(d or {}), **new_p}, f"Profiles: {saved} captured in Safari")
     if conv and not DRY:
-        body = {"message": f"Conversations: {conv} captured in Safari", "content": base64.b64encode(json.dumps(threads, ensure_ascii=False, indent=1).encode()).decode(),
-                "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}
-        if curt.get("sha"): body["sha"] = curt["sha"]
-        gh("state/networking_threads.json", "PUT", body)
+        new_t = {k: v for k, v in threads.items() if v is not (threads0.get(k))}
+        gh_update("state/networking_threads.json", lambda d: {**(d or {}), **new_t}, f"Conversations: {conv} captured in Safari")
         people_stale()
+    if not DRY:
+        for f in filed:
+            _del_capture(f, "Capture filed")
     # Confirmation on the Mac (never on the LinkedIn page): what was just read
     uniq = list(dict(((k, n), (k, n, t)) for k, n, t in done_names).values())
     ok = [f"{n} ({k})" for k, n, t in uniq if t and k in ("profile", "conversation")]
