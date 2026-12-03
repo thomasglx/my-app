@@ -201,10 +201,12 @@ const Offers = (() => {
       : `${st.label.replace(" 🎉", "").toLowerCase()} ${fmtDate(v.status_at || v.first_seen)}`;
     const loc = cleanLoc(v.location) || (v.market && v.market !== "?" ? v.market : "");
     const via = viaLabel(v);
-    const options = Object.entries(STATUS).map(([k, s]) =>
+    // "Not interested" is the ✕ bubble on the card, not a menu item (still shown when an offer already has it)
+    const options = Object.entries(STATUS).filter(([k]) => k !== "not_interested" || v.status === k).map(([k, s]) =>
       `<option value="${k}" ${k === v.status ? "selected" : ""}>${s.label}</option>`).join("");
     return `
     <article class="card lvl-${esc(v.level)} ${st.cls}-card" data-id="${esc(v.offer_id)}">
+      ${v.status === "apply" ? `<button class="card-x" data-notint="${esc(v.offer_id)}" title="Not interested: remove this offer">✕</button>` : ""}
       <div class="card-top">
         <span class="prio lvl-${esc(v.level)}" title="${esc((v.priority_label || "").replace(/^[A-E]\d · /, ""))}">P${esc(v.level)}</span>
         ${v.tier === 1 ? `<span class="tag star" title="Top firm">★ Top firm</span>` : ""}
@@ -446,6 +448,8 @@ const Offers = (() => {
     $("list").addEventListener("focusout", hideTip);
     $("list").addEventListener("click", e => {
       const i = e.target.closest("[data-tip]"); if (i) { $("tooltip").hidden ? showTip(i) : hideTip(); return; } // tap on iPhone
+      const nx = e.target.closest("[data-notint]");
+      if (nx) { const o = state.exp.offers.find(x => x.offer_id === nx.dataset.notint); return save(nx.dataset.notint, { status: "not_interested" }, `${o ? o.company : ""} → Not interested`); }
       const ed = e.target.closest("[data-edit]"); if (ed) return openRename(ed.dataset.edit);
       const cv = e.target.closest("[data-clview], [data-clpaste]"); if (cv) return openCl(cv.dataset.clview || cv.dataset.clpaste);
       const cn = e.target.closest("[data-clnew]"); if (cn) { const o = state.exp.offers.find(x => x.offer_id === cn.dataset.clnew); return clRequest(cn.dataset.clnew, {}, o ? o.company : ""); }

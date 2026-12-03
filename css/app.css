@@ -874,3 +874,27 @@ details.net-card summary { cursor: pointer; }
 /* planned tasks: change the date */
 .tmove { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px 10px; }
 .tmove .dt { width: auto; }
+
+/* MyOffers: ✕ bubble = not interested (one click) */
+.card { position: relative; }
+.card-x { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line); background: #fff;
+  color: #8a8f93; font-size: 12px; line-height: 22px; text-align: center; cursor: pointer; padding: 0; box-shadow: 0 1px 4px rgba(0,0,0,.08); z-index: 2; }
+.card-x:hover { color: #fff; background: #C0392B; border-color: #C0392B; }
+
+/* MyNetworking → Tasks: one table */
+.tfilters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.chipb { border: 1px solid var(--line); background: #fff; border-radius: 16px; padding: 4px 11px; font-size: 13px; cursor: pointer; color: var(--deep); }
+.chipb span { color: var(--muted); margin-left: 3px; } .chipb.on { background: var(--deep); color: #fff; border-color: var(--deep); } .chipb.on span { color: #cfd8dc; }
+.tq { margin-left: auto; min-width: 240px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 13px; }
+.ttable { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.ttable th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; padding: 4px 8px 8px; border-bottom: 1px solid var(--line); }
+.ttable td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ttable tr:last-child td { border-bottom: 0; }
+.ttable .t-task { font-weight: 600; color: var(--deep); width: 46%; }
+.ttable .t-date { white-space: nowrap; width: 1%; }
+.ttable .t-x { width: 1%; text-align: right; }
+.tdate { border: 1px dashed transparent; background: none; padding: 2px 6px; border-radius: 6px; font: inherit; cursor: pointer; color: var(--deep); }
+.tdate:hover { border-color: var(--line); background: #fff; } .tdate.due { color: #A23A2A; font-weight: 600; } .tdate.none { color: var(--muted); }
+.tx { border: 0; background: none; color: #9aa0a4; cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 50%; } .tx:hover { background: #C0392B; color: #fff; }
+.linkb { border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer; margin-left: 6px; }
+.ptask { margin: 8px 0 4px; padding: 7px 10px; background: #F3F0E8; border-radius: 8px; font-size: 13px; color: var(--deep); }
