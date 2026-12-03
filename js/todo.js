@@ -15,10 +15,12 @@ const Todo = (() => {
   const fmtDay = s => new Date(s + "T12:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   const monday = s => { const d = new Date(s + "T12:00"); return addD(s, -((d.getDay() + 6) % 7)); };
   // colours = your Apple calendars
-  const SCH = ["SKEMA lessons", "#F08A24"], SW = ["work for school", "#B23CC8"], JOB = ["Get a job", "#0099A6"], ME = ["time for me/commute", "#E0B000"];
+  const SCH = ["SKEMA lessons", "#F08A24"], SW = ["work for school", "#B23CC8"], JOB = ["Get a job", "#0099A6"], ME = ["Personal", "#E0B000"];
   const KIND = { class: SCH, exam: ["Exams", "#1C2945"], study: SW, admin: SW,
     news: JOB, interview: JOB, networking: JOB, job: JOB, deadline: JOB, call: ["RDV (calls)", "#D93A2B"], sport: ["SPORT", "#3A7D2C"], build: ["Build MyApp", "#2D5DA8"],
     commute: ME, housework: ME, chores: ME, lunch: ME, dinner: ME, break: ME, rest: ME, free: ME, event: ME, travel: ME, busy: ["Busy", "#888"], other: ME };
+  // routine time kept free but never shown: meals, housework, commute home, free time (blank in the calendar)
+  const HIDDEN = new Set(["lunch", "dinner", "housework", "chores", "commute", "break", "rest", "free"]);
   const col = k => (KIND[k] || KIND.other)[1];
   const ADD_KINDS = [["event", "Personal appointment (fixed time)"], ["study", "Schoolwork"], ["job", "Get a job (application, test, prep)"], ["sport", "Sport"], ["build", "Build MyApp"], ["housework", "Housework"], ["other", "Personal"]];
   const st = { plan: {}, mis: {}, state: {}, rules: {}, notes: {}, tt: {}, open: null, page: "todo", week: null, pop: null, ask: null };
@@ -110,7 +112,8 @@ const Todo = (() => {
     const H0 = 6, H1 = 24, px = 56;
     const dl = (st.mis.missions || []).filter(x => x.deadline && !(st.state.mission_cancelled || {})[x.id]);
     const cols = days.map(d => {
-      const r = day(d);
+      const r = { ...day(d) }; r.blocks = r.blocks.filter(b => !HIDDEN.has(b.kind));
+      const undone = ((st.state.undone || {})[d]) || {};
       // blocks at the same time sit side by side (a call during your commute stays visible)
       const lane = new Map(), groups = [];
       r.blocks.forEach(b => { const s = Planner.m(b.start), e = Planner.m(b.end);
@@ -122,8 +125,11 @@ const Todo = (() => {
       const blocks = r.blocks.map(b => { const s = Planner.m(b.start), e = Planner.m(b.end); if (e <= H0 * 60) return "";
         const top = Math.max(0, (s - H0 * 60) / 60 * px) + 1, h = Math.max(16, (e - Math.max(s, H0 * 60)) / 60 * px - 3);
         const n = lanesOf(b), w = 100 / n, left = lane.get(b) * w;
-        return `<div class="cal-b ${b.done && !b.passed ? "done" : ""} ${b.passed ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(b.id.split("#")[0])}">
-          <b>${esc(b.start)}</b> ${esc(b.title)}${b.passed ? " ?" : b.done ? " ✓" : ""}</div>`; }).join("");
+        const bid = b.id.split("#")[0], no = !!undone[bid] || b.postponedFrom, yes = b.done && !b.passed;
+        // ✗ / ✓ on every block of today and earlier: tell MyApp if you did it (not ticked = not done, planned again)
+        const tk = d <= today() && b.kind !== "busy" ? `<span class="cal-tk">${no ? `<span class="tk-st no">✗</span>` : yes ? `<span class="tk-st yes">✓</span>` : `<button class="tkb" data-td="notdone" data-d="${d}" data-id="${esc(bid)}" title="Not done">✕</button><button class="tkb" data-td="tick" data-d="${d}" data-id="${esc(bid)}" title="Done">✓</button>`}</span>` : "";
+        return `<div class="cal-b ${yes ? "done" : ""} ${no ? "notdone" : ""} ${b.passed && !no ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(bid)}">
+          ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}</div>`; }).join("");
       const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("");
       return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
     }).join("");
@@ -183,8 +189,10 @@ const Todo = (() => {
     if (a === "tick") { st.pop = null; return setState(x => { x.done = x.done || {}; (x.done[d] = x.done[d] || {})[id] = new Date().toISOString(); if (x.postponed) delete x.postponed[id]; if (x.undone && x.undone[d]) delete x.undone[d][id]; }, "To Do: done " + id); }
     if (a === "undo") return setState(x => { if (x.done && x.done[d]) delete x.done[d][id]; }, "To Do: undo " + id);
     if (a === "notdone") { st.pop = null;
-      if (d === today()) return setState(x => { x.undone = x.undone || {}; (x.undone[d] = x.undone[d] || {})[id] = new Date().toISOString(); }, "To Do: not done " + id);
-      return setState(postponeLater(d, id), "To Do: postponed " + id); }
+      // recorded as not done (the morning run plans it again); a one-off task from an earlier day also comes back today
+      const mark = x => { x.undone = x.undone || {}; (x.undone[d] = x.undone[d] || {})[id] = new Date().toISOString(); if (x.done && x.done[d]) delete x.done[d][id]; };
+      if (d === today()) return setState(mark, "To Do: not done " + id);
+      return setState(x => { mark(x); postponeLater(d, id)(x); }, "To Do: postponed " + id); }
     if (a === "unbusy") return setState(x => { x.busy = x.busy || {}; x.busy[d] = (x.busy[d] || []).filter(y => y.id !== id); }, "To Do: busy removed");
     if (a === "pop") { st.pop = { d, id }; return render(); }
     if (a === "popclose") { st.pop = null; return render(); }

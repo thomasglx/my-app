@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 60
+VERSION = 61
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2402,7 +2402,7 @@ def process_calendar(state):
     want = {}
     for e in doc.get("events", []):
         if e.get("date", "") < today: continue
-        if e.get("kind") in ("free", "rest", "break"): continue          # free time stays blank
+        if e.get("kind") in ("free", "rest", "break", "lunch", "dinner", "housework", "chores", "commute"): continue   # kept free but blank
         cal = CAL_OF.get(e.get("kind"), PERSONAL_CAL)
         sig = hashlib.sha1(json.dumps([e.get("date"), e.get("start"), e.get("end"), e.get("title"), cal, e.get("allday", False)]).encode()).hexdigest()[:12]
         want[e["id"]] = dict(e, cal=cal, sig=sig)
