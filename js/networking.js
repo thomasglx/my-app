@@ -10,7 +10,7 @@ const Networking = (() => {
   // links to LinkedIn open in Safari, not in a new MyApp window (a plain link with target _blank, as if you clicked it)
   function openOut(url) { const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove(); }
   const PAGES = [["today", "Today"], ["claude", "✨ Claude's changes"], ["requests", "Requests"], ["replies", "Replies"], ["cold", "Cold messages"],
-                 ["calls", "Calls"], ["advice", "Call advice"], ["network", "People"],
+                 ["calls", "Calls"], ["tasks", "Tasks"], ["advice", "Call advice"], ["network", "People"],
                  ["interview", "Interview questions"], ["retrieve", "Profiles to complete"], ["prompts", "Prompts"], ["stats", "Stats"], ["settings", "Settings"]];
   const KIND = { first: "first_message", followup: "followup", reply: "reply", thanks: "thanks", keep_warm: "keep_warm" };
   const st = { base: null, ov: {}, inbox: null, prompts: null, profiles: null, offers: null, m: null, page: "today", q: "",
@@ -43,7 +43,7 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {} }); return model(); }
+    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {}, offerOv: inj.offerOv || {} }); return model(); }
     st.loadedAt = Date.now();
     let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
@@ -57,6 +57,7 @@ const Networking = (() => {
     if (keep.length) inbox = { ...(inbox || {}), events: [...((inbox || {}).events || []), ...keep] };
     Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
     st.notes = ((await GH.readJson(NOTES).catch(() => null)) || {}).notes || [];
+    st.offerOv = (await GH.readJson("state/overrides.json").catch(() => null)) || {};
     st.lastOv = clone(st.ov);
     persistAuto();
     model();
@@ -194,6 +195,7 @@ const Networking = (() => {
   // the best Claude draft for this person and kind: the scheduled / API draft for this exact situation,
   // or a newer one rewritten from your note or comment
   function bestAi(p, kind) {
+    if (/^task_/.test(kind)) return (st.ai || {})[p.id + ":" + kind] || null;
     const dk = p.st && NetEngine.draftKey(p);
     let ai = dk && dk.split(":")[1] === kind && (st.ai || {})[dk];
     if (!ai && dk && kind === "thanks") {          // one thank-you per call: accept the latest one written after the recap
@@ -215,6 +217,8 @@ const Networking = (() => {
     if (c && (!form || c.form === form)) return c;
     if (ai && form === ai.form) return (st.drafts[key] = { form, text: ai.text, original: ai.text, ai });
     form = form || NetEngine.form(p);
+    if (/^task_/.test(kind)) { const text = form === "en" ? `Hello ${p.name.split(" ")[0]},\n\n\n\nBest regards,\nThomas Galoux` : `Bonjour ${form === "tu" ? p.name.split(" ")[0] : (p.civility || "") + " " + p.name.split(" ").slice(-1)[0]},\n\n\n\nBonne journée,\nThomas Galoux`;
+      return (st.drafts[key] = { form, text: text.replace("Bonjour  ", "Bonjour "), original: text }); }
     const t = NetEngine.templates(promptOf(KIND[kind]));
     const tpl = t[form] || t.vous || t.tu || Object.values(t)[0] || "";
     const text = NetEngine.fill(tpl, p);
@@ -254,20 +258,21 @@ const Networking = (() => {
     save(OUTBOX, d => ({ ...(d || {}), items: ((d && d.items) || []).filter(x => x.id !== id) }), "cancel iMessage");
     document.getElementById("undo-bar").hidden = true; toast("Cancelled: nothing was sent", true);
   });
-  function composer(p, kind) {
+  function composer(p, kind, task) {
     const prev = st.drafts[p.id + ":" + kind];
     const d = draftFor(p, kind, prev ? prev.form : null) ;
     const form = d.form || NetEngine.form(p);
     const miss = NetEngine.unresolved(d.text);
-    const ch = kind === "reply" || kind === "keep_warm" ? p.st.bestChannel : "linkedin";
+    const ch = task ? (task.kind === "email" && p.email ? "email" : p.st.bestChannel) : kind === "reply" || kind === "keep_warm" ? p.st.bestChannel : "linkedin";
     const lr = p.st.s.lastRecv;
     const theirs = kind !== "reply" || !lr ? "" : lr.text ? `<div class="their"><span>${esc(CH[lr.channel] || "")} · ${fmtT(lr.at)}</span>${esc(lr.text)}</div>`
       : lr.digest ? `<div class="their"><span>LinkedIn · ${fmtT(lr.at)}</span>LinkedIn's e-mail doesn't include the text. <a href="${esc(lr.thread_url || "https://www.linkedin.com/messaging/")}" target="_blank" rel="noopener">Open the conversation ↗</a></div>` : "";
     const rc = kind === "thanks" ? recapsOf(p)[0] : null;
     const recapBox = rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
-    return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}">${theirs}${recapBox}
+    const taskBox = task ? `<div class="their"><span>Task${task.src === "call" ? " from your call" : task.src === "conversation" ? " from your conversation" : ""}</span>${esc(task.text)}${task.why ? `<br><span class="muted">${esc(task.why)}</span>` : ""}</div>` : "";
+    return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}"${task ? ` data-task-id="${esc(task.id)}"` : ""}>${theirs}${recapBox}${taskBox}
       <div class="comp-top"><div class="seg small">${["tu", "vous", "en"].map(f => `<button class="seg-b ${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f}</button>`).join("")}</div>
-        <span class="muted small">${d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…"
+        <span class="muted small">${task && !d.ai ? "✨ Claude is writing this message (about a minute)…" : d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…"
         : kind === "reply" && lr && (lr.partial || !lr.text) ? "Open the conversation once (LinkedIn) so Claude gets their full message and writes your reply" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
       ${miss.length ? `<div class="comp-miss">To fill: ${miss.map(esc).join(" · ")}</div>` : ""}
@@ -322,12 +327,13 @@ const Networking = (() => {
       out.push({ what: "their phone number", btn: `<button class="btn mini need-fix" data-person="${esc(p.id)}">Add the number</button>` });
     return out;
   }
-  const redden = (html, nd) => !nd.length ? html : html.replace('class="row ', 'class="row need ')
+  // what Claude lacks: a small tag + the fix button; the whole row turns red only when it's urgent (late reply, call today)
+  const redden = (html, nd, urgent) => !nd.length ? html : html.replace('class="row ', urgent ? 'class="row need ' : 'class="row needsoft ')
     .replace('<div class="row-side">', `<div class="row-side">${nd.map(n => n.btn).join("")}`)
     .replace('</div></div><div class="row-side">', `<div class="need-line">Claude needs ${nd.map(n => esc(n.what)).join(" and ")}</div></div></div><div class="row-side">`);
   const msgRow = (p, kind, sub, task = kind) => {
     const k = p.id + ":" + kind, ks = p.id + ":" + task + ":skip";
-    return redden(prow(p, sub, (kind === "first" ? "" : when(p.st.due)) + needBtn(p, task) + writeBtn(p, kind), st.open === ks ? ks : k), needs(p, kind)) + (st.open === k ? composer(p, kind) : "") + (st.open === ks ? needForm(p, task) : "");
+    return redden(prow(p, sub, (kind === "first" ? "" : when(p.st.due)) + needBtn(p, task) + writeBtn(p, kind), st.open === ks ? ks : k), needs(p, kind), kind === "reply" && p.st.due && p.st.due < todayIso()) + (st.open === k ? composer(p, kind) : "") + (st.open === ks ? needForm(p, task) : "");
   };
   const kpi = (label, val, sub = "", cls = "") => `<div class="kpi ${cls}"><div class="kpi-label">${label}</div><div class="kpi-val">${val}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ""}</div>`;
   const gauge = (n, max) => { const pct = Math.min(100, Math.round(100 * n / max)); return `<div class="gauge"><i style="width:${pct}%" class="${pct >= 90 ? "hot" : ""}"></i></div>`; };
@@ -396,34 +402,69 @@ const Networking = (() => {
     if (!m[3] && NetEngine.diff(iso, T) > 120) iso = `${y + 1}${iso.slice(4)}`;
     return iso;
   }
-  function promises() {
-    const done = st.ov.promises_done || {}, T = todayIso();
-    const todo = (st.advice && st.advice.todo) || null;
-    if (todo) return todo.concat(st.ov.reader_tasks || []).filter(t => !done[t.id] && person(t.person))
-      .map(t => ({ id: t.id, pid: t.person, text: t.text, due: t.due || dueIn(t.text), prio: +t.priority || 2 }))
-      .sort((a, b) => a.prio - b.prio || (a.due || "9999").localeCompare(b.due || "9999"));   // most important first, then by date
-    const out = [];
-    st.m.P.forEach(p => recapsOf(p).slice(0, 1).forEach(r => {
-      if (NetEngine.diff(NetEngine.day(r.at), T) > 30) return;
-      const L = String(r.text || "").split("\n").map(x => x.trim());
-      const i = L.findIndex(x => /^#*\s*C\.\s*(À faire|A faire)/i.test(x)); if (i < 0) return;
-      let cur = null;
-      for (const x of L.slice(i + 1)) {
-        if (/^#*\s*[D-H]\.\s/.test(x) || /^Calls ·/.test(x)) break;
-        if (x.startsWith("→")) { cur = x.slice(1).trim(); out.push({ id: r.id + ":" + out.length, pid: p.id, text: cur }); }
-        else if (cur && x) out[out.length - 1].text += " " + x;
-      }
-    }));
-    return out.map(o => ({ ...o, text: o.text.replace(/\{\/?[rgb]\}|\*\*/g, "") }))
-      .filter(o => !done[o.id] && !/remerciement|thank-you|merci/i.test(o.text)
-        && /envoy|cv\b|contact|écri|ecri|mise en relation|présent|postul|candidat|relanc|rencontr|demand|appel|e-mail|mail|linkedin|prévenir|recontact|transmett/i.test(o.text))
-      .map(o => ({ ...o, due: o.due || dueIn(o.text) })).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
+  /* ------------------------------------------------------------ planned tasks
+     A task = one precise action for one contact (message, e-mail, CV, apply at a named firm), with a date or an event:
+     they accept your request (message the day after) / you apply to an offer in MyOffers. Sources: your call recaps (advice.todo),
+     Claude reading your conversations and "No need" reasons (ov.reader_tasks), tasks you add (ov.tasks_new).
+     Your date changes: ov.task_due. Done / removed: ov.promises_done. On its date a task feeds Today with Claude's draft. */
+  const APPLIED = ["applied", "online_test", "interview", "offer"];
+  function offerState(id) {
+    const o = (st.offerOv || {})[id]; if (o && o.status) return { status: o.status, at: o.set_at || "" };
+    const x = ((st.offers || {}).offers || []).find(z => z.offer_id === id); return { status: x ? x.status : "", at: x ? x.status_at || "" : "" };
   }
-  const promiseRow = o => { const p = person(o.pid); return `<div class="row"><div class="row-main click" data-recapof="${esc(o.pid)}"><div class="row-title">${esc(o.text)}</div><div class="row-sub">${esc(p ? p.name : "")}${p && p.firm ? " · " + esc(p.firm) : ""}</div></div>
-      <div class="row-side">${o.prio === 1 ? `<span class="prio-h" title="High priority">● high</span>` : ""}${o.due ? when(o.due) : ""}<button class="btn mini ghost" data-promisex="${esc(o.id)}" title="Not needed: remove it">✕</button><button class="btn mini" data-promise="${esc(o.id)}">Done ✓</button></div></div>`; };
-  // to-dos due within a week (or tied to an event) first; later ones behind "See more"
-  const todoCard = (key, pr) => { const soon = NetEngine.addDays(todayIso(), 7), now = pr.filter(o => !o.due || o.due <= soon), later = pr.filter(o => o.due && o.due > soon);
-    return card("To do from your calls", now.length, (now.map(promiseRow).join("") || empty("Nothing due this week.")) + (later.length ? more(key, later.map(promiseRow), 0) : "")); };
+  const taskKind = t => t.kind || (/e-?mail/i.test(t.text) ? "email" : /^(apply|postul)/i.test(t.text) ? "apply" : "message");
+  function tasks() {
+    const done = st.ov.promises_done || {}, moved = st.ov.task_due || {}, T = todayIso(), seen = new Set();
+    return [...((st.advice && st.advice.todo) || []), ...(st.ov.reader_tasks || []), ...(st.ov.tasks_new || [])]
+      .filter(t => t && t.id && !seen.has(t.id) && seen.add(t.id) && !done[t.id] && person(t.person))
+      .map(t => {
+        const p = person(t.person), tr = t.trigger || null;
+        let fired = "", wait = "";
+        if (tr && tr.on === "accepted") {
+          if (p.st.s.acc) fired = NetEngine.addDays(NetEngine.day(p.st.s.acc.at), 1);       // never the day they accept
+          else wait = `When ${p.name} accepts your request`;
+        }
+        if (tr && tr.on === "applied") {
+          const o = offerState(tr.offer_id);
+          if (APPLIED.includes(o.status)) fired = o.at ? NetEngine.day(o.at) : T; else wait = `When you've applied to the ${tr.label || "offer"}`;
+        }
+        const due = moved[t.id] || (tr ? fired : t.due || "");
+        const ref = t.referrer && person(t.referrer);
+        return { id: t.id, pid: t.person, p, text: t.text, why: t.why || "", kind: taskKind(t), due, wait: due ? "" : wait, trigger: tr, referrer: ref ? ref.name : "",
+                 prio: +t.priority || 2, src: t.source === "claude-reader" ? "conversation" : t.recap_id ? "call" : "you" };
+      })
+      .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || a.prio - b.prio);
+  }
+  const dueTasks = () => tasks().filter(t => t.due && t.due <= todayIso());
+  // people with a task message due today: the task replaces their cold / keep-in-touch message (no double message)
+  const taskPeople = () => new Set(dueTasks().filter(t => t.kind !== "apply").map(t => t.pid));
+  const laterTaskPeople = () => new Set(tasks().filter(t => t.kind !== "apply" && (!t.due || t.due > todayIso())).map(t => t.pid));
+  const tkind = t => "task_" + t.id;
+  const taskSide = (t, compact) => { const mk = "tmove:" + t.id, wk = t.pid + ":" + tkind(t);
+    return `${t.due ? when(t.due) : ""}${t.wait ? "" : t.kind === "apply" ? `<a class="btn mini ghost" href="#offers">MyOffers →</a>` : `<button class="btn mini ${st.open === wk ? "" : "primary"}" data-open="${esc(wk)}">${st.open === wk ? "Close" : t.kind === "email" ? "Write e-mail" : "Write"}</button>`}
+      <button class="btn mini ghost" data-open="${esc(mk)}" title="Change the date">${st.open === mk ? "Close" : "📅"}</button><button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed: remove it">✕</button><button class="btn mini" data-promise="${esc(t.id)}">Done ✓</button>`; };
+  const moveForm = t => { const T = todayIso(), opt = [["Tomorrow", NetEngine.addDays(T, 1)], ["+1 week", NetEngine.addDays(t.due && t.due > T ? t.due : T, 7)], ["+1 month", NetEngine.addDays(t.due && t.due > T ? t.due : T, 30)]];
+    return `<div class="tmove"><span class="muted small">New date</span><input type="date" class="dt" data-tdue="${esc(t.id)}" value="${esc(t.due || "")}">${opt.map(([l, d]) => `<button class="btn mini ghost" data-tset="${esc(t.id)}" data-d="${d}">${l}</button>`).join("")}${t.due && t.trigger ? `<button class="btn mini ghost" data-tset="${esc(t.id)}" data-d="">Back to the event</button>` : ""}</div>`; };
+  const taskRow = t => {
+    const p = t.p, wk = t.pid + ":" + tkind(t), sub = [t.referrer ? `Cite ${esc(t.referrer)}` : "", t.wait ? esc(t.wait) : "", t.why ? `<span class="muted">${esc(t.why)}</span>` : ""].filter(Boolean).join(" · ");
+    const nd = t.due && t.due <= todayIso() && t.kind !== "apply" ? needs(p, "first") : [];
+    return redden(`<div class="row ${st.open === wk ? "is-open" : ""}"><div class="row-main"><div class="row-title">${t.prio === 1 ? `<span class="prio-h" title="High priority">●</span> ` : ""}${esc(t.text)}</div>
+      <div class="row-sub">${pname(p)}${p.firm ? " · " + esc(p.firm) : ""}${sub ? " · " + sub : ""}</div></div><div class="row-side">${taskSide(t)}</div></div>`, nd)
+      + `${st.open === "tmove:" + t.id ? moveForm(t) : ""}${st.open === wk ? composer(p, tkind(t), t) : ""}`;
+  };
+  P.tasks = () => {
+    const all = tasks(), T = todayIso(), wk = NetEngine.addDays(T, 7);
+    const now = all.filter(t => t.due && t.due <= T), week = all.filter(t => t.due > T && t.due <= wk), later = all.filter(t => t.due > wk),
+          ev = all.filter(t => !t.due && t.wait), nod = all.filter(t => !t.due && !t.wait);
+    const done = Object.keys(st.ov.promises_done || {}).length;
+    return `<div class="page-intro">Every precise action you owe someone, with its date or the event that starts it. On its date it goes to Today with the message ready. ${tip("Tasks come from your call recaps, from Claude reading your conversations, and from your notes and \"No need\" reasons. Vague dates are set by Claude to the closest estimate (\"later\" = in a month). 📅 changes the date.")}</div>` +
+      card("Due now", now.length, now.map(taskRow).join("") || empty("Nothing due today.")) +
+      card("Next 7 days", week.length, week.map(taskRow).join("") || empty("Nothing this week.")) +
+      (later.length ? card("Later", later.length, later.map(taskRow).join("")) : "") +
+      card("Waiting for an event", ev.length, ev.map(taskRow).join("") || empty("No task waiting for an event.")) +
+      (nod.length ? card("No date yet", nod.length, `<div class="hint">These don't go to Today until you give them a date (📅).</div>` + nod.map(taskRow).join("")) : "") +
+      (done ? `<div class="muted small" style="margin-top:8px">${done} task${done > 1 ? "s" : ""} done or removed.</div>` : "");
+  };
   // Today's limits as small boxes; a box turns red when you go over your own limit
   // grey explanations live behind a ❓: hover (or tap) to read them
   const tip = text => `<span class="qtip" tabindex="0" data-tip-text="${esc(text)}">?</span>`;
@@ -523,33 +564,31 @@ const Networking = (() => {
     const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.filter(free).map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
-    // Needs you: everything where Claude lacks something, a call to confirm, an overdue to-do. Fix it here in one click.
-    const nyou = [];
-    const addN = (p, kind, label) => { const nd = needs(p, kind); if (nd.length) nyou.push(redden(prow(p, `${esc(label)}`, ""), nd)); };
-    t.replies.filter(free).forEach(p => addN(p, "reply", "Reply to send"));
-    st.m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && NetEngine.diff(todayIso(), NetEngine.day(p.st.s.callBooked.call_at)) <= 4 && NetEngine.day(p.st.s.callBooked.call_at) >= todayIso())
-      .forEach(p => addN(p, "call", `Call ${fmtT(p.st.s.callBooked.call_at)}: needed for the call sheet`));
-    t.thanks.filter(free).forEach(p => addN(p, "thanks", "Thank-you to send"));
-    t.callLog.forEach(p => nyou.push(prow(p, `Call ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`).replace('class="row ', 'class="row need ')));
-    promises().filter(o => o.due && o.due < todayIso()).forEach(o => { const p = person(o.pid); if (p) nyou.push(promiseRow(o).replace('class="row"', 'class="row need"').replace('<div class="row-sub">', `<div class="need-line">Overdue since ${esc(fmt(o.due))}</div><div class="row-sub">`)); });
-    if (nyou.length) out.push(card("Needs you", nyou.length, nyou.join(""), "need-card"));
     out.push(card("Replies to send", rep.length, rep.join("") || empty("Nobody waiting for your answer."), "accent"));
     const oth = otherMsgs();
     if (oth.length) out.push(card("Other LinkedIn messages", oth.length, `<div class="hint">People you don't track who wrote to you on LinkedIn.</div>` + oth.map(p => prow(p, snipT(p.st.s.lastRecv) + ` · ${esc(fmtT(p.st.s.lastRecv.at))}`,
       `<a class="btn mini primary" href="${esc(liUrl(p, "reply"))}" target="_blank" rel="noopener">Open the conversation ↗</a>${p.passive ? `<button class="btn mini ghost" data-act="track" data-pid="${esc(p.id)}">Track</button>` : ""}<button class="btn mini ghost" data-act="other-x" data-pid="${esc(p.id)}" title="Seen, nothing to do">✕</button>`)).join("")));
-    const calls = [...t.callLog.map(p => prow(p, `Call planned ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `${recBtn(p)}<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)),
-      ...t.calls.map(p => redden(prow(p, fmtT(p.st.s.callBooked.call_at), `${NetEngine.day(p.st.s.callBooked.call_at) === todayIso() ? recBtn(p) + `<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>` : `<a class="btn mini ghost" href="#networking/calls">Calls →</a>`}`), needs(p, "call"))),
+    // Today's calls, small: time + name; the sheet and details are on the Calls page
+    const T = todayIso(), callsToday = t.calls.filter(p => NetEngine.day(p.st.s.callBooked.call_at) === T);
+    const nextCall = st.m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && NetEngine.day(p.st.s.callBooked.call_at) > T).sort((a, b) => a.st.s.callBooked.call_at.localeCompare(b.st.s.callBooked.call_at))[0];
+    const calls = [...t.callLog.map(p => prow(p, `Call ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `${recBtn(p)}<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow with a message to find another moment">Didn't happen</button><button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)),
+      ...callsToday.map(p => redden(prow(p, `<b>${esc(new Date(p.st.s.callBooked.call_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}</b>${p.phone ? " · " + esc(p.phone) : ""}`, `${recBtn(p)}<a class="btn mini ghost" href="#networking/calls">Sheet →</a><button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`), needs(p, "call"), true)),
       ...(t.reschedule || []).filter(free).map(p => msgRow(p, "keep_warm", esc(p.st.info) + " · find another moment")),
       ...t.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
         ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
-        <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`),
-      ...t.thanks.filter(free).map(p => msgRow(p, "thanks", esc(p.st.info)))];
-    out.push(card("Calls & thank-yous", calls.length, calls.join("") || empty("No call today.")));
+        <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`)];
+    out.push(card("Calls today", calls.length, (calls.join("") || empty("No call today.")) + (nextCall ? `<div class="hint">Next: <a href="#networking/calls">${esc(nextCall.name)} · ${esc(fmtT(nextCall.st.s.callBooked.call_at))}</a></div>` : "")));
+    // Thank-you notes: one per call, the day after, from the recap
+    const th = t.thanks.filter(free).map(p => msgRow(p, "thanks", esc(p.st.info)));
+    out.push(card("Thank-you notes", th.length, th.join("") || empty("No thank-you to send.")));
+    // Planned tasks due today (or overdue, or just started by their event), with Claude's draft
+    const dt = dueTasks();
+    out.push(card("Tasks for today", dt.length, (dt.map(taskRow).join("") || empty("No task due today.")) + `<div class="hint"><a href="#networking/tasks">All tasks →</a></div>`));
     // Cold messages for today: follow-ups due first, then new connections, then old connections; the first ones fit in your daily limit
-    const left = st.m.counters.msgLeft, T = todayIso();
-    const cold = [...t.followups.filter(free).map(p => msgRow(p, "followup", esc(p.st.info))), ...t.first.filter(free).map(p => msgRow(p, "first", esc(p.st.info))),
-                  ...t.dormant.filter(free).map(p => msgRow(p, "first", esc(p.st.info)))];
-    const warm = t.keepWarm.filter(free).map(p => msgRow(p, "keep_warm", esc(p.st.info)));
+    const left = st.m.counters.msgLeft, tp = taskPeople(), lp = laterTaskPeople(), ok = p => free(p) && !tp.has(p.id);
+    const cold = [...t.followups.filter(ok).map(p => msgRow(p, "followup", esc(p.st.info))), ...t.first.filter(ok).filter(p => !lp.has(p.id)).map(p => msgRow(p, "first", esc(p.st.info))),
+                  ...t.dormant.filter(ok).map(p => msgRow(p, "first", esc(p.st.info)))];
+    const warm = t.keepWarm.filter(ok).filter(p => !lp.has(p.id)).map(p => msgRow(p, "keep_warm", esc(p.st.info)));
     const waiting = st.m.P.filter(p => !free(p)).length;
     // only what fits in today's limit: the others come back tomorrow
     out.push(card("Cold messages for today", Math.min(cold.length, left),
@@ -557,8 +596,6 @@ const Networking = (() => {
       (cold.length ? cold.slice(0, left).join("") + (cold.length > left && left ? `<div class="hint">${cold.length - left} more wait for tomorrow.</div>` : "") : empty("No cold message due today.")) +
       (waiting ? `<div class="hint">✨ ${waiting} message${waiting > 1 ? "s are" : " is"} being rewritten by Claude from your comment: back here when ready (see <a href="#networking/claude">Claude's changes</a>).</div>` : "")));
     if (warm.length) out.push(card("Keep in touch", warm.length, more("today-warm", warm, 3)));
-    const pr = promises();
-    if (pr.length) out.push(todoCard("today-prom", pr));
     return out.join("");
   };
   // a message you commented on leaves Today until Claude has rewritten it
@@ -693,7 +730,6 @@ const Networking = (() => {
         ${isToday ? recBtn(p, true) : ""}</div>`; };
     const days = {}; up.forEach(p => { const d = NetEngine.day(p.st.s.callBooked.call_at) || "To set"; (days[d] = days[d] || []).push(p); });
     const dayLabel = d => d === "To set" ? "Date to set" : d === T ? "Today" : NetEngine.diff(T, d) === 1 ? "Tomorrow" : new Date(d + "T12:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
-    const pr = promises();
     // calls you proposed at a precise time, not answered yet
     const tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
     const tbcRow = x => prow(x.p, `<b>${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || "at " + x.at.slice(11))}</b> · you proposed it ${esc(fmt(x.msg.at))}${x.msg.channel && x.msg.channel !== "linkedin" ? " (" + esc(CH[x.msg.channel] || x.msg.channel) + ")" : ""}, waiting for their answer`,
@@ -1256,7 +1292,7 @@ const Networking = (() => {
     const msg = r.draft_text ? `<div class="ch-msg"><div><span class="muted small">Message before</span><div class="ch-t">${esc(((n.context || {}).draft || {}).text || "(template)")}</div></div>
       <div><span class="muted small">Message after</span><div class="ch-t">${esc(r.draft_text)}</div></div></div>` : "";
     const hid = (r.hidden_labels || []).length ? `<div class="muted small">Removed from the history: ${r.hidden_labels.map(esc).join(" · ")}</div>` : "";
-    const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length || (r.tasks || []).length);
+    const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length || (r.tasks || []).length || (r.tasks_done || []).length);
     const proof = fields || msg || hid ? `<details class="ch-proof"><summary>Show before → after</summary>${fields ? `<table class="ch-tab"><tr><th></th><th>Before</th><th>After</th></tr>${fields}</table>` : ""}${hid}${msg}
       ${canUndo ? `<div class="ch-undo"><button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo these changes</button></div>` : ""}</details>` : "";
     return `<div class="ch-row"><div class="ch-main"><div>${withName ? `<b class="click" data-person="${esc(n.person)}">${esc(n.name || (person(n.person) || {}).name || n.person)}</b> ` : ""}${badge} <span class="muted small">· ${esc(fmtT(n.at))}</span></div>
@@ -1284,6 +1320,8 @@ const Networking = (() => {
       save(OVR, d => ({ ...d, deleted_events: (d.deleted_events || []).filter(x => !back.has(x)) }), "undo note (events back)"); }
     if ((r.events || []).length) { const gone = new Set(r.events); st.ov.events = (st.ov.events || []).filter(e => !gone.has(e.id)); model();
       save(OVR, d => ({ ...d, events: (d.events || []).filter(e => !gone.has(e.id)) }), "undo note (call)"); }
+    if ((r.tasks_done || []).length) { const back = new Set(r.tasks_done), pd = { ...(st.ov.promises_done || {}) }; back.forEach(k => delete pd[k]); st.ov.promises_done = pd;
+      save(OVR, d => { const x = { ...(d.promises_done || {}) }; back.forEach(k => delete x[k]); return { ...d, promises_done: x }; }, "undo tasks done"); }
     if ((r.tasks || []).length) { const gone = new Set(r.tasks); st.ov.reader_tasks = (st.ov.reader_tasks || []).filter(x => !gone.has(x.id));
       save(OVR, d => ({ ...d, reader_tasks: (d.reader_tasks || []).filter(x => !gone.has(x.id)) }), "undo reader tasks"); }
     if (r.draft_key) { const k = r.draft_key; if (st.ai[k] && st.ai[k].note === nid) delete st.ai[k]; if (p) delete st.drafts[p.id + ":" + k.split(":")[1]];
@@ -1464,11 +1502,12 @@ const Networking = (() => {
       return toast("Copied. Paste it in LinkedIn, then press Sent ✓", true);
     }
     if (btn.dataset.act === "sent") {
-      const e = ev(pid, "message_sent", { kind: kind === "reply" ? "reply" : kind, channel: btn.dataset.ch || "linkedin", text, ...(d.original && d.original !== text ? { draft: d.original } : {}), ...(d.ai ? { ai_draft: true } : {}) });
+      const e = ev(pid, "message_sent", { kind: /^task_/.test(kind) ? "task" : kind, ...(box.dataset.taskId ? { task: box.dataset.taskId } : {}), channel: btn.dataset.ch || "linkedin", text, ...(d.original && d.original !== text ? { draft: d.original } : {}), ...(d.ai ? { ai_draft: true } : {}) });
       if (box.dataset.net) {
         const n = st.m.network.find(x => x.key === box.dataset.net);
         newPerson({ id: pid, name: n.name, title: n.headline, firm: "", lang: "FR", alumni: n.school || "", origin: "network", seniority: "", notes: [] }, [e], "first message " + n.name);
       } else addEvents([e], `${kind} sent to ${person(pid).name}`);
+      if (box.dataset.taskId) { const tid = box.dataset.taskId; st.ov.promises_done = { ...(st.ov.promises_done || {}), [tid]: nowIso() }; save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), [tid]: nowIso() } }), "task done (message sent)"); }
       st.open = null; delete st.drafts[key]; render();
     }
   }
@@ -1540,6 +1579,7 @@ const Networking = (() => {
     if (fd) { const k = fd.dataset.firmdone, cur = { ...(st.ov.firm_done || {}), [k]: todayIso() }; st.ov.firm_done = cur; render();
       toast("Done for today ✓ · open Sent invitations once later so MyApp adds the people", true);
       return save(OVR, d => ({ ...d, firm_done: { ...(d.firm_done || {}), [k]: todayIso() } }), "firm done for today"); }
+    const ts = t.closest("[data-tset]"); if (ts) return setTaskDue(ts.dataset.tset, ts.dataset.d);
     const px = t.closest("[data-promisex]");
     if (px) { const cur = { ...(st.ov.promises_done || {}), [px.dataset.promisex]: "x" + nowIso() }; st.ov.promises_done = cur; render(); toast("Removed", true);
       return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "to-do removed (not needed)"); }
@@ -1572,7 +1612,13 @@ const Networking = (() => {
       }
     }
   }
+  function setTaskDue(id, d) {
+    const cur = { ...(st.ov.task_due || {}) }; if (d) cur[id] = d; else delete cur[id];
+    st.ov.task_due = cur; st.open = null; render(); toast(d ? "Moved to " + fmt(d) : "Back to its event", true);
+    save(OVR, x => { const td = { ...(x.task_due || {}) }; if (d) td[id] = d; else delete td[id]; return { ...x, task_due: td }; }, "task date");
+  }
   function onChange(e) {
+    const td = e.target.closest("[data-tdue]"); if (td && td.value) return setTaskDue(td.dataset.tdue, td.value);
     const dt = e.target.closest("[data-calldt]");
     if (dt && dt.value) { const p = person(dt.dataset.calldt); addEvents([ev(p.id, "call_booked", { call_at: dt.value })], "call date " + p.name); }
   }
@@ -1651,10 +1697,11 @@ const Networking = (() => {
   function badges() {
     const t = st.m.today;
     const n = { today: t.replies.length + t.callLog.length + t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).length + t.interviews.filter(x => !x.at).length
-                  + otherMsgs().length + Math.min(t.followups.length + t.first.length + t.dormant.length, st.m.counters.msgLeft),
+                  + otherMsgs().length + dueTasks().length + t.thanks.length + Math.min(t.followups.length + t.first.length + t.dormant.length, st.m.counters.msgLeft),
                 requests: st.m.counters.reqLeft ? t.firms.length + t.referred.length : 0, replies: t.replies.length, others: otherMsgs().length,
                 cold: t.first.length + t.followups.length + t.keepWarm.length,
                 calls: st.m.P.filter(p => ["call", "call_log", "thanks"].includes(p.st.stage)).length + NetEngine.proposals(st.m, todayIso(), st.ov.proposals_done).length,
+                tasks: dueTasks().length,
                 claude: (st.notes || []).filter(n => !n.seen && n.status !== "undone" && n.status !== "pending").length,
                 retrieve: st.profiles ? st.m.P.filter(p => CAPTURE_STAGES.includes(p.st.stage) && !st.profiles[p.id]?.text).length : 0 };
     Object.entries(n).forEach(([k, v]) => { const el = $("nb-" + k); if (el) el.textContent = v || ""; });
@@ -1851,6 +1898,22 @@ const Networking = (() => {
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "",
         agenda: st.m.P.filter(x => x.st.stage === "call" && x.st.s.callBooked).map(x => `${x.name}: call ${x.st.s.callBooked.call_at}`).slice(0, 10) };
     }
+    // planned tasks due today: their message, written from the task, the conversation, the recaps and the profile
+    for (const tk of dueTasks().filter(x => x.kind === "message" || x.kind === "email")) {
+      const p = tk.p, key = p.id + ":task_" + tk.id;
+      if (asked.has(key) || (st.ai || {})[key]) continue;
+      const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "";
+      const conv = p.evs.filter(e => e.kind !== "call_sheet" && ["message_sent", "message_received", "call_done", "call_booked", "note", "contact_logged", "skipped", "handled"].includes(e.type))
+        .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || e.reason || e.note || "").slice(0, e.kind === "recap" ? 9000 : 1500) }));
+      const refP = tk.referrer ? st.m.P.find(x => x.name === tk.referrer) : null;
+      const th = (st.threads || {})[p.id];
+      items[key] = { key, kind: "task", prompt_id: "task", form: NetEngine.form(p), channel: tk.kind === "email" && p.email ? "email" : p.st.bestChannel, reason: tk.text, at: nowIso(),
+        task: { text: tk.text, why: tk.why, from: tk.src, due: tk.due, type: tk.kind, event: tk.trigger ? tk.trigger.on : "", referrer: refP ? { name: refP.name, firm: refP.firm, title: refP.title,
+          how: recapsOf(refP).slice(0, 1).map(r => String(r.text || "").slice(0, 3000))[0] || "" } : null },
+        person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
+                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", email: p.email || "" },
+        profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "", agenda: [] };
+    }
     const keys = Object.keys(items); if (!keys.length) return;
     keys.forEach(k => asked.add(k));
     try { await GH.updateJson(DREQ, d => ({ requests: { ...((d || {}).requests || {}), ...items } }), "Draft requests: " + keys.length); }
@@ -1864,7 +1927,7 @@ const Networking = (() => {
     if (!fresh.length) return;
     st.ai = d.drafts || {};
     if (!st.open && !(document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))) render();
-    toast("Reply draft ready" + (fresh.length > 1 ? `s (${fresh.length})` : ""), true);
+    toast("Draft ready" + (fresh.length > 1 ? `s (${fresh.length})` : ""), true);
   }
   setInterval(pollDrafts, 15000);
   setInterval(requestDrafts, 20000);

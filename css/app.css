@@ -868,3 +868,9 @@ details.net-card summary { cursor: pointer; }
 .btn.need-fix { border-color: #C0392B; color: #A23A2A; background: #fff; }
 .net-card.need-card { border-color: #E3A89D; } .net-card.need-card h3 { color: #A23A2A; }
 .ask { color: #A23A2A !important; border-color: #E3A89D !important; }
+/* what Claude lacks, when not urgent: a small tag, not a red row */
+.row.needsoft .need-line { display: inline-block; color: #8a5a00; background: #FFF4DC; border-radius: 10px; padding: 1px 8px; font-size: 11.5px; font-weight: 600; }
+.row.needsoft .btn.need-fix { border-color: #d9a441; color: #8a5a00; background: #fff; }
+/* planned tasks: change the date */
+.tmove { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px 10px; }
+.tmove .dt { width: auto; }

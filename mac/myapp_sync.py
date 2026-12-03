@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 56
+VERSION = 57
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1811,6 +1811,15 @@ information manque (une date, une réponse à une question personnelle), mets-la
 person.how_known et person.context sont des faits donnés par Thomas lui-même : respecte-les toujours.
 Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
 
+TASK_RULES = """Tu écris pour Thomas Galoux (étudiant MSc FMI à SKEMA, vise l'equity research / l'analyse buy-side) le message d'une tâche
+planifiée qui tombe aujourd'hui (« task ») : une action précise envers cette personne, décidée dans un call, une conversation ou une note.
+Fais exactement cette action, de façon humaine, en reliant le message à ce qui s'est dit (conversation, comptes rendus de call, notes).
+Suis exactement son prompt ci-dessous. Même langue et même tu/vous que la conversation (person.form_pref ou « form » sinon).
+task.referrer : la personne qui l'a recommandé ; cite-la dès la première phrase. task.type = "email" : un e-mail (pas d'objet dans le texte).
+Ne jamais mentionner l'entreprise de son père ni son modèle de scoring. N'invente aucun fait : une info qui manque va entre crochets [à compléter].
+person.how_known et person.context sont des faits donnés par Thomas lui-même : respecte-les toujours.
+Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
+
 
 def anthropic_call(key, system, user, max_tokens=1200, model=None):
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
@@ -1846,8 +1855,8 @@ def process_draft_requests(state):
         if k in drafts_doc.get("drafts", {}): done.append(k); continue
         if tries.get(k, 0) >= 3: done.append(k); continue
         tries[k] = tries.get(k, 0) + 1
-        system = DRAFT_RULES + "\n\n## Son prompt « " + it.get("prompt_id", "reply") + " »\n" + ptext.get(it.get("prompt_id", "reply"), "")
-        user = json.dumps({k2: it.get(k2) for k2 in ("person", "form", "channel", "reason", "profile", "conversation", "linkedin_thread", "agenda")}, ensure_ascii=False)
+        system = (TASK_RULES if it.get("kind") == "task" else DRAFT_RULES) + "\n\n## Son prompt « " + it.get("prompt_id", "reply") + " »\n" + ptext.get(it.get("prompt_id", "reply"), "")
+        user = json.dumps({k2: it.get(k2) for k2 in ("person", "form", "channel", "reason", "task", "profile", "conversation", "linkedin_thread", "agenda") if it.get(k2) is not None}, ensure_ascii=False)
         user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
         try:
             out = anthropic_call(key, system, user)
@@ -1910,9 +1919,13 @@ Pose une question dans « question » seulement si tu ne peux vraiment pas savoi
 sinon « question » reste vide.
 Une note qui n'est qu'un fait à retenir va dans context_add (ou how_known si c'est la façon dont il connaît la personne).
 
+- tasks : si la note demande une action précise plus tard envers cette personne (« lui envoyer mon CV en janvier », « le relancer dans 3 semaines »,
+  « lui dire quand j'ai postulé chez X ») : [{"text": en anglais, 14 mots max, commence par un verbe, nomme la personne ; "due": "AAAA-MM-JJ" (choisis
+  la date la plus proche de ce qu'il dit ; vraiment vague = dans un mois) ; "kind": "message" | "email" | "apply" | "other" ; "why": 12 mots max}].
+  Jamais de tâche générique (« postuler », « faire du networking »). Sinon [].
 Réponds uniquement par un objet JSON :
 {"summary": "ce que tu as changé, en anglais simple, 12 mots maximum, sans nom de champ technique (ex. « Reminder set for 20 Dec, no message to send »)", "patch": {...seulement les champs qui changent...}, "context_add": [], "context_remove": [],
- "remove_events": [], "call_at": "" , "draft": null | {"text": "le message complet prêt à envoyer", "form": "tu" | "vous" | "en", "kind": "first"}, "question": ""}"""
+ "remove_events": [], "call_at": "", "tasks": [], "draft": null | {"text": "le message complet prêt à envoyer", "form": "tu" | "vous" | "en", "kind": "first"}, "question": ""}"""
 
 NOTE_FIELDS = ("civility", "firm", "title", "email", "phone", "lang", "form_pref", "seniority", "relationship", "alumni", "wait_until", "how_known")
 
@@ -1977,7 +1990,17 @@ def process_card_notes(state):
             dkey = f"{pid}:{draft['kind']}:note"
         result = {"summary": str(j.get("summary") or "No change needed.")[:300], "question": str(j.get("question") or "")[:300],
                   "patch": patch, "before": before, "events": [e["id"] for e in evs], "hidden": hide, "hidden_labels": hide_labels, "at": iso(datetime.now(timezone.utc))}
+        trows = []
+        for i, t in enumerate(j.get("tasks") or []):
+            txt, due = str(t.get("text") or "").strip(), str(t.get("due") or "")
+            if not txt: continue
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", due): due = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
+            trows.append({"id": f"nt-{nid}-{i}", "person": pid, "text": txt[:160], "due": due, "priority": 2, "at": iso(datetime.now(timezone.utc)), "source": "claude-note",
+                          "kind": t.get("kind") if t.get("kind") in ("message", "email", "apply", "other") else "message", "why": str(t.get("why") or "")[:120]})
+        result["tasks"] = [t["id"] for t in trows]
         if DRY: log("note:", nid, result, draft); continue
+        if trows:
+            gh_update("state/networking_overrides.json", lambda d, trows=trows: {**d, "reader_tasks": (d.get("reader_tasks") or []) + trows}, f"Tasks from a note on {cur.get('name', pid)}")
         if patch or evs or hide:
             sec = "people_new" if is_new else "people"
             def mut(d, pid=pid, patch=patch, evs=evs, sec=sec, hide=hide):
@@ -2019,11 +2042,21 @@ Tu peux décider (et rien d'autre) :
   Thomas peut le relancer (le lundi de la semaine dite ; pour « après les fêtes » le 5 janvier). Sinon "".
 - reply_needed : true si Thomas doit répondre maintenant (question posée, proposition à accepter, info demandée) ; false si la conversation est close
   pour l'instant (simple « merci », « bien noté », remise à plus tard, la balle est dans le camp du contact). reply_why : 8 mots max.
-- tasks : les actions concrètes que Thomas doit faire plus tard et que les messages imposent, avec une date : « dis-moi quand tu as postulé » →
-  « Tell <Prénom Nom> once you've applied to <offre/firme> » ; « envoie-moi ton CV » → « E-mail your CV to <Prénom Nom> ». En anglais, 14 mots max,
-  commence par un verbe, nomme la personne. due = AAAA-MM-JJ ou "" si ça dépend d'un événement. priority 1 (promesse / peut mener à un stage) | 2 | 3.
-  Ne crée pas de tâche pour un remerciement, pour une simple réponse à écrire (reply_needed s'en charge), ni une tâche déjà dans « tasks_open ».
-  Si Thomas a écrit une raison « No need » ou une note, transforme-la en tâche datée si elle en contient une (« il revient en janvier » → tâche début janvier).
+- tasks : les actions précises que Thomas doit faire plus tard envers CETTE personne (ou une personne/firme nommée), avec une date.
+  Une tâche = un résultat concret : un message, un e-mail, une demande d'appel, l'envoi du CV, une nouvelle à donner, une candidature à une firme nommée.
+  Ex. « dis-moi quand tu as postulé » → « Tell <Prénom Nom> once you've applied to <offre> » ; « envoie-moi ton CV » → « E-mail your CV to <Prénom Nom> » ;
+  « recontacte-moi dans 3 semaines » → « Message <Prénom Nom> again as agreed and ask for a call » (due = la date dite).
+  JAMAIS de tâche générique (« postuler », « commencer à candidater », « lister les brokers », « continuer le networking ») : supprime-la.
+  text : en anglais, 14 mots max, commence par un verbe, nomme la personne. why : d'où vient la tâche, 12 mots max (« He asked you to come back in 3 weeks »).
+  kind : "message" | "email" | "apply" | "other". priority 1 (promesse / peut mener à un stage) | 2 | 3.
+  due = AAAA-MM-JJ : choisis TOI-MÊME la date la plus proche de ce qui a été dit (« dans 3 semaines » → +21 jours ; « début janvier » → le 5 janvier ;
+  « après ton entretien » → estime). Si c'est vraiment vague (« plus tard », « on se tient au courant ») → dans un mois.
+  Seule exception : la tâche dépend d'un événement → due "" et trigger {"on": "accepted"} (quand la personne accepte la demande LinkedIn de Thomas).
+  Ne crée pas de tâche pour un remerciement, pour une simple réponse à écrire maintenant (reply_needed s'en charge), ni une tâche déjà dans « tasks_open ».
+- tasks_done : les « id » des tâches de « tasks_open » que la conversation montre déjà faites (ex. Thomas a déjà envoyé son CV, a déjà dit qu'il a postulé).
+  Seulement si c'est clair. Sinon [].
+  Si Thomas a écrit une raison « No need » ou une note, transforme-la en tâche datée si elle en contient une (« il revient en janvier » → tâche le 5 janvier).
+  Si tu mets wait_until, crée aussi la tâche datée de ce jour-là (« Message <Prénom Nom> again as agreed… »).
 - patch : phone / email que le contact donne dans ses messages (s'ils ne sont pas déjà sur la fiche).
 - missing : ce qui manque pour bien répondre ou préparer l'appel ("profile" si la fiche n'a pas son parcours ; "message" si son dernier message semble coupé ;
   "phone" si un appel téléphonique est fixé sans numéro). Liste vide sinon.
@@ -2031,7 +2064,7 @@ Tu peux décider (et rien d'autre) :
 Ne jamais inventer. Les messages réels priment sur l'état actuel de l'app (« current »), qui peut être en retard.
 Réponds uniquement par un objet JSON :
 {"summary": "ce qui change, en anglais simple, 12 mots max (ex. « Call moved to Fri 4 Dec 13:00 »)", "call": {...}, "wait_until": "", "reply_needed": true,
- "reply_why": "", "tasks": [], "patch": {}, "missing": []}"""
+ "reply_why": "", "tasks": [], "tasks_done": [], "patch": {}, "missing": []}"""
 
 
 def _cache_doc(path):
@@ -2113,7 +2146,9 @@ def process_reader(state):
         booked = [e for e in E if e.get("type") == "call_booked" and e.get("call_at")]
         last_b = booked[-1] if booked else None
         call_open = last_b and not any(e.get("type") in ("call_done", "call_missed") and str(e.get("at", "")) >= str(last_b.get("at", "")) for e in E)
-        tasks_open = [t["text"] for t in (ov.get("reader_tasks") or []) if t.get("person") == pid and not (ov.get("promises_done") or {}).get(t["id"])]
+        adv = _cache_doc("state/networking_advice.json") or {}
+        open_rows = [t for t in (ov.get("reader_tasks") or []) + (adv.get("todo") or []) if t.get("person") == pid and not (ov.get("promises_done") or {}).get(t["id"])]
+        tasks_open = [{"id": t["id"], "text": t["text"], "due": t.get("due", "")} for t in open_rows]
         th = (threads.get(pid) or {}).get("text", "")
         user = json.dumps({"contact": {k2: p.get(k2) for k2 in ("name", "firm", "title", "lang", "phone", "email", "wait_until", "context")},
                            "profile_has_experience": len((profiles.get(pid) or {}).get("text", "")) > 800,
@@ -2152,26 +2187,34 @@ def process_reader(state):
             new_evs.append({"id": nid + "-noreply", "person": pid, "type": "handled", "at": now, "source": "claude-reader", "note": "No reply needed: " + str(j.get("reply_why") or "")[:80]})
         for i, t in enumerate(j.get("tasks") or []):
             txt = str(t.get("text") or "").strip()
-            if not txt or txt in tasks_open: continue
+            if not txt or txt in [x["text"] for x in tasks_open]: continue
             due = str(t.get("due") or "")
-            task_rows.append({"id": f"{nid}-t{i}", "person": pid, "text": txt[:160], "due": due if re.match(r"^\d{4}-\d{2}-\d{2}$", due) else "",
-                              "priority": int(t.get("priority") or 2), "at": now, "source": "claude-reader"})
+            if re.search(r"(?i)^(start applying|keep networking|list the|apply (early|now)|continue)", txt): continue
+            tr = t.get("trigger") if isinstance(t.get("trigger"), dict) and (t.get("trigger") or {}).get("on") == "accepted" else None
+            due = due if re.match(r"^\d{4}-\d{2}-\d{2}$", due) else ""
+            if not due and not tr: due = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")   # really vague: in a month
+            row = {"id": f"{nid}-t{i}", "person": pid, "text": txt[:160], "due": "" if tr else due, "priority": int(t.get("priority") or 2), "at": now, "source": "claude-reader",
+                   "kind": t.get("kind") if t.get("kind") in ("message", "email", "apply", "other") else "message", "why": str(t.get("why") or "")[:120]}
+            if tr: row["trigger"] = {"on": "accepted"}
+            task_rows.append(row)
         miss = [x for x in (j.get("missing") or []) if x in ("profile", "message", "phone")]
-        if not (new_evs or patch or task_rows or miss):
+        tdone = [x for x in (j.get("tasks_done") or []) if x in {t["id"] for t in tasks_open}]
+        if not (new_evs or patch or task_rows or miss or tdone):
             continue
         if DRY: log("reader:", pid, j); continue
-        def mut(d, pid=pid, patch=patch, new_evs=new_evs, task_rows=task_rows, miss=miss, is_new=pid in (ov.get("people_new") or {})):
+        def mut(d, pid=pid, patch=patch, new_evs=new_evs, task_rows=task_rows, miss=miss, tdone=tdone, is_new=pid in (ov.get("people_new") or {})):
             sec = "people_new" if is_new else "people"
+            if tdone: d["promises_done"] = {**(d.get("promises_done") or {}), **{x: "auto" + now for x in tdone}}
             if patch: d.setdefault(sec, {})[pid] = {**(d.get(sec, {}).get(pid) or {}), **patch}
             if new_evs: d["events"] = (d.get("events") or []) + new_evs
             if task_rows: d["reader_tasks"] = (d.get("reader_tasks") or []) + task_rows
             d.setdefault("reader_missing", {})[pid] = miss
             return d
         gh_update("state/networking_overrides.json", mut, f"Reader: {p['name']}: {str(j.get('summary') or '')[:60]}")
-        if new_evs or patch or task_rows:
+        if new_evs or patch or task_rows or tdone:
             summary = str(j.get("summary") or "Conversation read").strip()[:200]
             note = {"id": nid, "person": pid, "name": p["name"], "kind": "reader", "text": "Read your conversation with " + p["name"], "at": now, "status": "done",
-                    "result": {"summary": summary, "patch": patch, "before": before, "events": [e["id"] for e in new_evs], "tasks": [t["id"] for t in task_rows], "at": now}}
+                    "result": {"summary": summary, "patch": patch, "before": before, "events": [e["id"] for e in new_evs], "tasks": [t["id"] for t in task_rows], "tasks_done": tdone, "at": now}}
             gh_update("state/networking_notes.json", lambda d, note=note: {**(d or {}), "notes": ((d or {}).get("notes") or []) + [note]}, f"Reader: {p['name']}")
             notify(f"Claude · {p['name']}", summary)
             done += 1
