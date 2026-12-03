@@ -14,15 +14,13 @@ const Todo = (() => {
   const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
   const fmtDay = s => new Date(s + "T12:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   const monday = s => { const d = new Date(s + "T12:00"); return addD(s, -((d.getDay() + 6) % 7)); };
-  const KIND = {   // colour = your Apple calendars
-    class: ["SKEMA lessons", "#F08A24"], exam: ["SKEMA lessons", "#D9480F"], study: ["work for school", "#B23CC8"], interview: ["work for school", "#B23CC8"],
-    networking: ["work for school", "#8E44AD"], admin: ["work for school", "#8E44AD"], build: ["Build MyApp", "#2D5DA8"],
-    news: ["time for me/commute", "#E0B000"], commute: ["time for me/commute", "#E0B000"], housework: ["time for me/commute", "#C9A400"], chores: ["time for me/commute", "#C9A400"],
-    lunch: ["time for me/commute", "#C9A400"], dinner: ["time for me/commute", "#C9A400"], break: ["time for me/commute", "#C9A400"],
-    rest: ["Free time", "#7FB3A3"], free: ["Free time", "#7FB3A3"], sport: ["SPORT", "#3A7D2C"],
-    call: ["RDV", "#D93A2B"], event: ["RDV", "#D93A2B"], travel: ["RDV", "#D93A2B"], busy: ["RDV", "#888"], other: ["Personnel", "#4A90D9"] };
+  // 4 colours = your Apple calendars: classes · schoolwork · get a job · personal (yellow)
+  const SCH = ["SKEMA lessons", "#F08A24"], SW = ["work for school", "#B23CC8"], JOB = ["Get a job", "#1E9E6A"], ME = ["time for me/commute", "#E0B000"];
+  const KIND = { class: SCH, exam: ["SKEMA lessons", "#D9480F"], study: SW, admin: SW,
+    news: JOB, interview: JOB, networking: JOB, call: JOB, job: JOB, deadline: JOB,
+    build: ME, commute: ME, housework: ME, chores: ME, lunch: ME, dinner: ME, break: ME, rest: ME, free: ME, sport: ME, event: ME, travel: ME, busy: ["Busy", "#888"], other: ME };
   const col = k => (KIND[k] || KIND.other)[1];
-  const ADD_KINDS = [["event", "Appointment (fixed time)"], ["study", "Work / study task"], ["sport", "Sport"], ["build", "Build MyApp"], ["housework", "Housework"], ["free", "Free time"], ["other", "Personal"]];
+  const ADD_KINDS = [["event", "Personal appointment (fixed time)"], ["study", "Schoolwork"], ["job", "Get a job (application, test, prep)"], ["sport", "Sport"], ["build", "Build MyApp"], ["housework", "Housework"], ["other", "Personal"]];
   const st = { plan: {}, mis: {}, state: {}, rules: {}, notes: {}, tt: {}, open: null, page: "todo", week: null, pop: null, ask: null };
 
   async function load() {

@@ -68,7 +68,7 @@ const Planner = (() => {
     const cancelled = st.cancelled || {}, done = { ...((st.done || {})[d] || {}) }, notdone = (st.undone || {})[d] || {};
     const moved = st.moved || {};   // {blockId: {date, start, end}}: a block you gave a new date/time
     let blocks = ((((plan || {}).days || {})[d]) || {}).blocks || [];
-    blocks = blocks.filter(b => !cancelled[b.id] && !(moved[b.id] && moved[b.id].date !== d));
+    blocks = blocks.filter(b => !cancelled[b.id] && !(moved[b.id] && moved[b.id].date !== d) && !["free", "rest"].includes(b.kind));   // free time = blank
     // blocks moved TO this day
     Object.entries(moved).forEach(([id, mv]) => { if (mv.date !== d || cancelled[id]) return;
       const src = Object.values((plan || {}).days || {}).flatMap(x => x.blocks || []).find(b => b.id === id) || (st.added || []).find(b => b.id === id);
@@ -91,7 +91,8 @@ const Planner = (() => {
     const isToday = d === today, postponed = [];
     if (isToday) Object.entries(st.postponed || {}).forEach(([id, p]) => { if (!cancelled[id] && !done[id] && !blocks.some(b => b.id === id))
       postponed.push({ ...p, id, fixed: false, start: p.start, end: p.end, postponed: true }); });
-    // a task whose time passed with no answer counts as done until you say ✗ Not done
+    // a task whose time passed with no answer stays where it was ("?") so the day doesn't shift; if you never tick it,
+    // the morning run counts it as not done and plans it again (schoolwork hours, one-off tasks)
     const passed = new Set();
     if (isToday) blocks.forEach(b => { if (!done[b.id] && !notdone[b.id] && !isFixed(b) && m(b.end) <= now) { done[b.id] = "passed"; passed.add(b.id); } });
     // postponed tasks go after now, in front of the rest

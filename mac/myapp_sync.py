@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 58
+VERSION = 59
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2363,13 +2363,14 @@ def publish_tracked(state, people, conns=()):
 
 
 # ------------------------------------------------------------------ Apple Calendar (MyCalendar → your own calendars, with alerts)
-CAL_OF = {"class": "SKEMA lessons", "exam": "SKEMA lessons", "study": "work for school", "interview": "work for school", "networking": "work for school",
-          "admin": "work for school", "build": "work for school", "news": "time for me/commute", "commute": "time for me/commute",
-          "housework": "time for me/commute", "chores": "time for me/commute", "lunch": "time for me/commute", "dinner": "time for me/commute",
-          "break": "time for me/commute", "free": "time for me/commute", "rest": "time for me/commute", "sport": "SPORT",
-          "call": "RDV", "event": "RDV", "travel": "RDV", "busy": "RDV", "deadline": "RDV", "other": "Personnel"}
+# 4 colours: SKEMA lessons (classes, exams) · work for school (schoolwork) · Get a job (MyNews, interview prep, networking, calls,
+# applications) · everything personal in yellow (time for me/commute). "Get a job" is created by MyApp if it doesn't exist.
+JOB_CAL, JOB_RGB = "Get a job", (0.12, 0.62, 0.42)
+CAL_OF = {"class": "SKEMA lessons", "exam": "SKEMA lessons", "study": "work for school", "admin": "work for school",
+          "news": JOB_CAL, "interview": JOB_CAL, "networking": JOB_CAL, "call": JOB_CAL, "job": JOB_CAL, "deadline": JOB_CAL}
+PERSONAL_CAL = "time for me/commute"
 ALERT_MIN = {"call": [30], "exam": [60], "class": [15], "travel": [120], "event": [30], "deadline": [900], "study": [0], "networking": [0],
-             "build": [0], "interview": [0], "sport": [15], "news": [0], "commute": [0], "housework": [0], "admin": [0]}
+             "build": [0], "interview": [0], "sport": [15], "news": [0], "commute": [0], "housework": [0], "admin": [0], "job": [0]}
 CAL_TAG = "[MyApp]"
 
 
@@ -2390,14 +2391,15 @@ def process_calendar(state):
     state["cal_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=3))
     doc, _ = gh_doc("state/calendar_out.json")
     if not doc: return "ok (no calendar yet)"
-    sig_all = hashlib.sha1(json.dumps(doc.get("events", []), sort_keys=True).encode()).hexdigest()
+    sig_all = hashlib.sha1((json.dumps(doc.get("events", []), sort_keys=True) + json.dumps(CAL_OF, sort_keys=True) + PERSONAL_CAL).encode()).hexdigest()
     if sig_all == state.get("cal_sig") and state.get("cal_status", "").startswith("ok"): return state["cal_status"]
     today = datetime.now().strftime("%Y-%m-%d")
     cmap = state.setdefault("cal_map", {})                 # id -> {"uid", "cal", "sig", "date"}
     want = {}
     for e in doc.get("events", []):
         if e.get("date", "") < today: continue
-        cal = CAL_OF.get(e.get("kind"), "Personnel")
+        if e.get("kind") in ("free", "rest", "break"): continue          # free time stays blank
+        cal = CAL_OF.get(e.get("kind"), PERSONAL_CAL)
         sig = hashlib.sha1(json.dumps([e.get("date"), e.get("start"), e.get("end"), e.get("title"), cal, e.get("allday", False)]).encode()).hexdigest()[:12]
         want[e["id"]] = dict(e, cal=cal, sig=sig)
     for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)   # past events stay in your calendar as history
@@ -2408,7 +2410,8 @@ def process_calendar(state):
     make = [e for k, e in want.items() if k not in cmap or cmap[k]["sig"] != e["sig"]]
     if not dele and not make and not purge:
         state["cal_sig"] = sig_all; state["cal_status"] = f"ok ({len(want)} events)"; return state["cal_status"]
-    ops = {"delete": [v.get("uid") for k, v in dele if v.get("uid") and v["uid"] not in ("skip", "err")], "create": [], "purge": purge}
+    ops = {"delete": [v.get("uid") for k, v in dele if v.get("uid") and v["uid"] not in ("skip", "err")], "create": [], "purge": purge,
+           "ensure": [{"title": JOB_CAL, "rgb": JOB_RGB, "near": "work for school"}]}
     for e in make:
         y, mo, d = map(int, e["date"].split("-"))
         if e.get("allday"):
@@ -2435,7 +2438,7 @@ def process_calendar(state):
 
 
 EK_JS = r"""
-ObjC.import('EventKit'); ObjC.import('Foundation');
+ObjC.import('EventKit'); ObjC.import('Foundation'); ObjC.import('AppKit');
 function run(argv) {
   const ops = JSON.parse(argv[0]);
   const store = $.EKEventStore.alloc.init;
@@ -2451,7 +2454,14 @@ function run(argv) {
   if (st !== 3) return JSON.stringify({error: "no access to Calendars (status " + st + "): System Settings > Privacy & Security > Calendars > allow it for osascript / Terminal"});
   const cals = {}; const all = store.calendarsForEntityType(0);
   for (let i = 0; i < all.count; i++) { const c = all.objectAtIndex(i); cals[c.title.js] = c; }
-  const out = {created: {}, missing: [], deleted: 0};
+  const out = {created: {}, missing: [], deleted: 0, made: []};
+  (ops.ensure || []).forEach(function (x) {   // a calendar MyApp needs (e.g. "Get a job"): created once, in the same account as "near"
+    if (cals[x.title]) return;
+    const near = cals[x.near] || store.defaultCalendarForNewEvents;
+    const c = $.EKCalendar.calendarForEntityTypeEventStore(0, store);
+    c.title = x.title; c.source = near.source; c.color = $.NSColor.colorWithSRGBRedGreenBlueAlpha(x.rgb[0], x.rgb[1], x.rgb[2], 1);
+    if (store.saveCalendarCommitError(c, true, null)) { cals[x.title] = c; out.made.push(x.title); }
+  });
   if (ops.purge) {   // remove every event MyApp made in this window (tag [MyApp] in the notes), in all calendars
     const pr = store.predicateForEventsWithStartDateEndDateCalendars($.NSDate.dateWithTimeIntervalSince1970(ops.purge[0]), $.NSDate.dateWithTimeIntervalSince1970(ops.purge[1]), null);
     const ex = store.eventsMatchingPredicate(pr);
