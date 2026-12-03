@@ -88,6 +88,7 @@ const Todo = (() => {
           <button class="btn mini primary">Save</button></form>` : ""}</div>`; };
     const cl = calls().filter(c => c.at.slice(0, 10) >= d).sort((a, b) => a.at.localeCompare(b.at));
     const pending = (st.notes.notes || []).filter(n => n.status === "pending");
+    const answered = (st.notes.notes || []).filter(n => n.status === "done" && n.answer && Date.now() - new Date(n.done_at || n.at) < 2 * 864e5).slice(-5).reverse();
     return `<div class="td-grid">
       <div class="net-card td-now"><div class="now-pair"><div><div class="kicker">NOW</div>${big(nn.now)}</div><div><div class="kicker">NEXT</div>${big(nn.next)}</div></div>
         ${clashes.length ? `<div class="clash-box">${clashes.join("")}</div>` : ""}
@@ -99,7 +100,8 @@ const Todo = (() => {
         ${st.open === "addm" ? `<form class="busy-form" data-form="addm"><input name="title" placeholder="Mission" required><input name="deadline" type="date"><input name="hours" type="number" min="0.5" step="0.5" placeholder="hours"><select name="prio"><option value="1">P1</option><option value="2" selected>P2</option><option value="3">P3</option></select><button class="btn mini primary">Add</button></form>` : `<button class="btn mini ghost" data-td="addm">+ Add a mission</button>`}</div>
       <div class="net-card"><h3>Calls & trips${tip("Calls come from MyNetworking only. Trips come from your tickets in Gmail.")}</h3>${cl.map(c => `<div class="mis-row"><span class="mis-d">${esc(fmtDay(c.at.slice(0, 10)))} ${esc(c.at.slice(11, 16))}</span><span class="mis-t">${esc(c.name)}${c.firm ? ` · ${esc(c.firm)}` : ""}</span></div>`).join("") || '<div class="muted small">No call booked.</div>'}
         ${(st.mis.trips || []).map(t => `<div class="mis-row"><span class="mis-d">✈︎ Trip</span><span class="mis-t">${esc(t.title)}${tip(t.out + " · back " + t.back)}</span></div>`).join("")}</div>
-      ${pending.length ? `<div class="net-card"><h3>Sent to Claude <span class="count">${pending.length}</span>${tip("Handled at the next morning run.")}</h3>${pending.map(n => `<div class="mis-row"><span class="mis-t">${esc(n.text)}</span></div>`).join("")}</div>` : ""}
+      ${pending.length ? `<div class="net-card"><h3>Sent to Claude <span class="count">${pending.length}</span>${tip("Claude applies it within a minute (your Mac must be on).")}</h3>${pending.map(n => `<div class="mis-row"><span class="mis-t">${esc(n.text)}</span></div>`).join("")}</div>` : ""}
+      ${answered.length ? `<div class="net-card"><h3>✨ Claude did</h3>${answered.map(n => `<div class="mis-row"><span class="mis-t"><b>${esc(n.answer)}</b>${tip("You wrote: " + n.text)}</span></div>`).join("")}</div>` : ""}
       <details class="net-card"><summary><b>Your rules</b>${tip("The planner follows these. Edit anything and save.")}</summary><textarea id="td-rules" rows="24">${esc(st.rules.rules || "")}</textarea><button class="btn mini primary" data-td="rules">Save rules</button></details>
     </div>`;
   }
@@ -248,8 +250,8 @@ const Todo = (() => {
     exportCal();
     if (($("todo") && !$("todo").hidden) || ($("calendar") && !$("calendar").hidden)) render();
   }
-  async function show(page) { st.page = page; if (!st.plan.days) await load(); render(); }
-  async function refresh() { await load(); render(); }
+  async function show(page) { st.page = page; if (!st.plan.days) { await load(); exportSoon(); } render(); }
+  async function refresh() { await load(); render(); exportSoon(); }
   const signature = () => JSON.stringify([st.plan && st.plan.generated_at, (st.mis.missions || []).length, JSON.stringify(st.state).length]);
   return { show, refresh, signature, touch };
 })();

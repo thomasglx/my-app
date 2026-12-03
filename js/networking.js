@@ -309,9 +309,25 @@ const Networking = (() => {
       <div class="chips">${REF_REASONS.map(([v, l]) => `<label class="chip"><input type="radio" name="reason" value="${esc(v)}"><span>${esc(l)}</span></label>`).join("")}</div>
       <textarea name="text" rows="2" placeholder="Details (optional): saved in the contact card"></textarea>
       <div class="comp-btns"><span class="muted small">One click on a reason saves it. ⌘Z undoes.</span><span class="grow"></span><button class="btn mini ghost">Save text only</button></div></form>`;
+  /* What Claude lacks to do a good job for this person, with the one-click fix. A row with a need turns red. */
+  const hasProfile = p => !st.profiles || (st.profiles[p.id]?.text || "").length >= 800;
+  function needs(p, kind) {
+    const out = [], miss = ((st.ov.reader_missing || {})[p.id]) || [], s = p.st.s || {};
+    const fixProfile = { what: "their LinkedIn profile (experience)", btn: `<button class="btn mini need-fix" data-out="${esc(profileUrl(p))}">Open profile ↗</button>` };
+    const fixConv = { what: "their full message", btn: `<button class="btn mini need-fix" data-out="${esc(liUrl(p, "reply"))}">Open conversation ↗</button>` };
+    if (["first", "followup", "reply", "keep_warm", "call"].includes(kind) && !hasProfile(p)) out.push(fixProfile);
+    if (kind === "reply" && ((s.lastRecv && !s.lastRecv.text) || miss.includes("message"))) out.push(fixConv);
+    if (kind === "thanks" && !recapsOf(p).length) out.push({ what: "the call recap", btn: `<button class="btn mini need-fix" data-person="${esc(p.id)}">Add the recap</button>` });
+    if (kind === "call" && s.callBooked && !p.phone && !/linkedin|teams|zoom|meet|whatsapp/i.test(s.callBooked.format || "") && (miss.includes("phone") || /t[ée]l[ée]phone|phone|appel/i.test(s.callBooked.format || "")))
+      out.push({ what: "their phone number", btn: `<button class="btn mini need-fix" data-person="${esc(p.id)}">Add the number</button>` });
+    return out;
+  }
+  const redden = (html, nd) => !nd.length ? html : html.replace('class="row ', 'class="row need ')
+    .replace('<div class="row-side">', `<div class="row-side">${nd.map(n => n.btn).join("")}`)
+    .replace('</div></div><div class="row-side">', `<div class="need-line">Claude needs ${nd.map(n => esc(n.what)).join(" and ")}</div></div></div><div class="row-side">`);
   const msgRow = (p, kind, sub, task = kind) => {
     const k = p.id + ":" + kind, ks = p.id + ":" + task + ":skip";
-    return prow(p, sub, (kind === "first" ? "" : when(p.st.due)) + needBtn(p, task) + writeBtn(p, kind), st.open === ks ? ks : k) + (st.open === k ? composer(p, kind) : "") + (st.open === ks ? needForm(p, task) : "");
+    return redden(prow(p, sub, (kind === "first" ? "" : when(p.st.due)) + needBtn(p, task) + writeBtn(p, kind), st.open === ks ? ks : k), needs(p, kind)) + (st.open === k ? composer(p, kind) : "") + (st.open === ks ? needForm(p, task) : "");
   };
   const kpi = (label, val, sub = "", cls = "") => `<div class="kpi ${cls}"><div class="kpi-label">${label}</div><div class="kpi-val">${val}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ""}</div>`;
   const gauge = (n, max) => { const pct = Math.min(100, Math.round(100 * n / max)); return `<div class="gauge"><i style="width:${pct}%" class="${pct >= 90 ? "hot" : ""}"></i></div>`; };
@@ -383,7 +399,7 @@ const Networking = (() => {
   function promises() {
     const done = st.ov.promises_done || {}, T = todayIso();
     const todo = (st.advice && st.advice.todo) || null;
-    if (todo) return todo.filter(t => !done[t.id] && person(t.person))
+    if (todo) return todo.concat(st.ov.reader_tasks || []).filter(t => !done[t.id] && person(t.person))
       .map(t => ({ id: t.id, pid: t.person, text: t.text, due: t.due || dueIn(t.text), prio: +t.priority || 2 }))
       .sort((a, b) => a.prio - b.prio || (a.due || "9999").localeCompare(b.due || "9999"));   // most important first, then by date
     const out = [];
@@ -507,12 +523,22 @@ const Networking = (() => {
     const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
       ...t.replies.filter(free).map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
+    // Needs you: everything where Claude lacks something, a call to confirm, an overdue to-do. Fix it here in one click.
+    const nyou = [];
+    const addN = (p, kind, label) => { const nd = needs(p, kind); if (nd.length) nyou.push(redden(prow(p, `${esc(label)}`, ""), nd)); };
+    t.replies.filter(free).forEach(p => addN(p, "reply", "Reply to send"));
+    st.m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && NetEngine.diff(todayIso(), NetEngine.day(p.st.s.callBooked.call_at)) <= 4 && NetEngine.day(p.st.s.callBooked.call_at) >= todayIso())
+      .forEach(p => addN(p, "call", `Call ${fmtT(p.st.s.callBooked.call_at)}: needed for the call sheet`));
+    t.thanks.filter(free).forEach(p => addN(p, "thanks", "Thank-you to send"));
+    t.callLog.forEach(p => nyou.push(prow(p, `Call ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`).replace('class="row ', 'class="row need ')));
+    promises().filter(o => o.due && o.due < todayIso()).forEach(o => { const p = person(o.pid); if (p) nyou.push(promiseRow(o).replace('class="row"', 'class="row need"').replace('<div class="row-sub">', `<div class="need-line">Overdue since ${esc(fmt(o.due))}</div><div class="row-sub">`)); });
+    if (nyou.length) out.push(card("Needs you", nyou.length, nyou.join(""), "need-card"));
     out.push(card("Replies to send", rep.length, rep.join("") || empty("Nobody waiting for your answer."), "accent"));
     const oth = otherMsgs();
     if (oth.length) out.push(card("Other LinkedIn messages", oth.length, `<div class="hint">People you don't track who wrote to you on LinkedIn.</div>` + oth.map(p => prow(p, snipT(p.st.s.lastRecv) + ` · ${esc(fmtT(p.st.s.lastRecv.at))}`,
       `<a class="btn mini primary" href="${esc(liUrl(p, "reply"))}" target="_blank" rel="noopener">Open the conversation ↗</a>${p.passive ? `<button class="btn mini ghost" data-act="track" data-pid="${esc(p.id)}">Track</button>` : ""}<button class="btn mini ghost" data-act="other-x" data-pid="${esc(p.id)}" title="Seen, nothing to do">✕</button>`)).join("")));
     const calls = [...t.callLog.map(p => prow(p, `Call planned ${fmtT(p.st.s.callBooked.call_at)}: did it happen?`, `${recBtn(p)}<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)),
-      ...t.calls.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${NetEngine.day(p.st.s.callBooked.call_at) === todayIso() ? recBtn(p) + `<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>` : `<a class="btn mini ghost" href="#networking/calls">Calls →</a>`}`)),
+      ...t.calls.map(p => redden(prow(p, fmtT(p.st.s.callBooked.call_at), `${NetEngine.day(p.st.s.callBooked.call_at) === todayIso() ? recBtn(p) + `<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>` : `<a class="btn mini ghost" href="#networking/calls">Calls →</a>`}`), needs(p, "call"))),
       ...(t.reschedule || []).filter(free).map(p => msgRow(p, "keep_warm", esc(p.st.info) + " · find another moment")),
       ...t.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
         ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
@@ -646,6 +672,7 @@ const Networking = (() => {
       a.href = URL.createObjectURL(new Blob([b], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })); a.download = name; a.click(); }
     catch { toast("Word file not available yet", false); }
   }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-out]"); if (!b || !b.closest("#networking")) return; e.preventDefault(); e.stopPropagation(); openOut(b.dataset.out); }, true);
   document.addEventListener("click", e => { const b = e.target.closest("[data-sheet]"); if (b) { e.preventDefault(); e.stopPropagation(); openSheet(b.dataset.sheet); } }, true);
   P.calls = () => {
     const all = st.m.P, T = todayIso();
@@ -1229,7 +1256,7 @@ const Networking = (() => {
     const msg = r.draft_text ? `<div class="ch-msg"><div><span class="muted small">Message before</span><div class="ch-t">${esc(((n.context || {}).draft || {}).text || "(template)")}</div></div>
       <div><span class="muted small">Message after</span><div class="ch-t">${esc(r.draft_text)}</div></div></div>` : "";
     const hid = (r.hidden_labels || []).length ? `<div class="muted small">Removed from the history: ${r.hidden_labels.map(esc).join(" · ")}</div>` : "";
-    const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length);
+    const canUndo = n.status === "done" && (Object.keys(r.patch || {}).length || r.draft_key || (r.events || []).length || (r.hidden || []).length || (r.tasks || []).length);
     const proof = fields || msg || hid ? `<details class="ch-proof"><summary>Show before → after</summary>${fields ? `<table class="ch-tab"><tr><th></th><th>Before</th><th>After</th></tr>${fields}</table>` : ""}${hid}${msg}
       ${canUndo ? `<div class="ch-undo"><button class="btn mini ghost" data-noteundo="${esc(n.id)}">Undo these changes</button></div>` : ""}</details>` : "";
     return `<div class="ch-row"><div class="ch-main"><div>${withName ? `<b class="click" data-person="${esc(n.person)}">${esc(n.name || (person(n.person) || {}).name || n.person)}</b> ` : ""}${badge} <span class="muted small">· ${esc(fmtT(n.at))}</span></div>
@@ -1257,6 +1284,8 @@ const Networking = (() => {
       save(OVR, d => ({ ...d, deleted_events: (d.deleted_events || []).filter(x => !back.has(x)) }), "undo note (events back)"); }
     if ((r.events || []).length) { const gone = new Set(r.events); st.ov.events = (st.ov.events || []).filter(e => !gone.has(e.id)); model();
       save(OVR, d => ({ ...d, events: (d.events || []).filter(e => !gone.has(e.id)) }), "undo note (call)"); }
+    if ((r.tasks || []).length) { const gone = new Set(r.tasks); st.ov.reader_tasks = (st.ov.reader_tasks || []).filter(x => !gone.has(x.id));
+      save(OVR, d => ({ ...d, reader_tasks: (d.reader_tasks || []).filter(x => !gone.has(x.id)) }), "undo reader tasks"); }
     if (r.draft_key) { const k = r.draft_key; if (st.ai[k] && st.ai[k].note === nid) delete st.ai[k]; if (p) delete st.drafts[p.id + ":" + k.split(":")[1]];
       GH.updateJson(DRAFTS, d => { const x = { ...((d || {}).drafts || {}) }; if (x[k] && x[k].note === nid) delete x[k]; return { ...(d || {}), drafts: x }; }, "undo note (draft)").catch(() => {}); }
     st.notes = st.notes.map(x => x.id === nid ? { ...x, status: "undone" } : x);   // leaves "Claude's changes" too

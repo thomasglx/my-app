@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 55
+VERSION = 56
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2003,6 +2003,254 @@ def _note_set(d, nid, upd):
     return d
 
 
+# ------------------------------------------------------------------ Claude reader: every new message / "No need" reason → changes
+READER_MODEL = "claude-haiku-5-5"
+READER_RULES = """Tu lis la conversation de Thomas Galoux (étudiant en finance, Paris) avec un contact de son réseau, juste après un nouveau message
+(reçu, envoyé, ou une raison « No need » / une note qu'il a écrite). Tu décides ce qui doit changer dans son app, comme le ferait un assistant attentif.
+
+Tu peux décider (et rien d'autre) :
+- call : un appel est fixé, déplacé ou annulé dans les messages.
+  {"action": "book" | "move" | "cancel" | "none", "at": "AAAA-MM-JJTHH:MM" (heure de Paris), "why": "..."}
+  « book » / « move » seulement si les DEUX côtés sont d'accord sur un jour (proposition acceptée, ou l'un fixe et l'autre dit oui / « à vendredi »).
+  Une fenêtre (« entre 13 et 14 », « fin de journée », « à partir de 17h30 ») = l'heure de début la plus plausible (13:00 ; 18:00 ; 17:30).
+  « demain » / « lundi » se comptent à partir de la date du message qui le dit (un message écrit après minuit et avant 5 h appartient encore à la veille).
+  Une heure de Londres (le contact y travaille) = +1 h à Paris. « cancel » si l'appel prévu n'aura pas lieu et qu'aucune nouvelle date n'est fixée.
+- wait_until : « recontacte-moi la semaine du 21/12 », « après les fêtes », « je suis en vacances jusqu'au 5 » → la date (AAAA-MM-JJ) à partir de laquelle
+  Thomas peut le relancer (le lundi de la semaine dite ; pour « après les fêtes » le 5 janvier). Sinon "".
+- reply_needed : true si Thomas doit répondre maintenant (question posée, proposition à accepter, info demandée) ; false si la conversation est close
+  pour l'instant (simple « merci », « bien noté », remise à plus tard, la balle est dans le camp du contact). reply_why : 8 mots max.
+- tasks : les actions concrètes que Thomas doit faire plus tard et que les messages imposent, avec une date : « dis-moi quand tu as postulé » →
+  « Tell <Prénom Nom> once you've applied to <offre/firme> » ; « envoie-moi ton CV » → « E-mail your CV to <Prénom Nom> ». En anglais, 14 mots max,
+  commence par un verbe, nomme la personne. due = AAAA-MM-JJ ou "" si ça dépend d'un événement. priority 1 (promesse / peut mener à un stage) | 2 | 3.
+  Ne crée pas de tâche pour un remerciement, pour une simple réponse à écrire (reply_needed s'en charge), ni une tâche déjà dans « tasks_open ».
+  Si Thomas a écrit une raison « No need » ou une note, transforme-la en tâche datée si elle en contient une (« il revient en janvier » → tâche début janvier).
+- patch : phone / email que le contact donne dans ses messages (s'ils ne sont pas déjà sur la fiche).
+- missing : ce qui manque pour bien répondre ou préparer l'appel ("profile" si la fiche n'a pas son parcours ; "message" si son dernier message semble coupé ;
+  "phone" si un appel téléphonique est fixé sans numéro). Liste vide sinon.
+
+Ne jamais inventer. Les messages réels priment sur l'état actuel de l'app (« current »), qui peut être en retard.
+Réponds uniquement par un objet JSON :
+{"summary": "ce qui change, en anglais simple, 12 mots max (ex. « Call moved to Fri 4 Dec 13:00 »)", "call": {...}, "wait_until": "", "reply_needed": true,
+ "reply_why": "", "tasks": [], "patch": {}, "missing": []}"""
+
+
+def _cache_doc(path):
+    """A repo JSON file, re-downloaded only when it changed (sha), kept in the agent folder."""
+    meta = gh(path) or {}
+    sha = meta.get("sha")
+    if not sha: return None
+    cdir = os.path.join(DIR, "cache"); os.makedirs(cdir, exist_ok=True)
+    f = os.path.join(cdir, path.replace("/", "__"))
+    if os.path.exists(f + ".sha") and open(f + ".sha").read() == sha:
+        try: return json.load(open(f, encoding="utf-8"))
+        except Exception: pass
+    doc = json.loads(base64.b64decode(meta["content"]).decode()) if meta.get("content") else (gh(path, raw=True) or {})
+    json.dump(doc, open(f, "w", encoding="utf-8")); open(f + ".sha", "w").write(sha)
+    return doc
+
+
+def _paris(at):
+    try:
+        d = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        if d.tzinfo is None: return str(at)[:16]
+        return (d.astimezone(timezone.utc) + timedelta(hours=1)).strftime("%a %d %b %Y %H:%M")   # Paris (winter)
+    except Exception: return str(at)[:16]
+
+
+def process_reader(state):
+    """Every 2 min: contacts with a new message (in or out), a new LinkedIn thread capture or a "No need" reason since last time →
+    Claude (Haiku) reads the conversation and the app follows: calls booked / moved / cancelled, pauses ("recontact me on…"), dated tasks,
+    numbers and e-mails, replies that aren't needed. Every change is a line in "Claude's changes" with Undo."""
+    if state.get("reader_next", "") > iso(datetime.now(timezone.utc)): return state.get("reader_status", "ok")
+    state["reader_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=2))
+    key = secret("myapp-anthropic")
+    if not key: return "no key"
+    base = _cache_doc("export/networking.json") or {}
+    ov, ov_sha = gh_doc("state/networking_overrides.json")
+    ov = ov or {}
+    inbox = _cache_doc("state/networking_inbox_mac.json") or {}
+    threads = _cache_doc("state/networking_threads.json") or {}
+    profiles = _cache_doc("state/networking_profiles.json") or {}
+    hidden = set(ov.get("deleted_events") or [])
+    people = {p["id"]: p for p in base.get("people", [])}
+    people.update({k: {**v, "id": k} for k, v in (ov.get("people_new") or {}).items()})
+    for k, ptc in (ov.get("people") or {}).items():
+        if k in people: people[k] = {**people[k], **ptc}
+    evs = {}
+    for e in base.get("events", []) + (inbox.get("events") or []) + (ov.get("events") or []):
+        if e.get("id") in hidden or not e.get("person"): continue
+        evs.setdefault(e["person"], []).append(e)
+    TRIG = ("message_received", "message_sent", "skipped", "handled")
+    seen = state.setdefault("reader_seen", {})
+    first_run = not seen
+    lo = iso(datetime.now(timezone.utc) - timedelta(days=10))
+    todo = []
+    for pid, E in evs.items():
+        if pid not in people: continue
+        trig = [e for e in E if e.get("type") in TRIG and e.get("source") != "claude-reader"]
+        k = max([str(e.get("at", "")) for e in trig] + [str((threads.get(pid) or {}).get("at", ""))] + [""])
+        if not k: continue
+        if first_run: seen[pid] = k; continue
+        if seen.get(pid) == k: continue
+        if k < lo: seen[pid] = k; continue
+        todo.append((k, pid))
+    if first_run:
+        state["reader_status"] = f"ok (watching {len(seen)} conversations)"; return state["reader_status"]
+    done = 0
+    for k, pid in sorted(todo, reverse=True)[:5]:
+        p, E = people[pid], sorted(evs[pid], key=lambda e: str(e.get("at", "")))
+        conv = []
+        for e in E[-30:]:
+            t = e.get("type")
+            if t in ("message_received", "message_sent"):
+                conv.append({"at": _paris(e["at"]), "who": p["name"] if t == "message_received" else "Thomas", "channel": e.get("channel", ""), "text": (e.get("text") or "")[:1500]})
+            elif t == "skipped":
+                conv.append({"at": _paris(e["at"]), "who": "Thomas (in his app)", "text": f"No need to {e.get('task', 'write')} now. Reason: {e.get('reason', '')}. {e.get('text', '')}".strip()[:600]})
+            elif t in ("handled", "note") and (e.get("note") or (e.get("text") and e.get("kind") not in ("call_sheet", "recap"))):
+                conv.append({"at": _paris(e["at"]), "who": "Thomas (note in his app)", "text": (e.get("note") or e.get("text") or "")[:600]})
+            elif t in ("call_booked", "call_done", "call_missed"):
+                conv.append({"at": _paris(e["at"]), "who": "app", "text": f"{t.replace('_', ' ')} {e.get('call_at', '')}"})
+        booked = [e for e in E if e.get("type") == "call_booked" and e.get("call_at")]
+        last_b = booked[-1] if booked else None
+        call_open = last_b and not any(e.get("type") in ("call_done", "call_missed") and str(e.get("at", "")) >= str(last_b.get("at", "")) for e in E)
+        tasks_open = [t["text"] for t in (ov.get("reader_tasks") or []) if t.get("person") == pid and not (ov.get("promises_done") or {}).get(t["id"])]
+        th = (threads.get(pid) or {}).get("text", "")
+        user = json.dumps({"contact": {k2: p.get(k2) for k2 in ("name", "firm", "title", "lang", "phone", "email", "wait_until", "context")},
+                           "profile_has_experience": len((profiles.get(pid) or {}).get("text", "")) > 800,
+                           "current": {"call_booked_at": last_b["call_at"] if call_open else "", "wait_until": p.get("wait_until", "")},
+                           "tasks_open": tasks_open, "conversation": conv, "linkedin_page_latest": th[-3500:]}, ensure_ascii=False)
+        user += "\n\nMaintenant : " + (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
+        try:
+            out = anthropic_call(key, READER_RULES, user, max_tokens=700, model=READER_MODEL)
+            m = re.search(r"\{[\s\S]*\}", out); j = json.loads(m.group(0)) if m else {}
+        except urllib.error.HTTPError as e:
+            log("reader API error:", e.code, e.read()[:200])
+            if e.code in (401, 403): return f"error: API key refused ({e.code})"
+            continue
+        except Exception as e:
+            log("reader failed:", repr(e)); continue
+        seen[pid] = k
+        now = iso(datetime.now(timezone.utc))
+        nid = "rd-" + hashlib.sha1((pid + k).encode()).hexdigest()[:10]
+        new_evs, patch, before, task_rows, lines = [], {}, {}, [], []
+        c = j.get("call") or {}
+        at = str(c.get("at") or "")
+        if c.get("action") in ("book", "move") and re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$", at) and not (call_open and last_b["call_at"] == at):
+            new_evs.append({"id": nid + "-call", "person": pid, "type": "call_booked", "at": now, "call_at": at, "source": "claude-reader", "note": c.get("why", "")[:200]})
+        elif c.get("action") == "cancel" and call_open:
+            new_evs.append({"id": nid + "-cancel", "person": pid, "type": "call_missed", "at": now, "call_at": last_b["call_at"], "source": "claude-reader", "note": c.get("why", "")[:200]})
+        wu = str(j.get("wait_until") or "")
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", wu) and wu != p.get("wait_until") and wu > datetime.now().strftime("%Y-%m-%d"):
+            patch["wait_until"] = wu
+        for f in ("phone", "email"):
+            v = str((j.get("patch") or {}).get(f) or "").strip()
+            if v and not p.get(f): patch[f] = v
+        before = {f: p.get(f, "") or "" for f in patch}
+        last_in = [e for e in E if e.get("type") == "message_received"]
+        last_out = [e for e in E if e.get("type") == "message_sent"]
+        if j.get("reply_needed") is False and last_in and (not last_out or str(last_out[-1]["at"]) < str(last_in[-1]["at"])) and "wait_until" not in patch:
+            new_evs.append({"id": nid + "-noreply", "person": pid, "type": "handled", "at": now, "source": "claude-reader", "note": "No reply needed: " + str(j.get("reply_why") or "")[:80]})
+        for i, t in enumerate(j.get("tasks") or []):
+            txt = str(t.get("text") or "").strip()
+            if not txt or txt in tasks_open: continue
+            due = str(t.get("due") or "")
+            task_rows.append({"id": f"{nid}-t{i}", "person": pid, "text": txt[:160], "due": due if re.match(r"^\d{4}-\d{2}-\d{2}$", due) else "",
+                              "priority": int(t.get("priority") or 2), "at": now, "source": "claude-reader"})
+        miss = [x for x in (j.get("missing") or []) if x in ("profile", "message", "phone")]
+        if not (new_evs or patch or task_rows or miss):
+            continue
+        if DRY: log("reader:", pid, j); continue
+        def mut(d, pid=pid, patch=patch, new_evs=new_evs, task_rows=task_rows, miss=miss, is_new=pid in (ov.get("people_new") or {})):
+            sec = "people_new" if is_new else "people"
+            if patch: d.setdefault(sec, {})[pid] = {**(d.get(sec, {}).get(pid) or {}), **patch}
+            if new_evs: d["events"] = (d.get("events") or []) + new_evs
+            if task_rows: d["reader_tasks"] = (d.get("reader_tasks") or []) + task_rows
+            d.setdefault("reader_missing", {})[pid] = miss
+            return d
+        gh_update("state/networking_overrides.json", mut, f"Reader: {p['name']}: {str(j.get('summary') or '')[:60]}")
+        if new_evs or patch or task_rows:
+            summary = str(j.get("summary") or "Conversation read").strip()[:200]
+            note = {"id": nid, "person": pid, "name": p["name"], "kind": "reader", "text": "Read your conversation with " + p["name"], "at": now, "status": "done",
+                    "result": {"summary": summary, "patch": patch, "before": before, "events": [e["id"] for e in new_evs], "tasks": [t["id"] for t in task_rows], "at": now}}
+            gh_update("state/networking_notes.json", lambda d, note=note: {**(d or {}), "notes": ((d or {}).get("notes") or []) + [note]}, f"Reader: {p['name']}")
+            notify(f"Claude · {p['name']}", summary)
+            done += 1
+    save_state(state)
+    state["reader_status"] = f"ok ({done} conversations updated {datetime.now().strftime('%H:%M')})" if done else state.get("reader_status", "ok")
+    return state["reader_status"]
+
+
+TODO_RULES = """Tu es l'assistant de planning de Thomas Galoux (MyToDo / MyCalendar). Il vient d'écrire une demande (« Tell Claude ») sur sa journée,
+un bloc, une mission ou son calendrier. Applique-la tout de suite avec les actions ci-dessous, sans la discuter : ce qu'il dit est vrai.
+
+Actions possibles (et rien d'autre) :
+- cancel : ids de blocs à supprimer (ids exacts de « blocks »).
+- move : [{"id", "date": "AAAA-MM-JJ", "start": "HH:MM" ou "", "end": "HH:MM" ou ""}] (heures vides = le planificateur le place ce jour-là).
+- add : [{"date", "start", "end", "title", "kind": event|study|sport|build|housework|free|other, "fixed": true si l'heure est imposée}].
+- busy : [{"date", "start", "end", "title"}] pour « je suis pris de … à … ».
+- done : ids de blocs qu'il dit avoir faits.
+- missions_add : [{"title" court, "deadline": "AAAA-MM-JJ" ou "", "hours": nombre ou "", "prio": 1|2|3}] ;
+  missions_edit : [{"id", ...champs qui changent}] ; missions_done : [ids].
+- answer : une phrase en anglais simple qui dit ce que tu as changé (ou la question, si vraiment impossible de savoir).
+Les dates relatives (« demain », « vendredi ») partent de « now ». Heures de Paris.
+Réponds uniquement par un objet JSON {"cancel": [], "move": [], "add": [], "busy": [], "done": [], "missions_add": [], "missions_edit": [], "missions_done": [], "answer": ""}"""
+
+
+def process_todo_notes(state):
+    """MyToDo / MyCalendar "Tell Claude" (state/todo_notes.json) → applied in a minute by Claude (Haiku) to your plan and missions
+    (state/todo_state.json, state/todo.json). MyApp then rebuilds the day and Apple Calendar follows."""
+    doc, _ = gh_doc("state/todo_notes.json")
+    pend = [n for n in ((doc or {}).get("notes") or []) if n.get("status") == "pending"]
+    if not pend: return "ok"
+    key = secret("myapp-anthropic")
+    if not key: return "no key"
+    cal = _cache_doc("state/calendar_out.json") or {}
+    mis = (gh_doc("state/todo.json")[0] or {})
+    done = 0
+    for n in pend[:3]:
+        user = json.dumps({"request": n.get("text"), "about": n.get("target", ""),
+                           "blocks": [{k: e.get(k) for k in ("id", "date", "start", "end", "title", "kind")} for e in (cal.get("events") or []) if not e.get("allday")][:220],
+                           "missions": [{k: x.get(k) for k in ("id", "title", "deadline", "hours", "prio")} for x in mis.get("missions", [])]}, ensure_ascii=False)
+        user += "\n\nnow: " + (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%A %Y-%m-%d %H:%M") + " (Paris)"
+        try:
+            out = anthropic_call(key, TODO_RULES, user, max_tokens=900, model=READER_MODEL)
+            mm = re.search(r"\{[\s\S]*\}", out); j = json.loads(mm.group(0)) if mm else {}
+        except Exception as e:
+            log("todo note failed:", repr(e)); continue
+        today = datetime.now().strftime("%Y-%m-%d"); stamp = iso(datetime.now(timezone.utc))
+        D = lambda x: bool(re.match(r"^\d{4}-\d{2}-\d{2}$", str(x or ""))); H = lambda x: bool(re.match(r"^\d{2}:\d{2}$", str(x or "")))
+        def mut_state(d, j=j):
+            d = d or {}
+            for i in j.get("cancel") or []: d.setdefault("cancelled", {})[str(i)] = stamp
+            for mv in j.get("move") or []:
+                if mv.get("id") and D(mv.get("date")): d.setdefault("moved", {})[mv["id"]] = {"date": mv["date"], **({"start": mv["start"], "end": mv["end"]} if H(mv.get("start")) and H(mv.get("end")) else {})}
+            for a in j.get("add") or []:
+                if D(a.get("date")) and H(a.get("start")) and H(a.get("end")):
+                    d["added"] = (d.get("added") or []) + [{"id": "add-c" + hashlib.sha1((stamp + a.get("title", "")).encode()).hexdigest()[:8], "date": a["date"], "start": a["start"], "end": a["end"],
+                                                            "title": str(a.get("title", ""))[:80], "kind": a.get("kind") or "other", "fixed": bool(a.get("fixed", True))}]
+            for b in j.get("busy") or []:
+                if D(b.get("date")) and H(b.get("start")) and H(b.get("end")):
+                    d.setdefault("busy", {}).setdefault(b["date"], []).append({"id": "busy-c" + hashlib.sha1((stamp + b["start"]).encode()).hexdigest()[:8], "start": b["start"], "end": b["end"], "title": str(b.get("title", "Busy"))[:60]})
+            for i in j.get("done") or []: d.setdefault("done", {}).setdefault(today, {})[str(i)] = stamp
+            for i in j.get("missions_done") or []: d.setdefault("mission_done", {})[str(i)] = stamp
+            return d
+        def mut_mis(d, j=j):
+            d = d or {}; ms = d.get("missions") or []
+            for a in j.get("missions_add") or []:
+                if a.get("title"): ms.append({"id": "m-c" + hashlib.sha1((stamp + a["title"]).encode()).hexdigest()[:8], "title": str(a["title"])[:80], "deadline": a.get("deadline") if D(a.get("deadline")) else "", "hours": a.get("hours") or "", "prio": int(a.get("prio") or 2)})
+            for ed in j.get("missions_edit") or []:
+                ms = [{**x, **{k: v for k, v in ed.items() if k in ("title", "deadline", "hours", "prio", "steps")}} if x.get("id") == ed.get("id") else x for x in ms]
+            d["missions"] = ms; return d
+        if DRY: log("todo note:", j); continue
+        if any(j.get(k) for k in ("cancel", "move", "add", "busy", "done", "missions_done")): gh_update("state/todo_state.json", mut_state, "Claude: " + str(n.get("text", ""))[:50])
+        if j.get("missions_add") or j.get("missions_edit"): gh_update("state/todo.json", mut_mis, "Claude: missions")
+        ans = str(j.get("answer") or "Done.")[:240]
+        gh_update("state/todo_notes.json", lambda d, nid=n["id"], ans=ans: {**(d or {}), "notes": [({**x, "status": "done", "answer": ans, "done_at": stamp} if x.get("id") == nid else x) for x in ((d or {}).get("notes") or [])]}, "Claude answered a MyToDo note")
+        notify("Claude · MyToDo", ans)
+        done += 1
+    return f"ok ({done} applied)" if done else "ok"
+
+
 def process_outbox(state):
     """iMessages you clicked "Send by iMessage" for in MyApp (state/networking_outbox.json). Sent 20 s after the click,
        so the Cancel button has time to work. The sent message then comes back by itself from Messages' history."""
@@ -2110,41 +2358,93 @@ def process_calendar(state):
         sig = hashlib.sha1(json.dumps([e.get("date"), e.get("start"), e.get("end"), e.get("title"), cal, e.get("allday", False)]).encode()).hexdigest()[:12]
         want[e["id"]] = dict(e, cal=cal, sig=sig)
     for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)   # past events stay in your calendar as history
+    purge = None
+    if state.get("cal_engine") != "eventkit":   # first EventKit run: remove what the old Calendar scripting made, then rebuild
+        cmap.clear(); purge = [time.time() - 14 * 86400, time.time() + 60 * 86400]
     dele = [(k, v) for k, v in cmap.items() if k not in want or want[k]["sig"] != v["sig"]]
     make = [e for k, e in want.items() if k not in cmap or cmap[k]["sig"] != e["sig"]]
-    ops = 0
-    for i in range(0, len(dele), 40):
-        lines = []
-        for k, v in dele[i:i + 40]:
-            if v.get("uid") and v["uid"] != "skip":
-                lines.append(f'try\ntell calendar {_as(v["cal"])} to delete (every event whose uid is {_as(v["uid"])})\nend try')
-        if lines: osa_long('tell application "Calendar"\n' + "\n".join(lines) + "\nend tell")
-        for k, v in dele[i:i + 40]: cmap.pop(k, None); ops += 1
-    for i in range(0, len(make), 25):
-        chunk, body = make[i:i + 25], []
-        for n, e in enumerate(chunk):
-            if e.get("allday"):
-                body.append(_as_date("d1", e["date"], "00:00") + "set d2 to d1 + (1 * days)")
-            else:
-                body.append(_as_date("d1", e["date"], e["start"]) + _as_date("d2", e["date"], e["end"]))
-            notes = ((e.get("detail") or "") + "\n" + CAL_TAG).strip()
-            props = f'{{summary:{_as(e["title"])}, start date:d1, end date:d2, description:{_as(notes)}' + (", allday event:true}" if e.get("allday") else "}")
-            skip = ""
-            if e.get("kind") in ("class", "exam"):   # your own SKEMA lessons calendar may already have it
-                skip = (f'set dup to (count of (every event of calendar {_as(e["cal"])} whose start date = d1 and description does not contain {_as(CAL_TAG)}))\n')
-            alarms = "".join(f"\ntell ev to make new display alarm at end of display alarms with properties {{trigger interval:{-m}}}" for m in ALERT_MIN.get(e.get("kind"), []))
-            create = (f"try\nset ev to make new event at end of events of calendar {_as(e['cal'])} with properties {props}{alarms}\n"
-                      f"set out to out & {_as(e['id'])} & \"=\" & (uid of ev) & linefeed\non error\nset out to out & {_as(e['id'])} & \"=err\" & linefeed\nend try")
-            body.append((skip + "if dup > 0 then\nset out to out & " + _as(e["id"]) + ' & "=skip" & linefeed\nelse\n' + create + "\nend if") if skip else create)
-        res = osa_long(MK + 'set out to ""\ntell application "Calendar"\n' + "\n".join(body) + "\nend tell\nreturn out")
-        got = dict(l.split("=", 1) for l in res.splitlines() if "=" in l)
-        for e in chunk:
-            if got.get(e["id"]) == "err": errs = state.setdefault("cal_errs", 0); state["cal_errs"] = errs + 1; continue
-            if e["id"] in got: cmap[e["id"]] = {"uid": got[e["id"]], "cal": e["cal"], "sig": e["sig"], "date": e["date"]}; ops += 1
+    if not dele and not make and not purge:
+        state["cal_sig"] = sig_all; state["cal_status"] = f"ok ({len(want)} events)"; return state["cal_status"]
+    ops = {"delete": [v.get("uid") for k, v in dele if v.get("uid") and v["uid"] not in ("skip", "err")], "create": [], "purge": purge}
+    for e in make:
+        y, mo, d = map(int, e["date"].split("-"))
+        if e.get("allday"):
+            t0 = datetime(y, mo, d).timestamp(); t1 = t0 + 86400
+        else:
+            h0, m0 = map(int, e["start"].split(":")); h1, m1 = map(int, e["end"].split(":"))
+            t0 = datetime(y, mo, d, h0, m0).timestamp(); t1 = datetime(y, mo, d, h1, m1).timestamp()   # the Mac is on Paris time
+        ops["create"].append({"id": e["id"], "cal": e["cal"], "title": e["title"], "notes": ((e.get("detail") or "") + "\n" + CAL_TAG).strip(),
+                              "t0": t0, "t1": t1, "allday": bool(e.get("allday")), "alarms": [-60 * m for m in ALERT_MIN.get(e.get("kind"), [])],
+                              "dupcheck": e.get("kind") in ("class", "exam")})
+    res = eventkit(ops)
+    if res.get("error"): raise RuntimeError(res["error"])
+    state["cal_engine"] = "eventkit"
+    for k, v in dele: cmap.pop(k, None)
+    got = res.get("created") or {}
+    for e in make:
+        u = got.get(e["id"])
+        if u: cmap[e["id"]] = {"uid": u, "cal": e["cal"], "sig": e["sig"], "date": e["date"]}
+    opsn = len(ops["delete"]) + len(got)
     state["cal_sig"] = sig_all
-    state["cal_status"] = f"ok ({len(want)} events, {ops} changes {datetime.now().strftime('%H:%M')})"
+    state["cal_status"] = f"ok ({len(want)} events, {opsn} changes {datetime.now().strftime('%H:%M')})" + (f", missing calendars: {', '.join(res['missing'])}" if res.get("missing") else "")
     save_state(state)
     return state["cal_status"]
+
+
+EK_JS = r"""
+ObjC.import('EventKit'); ObjC.import('Foundation');
+function run(argv) {
+  const ops = JSON.parse(argv[0]);
+  const store = $.EKEventStore.alloc.init;
+  let st = $.EKEventStore.authorizationStatusForEntityType(0);   // 0 = events
+  if (st === 0) {   // not asked yet: ask, and wait for the answer
+    let done = false;
+    const cb = function (granted, err) { done = true; };
+    if (store.respondsToSelector('requestFullAccessToEventsWithCompletion:')) store.requestFullAccessToEventsWithCompletion(cb);
+    else store.requestAccessToEntityTypeCompletion(0, cb);
+    for (let i = 0; i < 120 && !done; i++) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.5));
+    st = $.EKEventStore.authorizationStatusForEntityType(0);
+  }
+  if (st !== 3) return JSON.stringify({error: "no access to Calendars (status " + st + "): System Settings > Privacy & Security > Calendars > allow it for osascript / Terminal"});
+  const cals = {}; const all = store.calendarsForEntityType(0);
+  for (let i = 0; i < all.count; i++) { const c = all.objectAtIndex(i); cals[c.title.js] = c; }
+  const out = {created: {}, missing: [], deleted: 0};
+  if (ops.purge) {   // remove every event MyApp made in this window (tag [MyApp] in the notes), in all calendars
+    const pr = store.predicateForEventsWithStartDateEndDateCalendars($.NSDate.dateWithTimeIntervalSince1970(ops.purge[0]), $.NSDate.dateWithTimeIntervalSince1970(ops.purge[1]), null);
+    const ex = store.eventsMatchingPredicate(pr);
+    for (let i = 0; i < ex.count; i++) { const o = ex.objectAtIndex(i); const n = o.notes.isNil() ? "" : o.notes.js;
+      if (n.indexOf("[MyApp]") >= 0 && store.removeEventSpanCommitError(o, 0, false, null)) out.deleted++; }
+  }
+  (ops.delete || []).forEach(function (u) { const e = store.eventWithIdentifier(u); if (e && !e.isNil()) { if (store.removeEventSpanCommitError(e, 0, false, null)) out.deleted++; } });
+  (ops.create || []).forEach(function (x) {
+    const cal = cals[x.cal]; if (!cal) { if (out.missing.indexOf(x.cal) < 0) out.missing.push(x.cal); return; }
+    const d0 = $.NSDate.dateWithTimeIntervalSince1970(x.t0), d1 = $.NSDate.dateWithTimeIntervalSince1970(x.t1);
+    if (x.dupcheck) {   // your own SKEMA lessons calendar may already have it
+      const pred = store.predicateForEventsWithStartDateEndDateCalendars(d0, d1, $([cal]));
+      const ex = store.eventsMatchingPredicate(pred); let dup = false;
+      for (let i = 0; i < ex.count; i++) { const o = ex.objectAtIndex(i); const n = o.notes.isNil() ? "" : o.notes.js;
+        if (Math.abs(o.startDate.timeIntervalSince1970 - x.t0) < 60 && n.indexOf("[MyApp]") < 0) dup = true; }
+      if (dup) { out.created[x.id] = "skip"; return; }
+    }
+    const ev = $.EKEvent.eventWithEventStore(store);
+    ev.title = x.title; ev.notes = x.notes; ev.startDate = d0; ev.endDate = d1; ev.allDay = x.allday; ev.calendar = cal;
+    (x.alarms || []).forEach(function (s) { ev.addAlarm($.EKAlarm.alarmWithRelativeOffset(s)); });
+    if (store.saveEventSpanCommitError(ev, 0, false, null)) out.created[x.id] = ev.eventIdentifier.js;
+  });
+  store.commitError(null);
+  return JSON.stringify(out);
+}
+"""
+
+
+def eventkit(ops):
+    """Apple Calendar through EventKit (instant, unlike Calendar scripting): delete by id, create with alerts."""
+    f = os.path.join(DIR, "calendar_sync.js")
+    open(f, "w").write(EK_JS)
+    r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", f, json.dumps(ops)], capture_output=True, text=True, timeout=240)
+    if r.returncode != 0: return {"error": (r.stderr.strip() or "osascript failed")[:240]}
+    try: return json.loads(r.stdout.strip() or "{}")
+    except Exception: return {"error": "bad answer: " + r.stdout[:200]}
 
 
 def osa_long(script):
@@ -2565,6 +2865,10 @@ def main():
     except Exception as e:
         sources["captures"] = "error: " + str(e)[:120]; log("captures failed:", repr(e))
     if not DRY:
+        try: sources["todo_notes"] = process_todo_notes(state)
+        except Exception as e: sources["todo_notes"] = "error: " + str(e)[:120]; log("todo notes failed:", repr(e))
+        try: sources["reader"] = process_reader(state)
+        except Exception as e: sources["reader"] = "error: " + str(e)[:120]; log("reader failed:", repr(e))
         try: sources["calendar"] = process_calendar(state)
         except Exception as e: sources["calendar"] = "error: " + str(e)[:120]; log("calendar failed:", repr(e))
         try: sources["news_in"] = news_inputs(state)

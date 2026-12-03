@@ -861,3 +861,10 @@ details.net-card summary { cursor: pointer; }
 .cal-b.passed { opacity: .65; }
 .cal-body { background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 56px); }
 .nw-meta { font-size: 14px; } .nw-snip { font-size: 13px; } .nw-q { font-size: 12.5px; }
+
+/* missing info: red rows + Needs you */
+.row.need { background: #FBEDEA; border-left: 3px solid #C0392B; padding-left: 9px; border-radius: 8px; }
+.need-line { color: #A23A2A; font-size: 12.5px; font-weight: 600; margin-top: 2px; }
+.btn.need-fix { border-color: #C0392B; color: #A23A2A; background: #fff; }
+.net-card.need-card { border-color: #E3A89D; } .net-card.need-card h3 { color: #A23A2A; }
+.ask { color: #A23A2A !important; border-color: #E3A89D !important; }
