@@ -14,11 +14,11 @@ const Todo = (() => {
   const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
   const fmtDay = s => new Date(s + "T12:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   const monday = s => { const d = new Date(s + "T12:00"); return addD(s, -((d.getDay() + 6) % 7)); };
-  // 4 colours = your Apple calendars: classes · schoolwork · get a job · personal (yellow)
-  const SCH = ["SKEMA lessons", "#F08A24"], SW = ["work for school", "#B23CC8"], JOB = ["Get a job", "#1E9E6A"], ME = ["time for me/commute", "#E0B000"];
-  const KIND = { class: SCH, exam: ["SKEMA lessons", "#D9480F"], study: SW, admin: SW,
-    news: JOB, interview: JOB, networking: JOB, call: JOB, job: JOB, deadline: JOB,
-    build: ME, commute: ME, housework: ME, chores: ME, lunch: ME, dinner: ME, break: ME, rest: ME, free: ME, sport: ME, event: ME, travel: ME, busy: ["Busy", "#888"], other: ME };
+  // colours = your Apple calendars
+  const SCH = ["SKEMA lessons", "#F08A24"], SW = ["work for school", "#B23CC8"], JOB = ["Get a job", "#0099A6"], ME = ["time for me/commute", "#E0B000"];
+  const KIND = { class: SCH, exam: ["Exams", "#1C2945"], study: SW, admin: SW,
+    news: JOB, interview: JOB, networking: JOB, job: JOB, deadline: JOB, call: ["RDV (calls)", "#D93A2B"], sport: ["SPORT", "#3A7D2C"], build: ["Build MyApp", "#2D5DA8"],
+    commute: ME, housework: ME, chores: ME, lunch: ME, dinner: ME, break: ME, rest: ME, free: ME, event: ME, travel: ME, busy: ["Busy", "#888"], other: ME };
   const col = k => (KIND[k] || KIND.other)[1];
   const ADD_KINDS = [["event", "Personal appointment (fixed time)"], ["study", "Schoolwork"], ["job", "Get a job (application, test, prep)"], ["sport", "Sport"], ["build", "Build MyApp"], ["housework", "Housework"], ["other", "Personal"]];
   const st = { plan: {}, mis: {}, state: {}, rules: {}, notes: {}, tt: {}, open: null, page: "todo", week: null, pop: null, ask: null };
