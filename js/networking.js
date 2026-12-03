@@ -634,7 +634,8 @@ const Networking = (() => {
   const sheetOf = p => p.evs.filter(e => e.type === "note" && e.kind === "call_sheet").slice(-1)[0];
   function sheetLine(p, at) {
     const sh = sheetOf(p);
-    if (sh && (!sh.call_at || sh.call_at === (at || "").slice(0, 16) || sh.at >= p.st.s.callBooked.at))
+    // a call moved to another time keeps its sheet (same person, written in the last 30 days)
+    if (sh && (!sh.call_at || sh.call_at === (at || "").slice(0, 16) || sh.at >= p.st.s.callBooked.at || NetEngine.diff(NetEngine.day(sh.at), todayIso()) <= 30))
       return `<details class="tl-doc sheet"><summary>📄 Call sheet${sh.file ? ` <button class="btn mini ghost" data-sheet="${esc(sh.file)}">Word ↓</button>` : ""}</summary><div class="tl-t">${recapHtml(sh.text)}</div></details>`;
     if (!at || NetEngine.diff(todayIso(), at.slice(0, 10)) > 4) return `<div class="muted small">Call sheet: written 4 days before the call.</div>`;
     if (st.profiles && !(st.profiles[p.id]?.text || "").length) return `<div class="muted small">Call sheet: open their LinkedIn profile in Safari and scroll to the bottom first; the sheet follows at the next run.</div>`;

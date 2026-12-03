@@ -369,7 +369,7 @@ const NetEngine = (() => {
     const due = st => st.due && st.due <= today;
     const by = (f, sort = (a, b) => (a.st.due || "").localeCompare(b.st.due || "")) => P.filter(f).sort(sort);
     const today_ = {
-      replies: by(p => p.st.stage === "reply"),
+      replies: by(p => p.st.stage === "reply" && !String(p.st.paused || "").startsWith("Wait until")),   // "recontact me the week of…" = pause
       callLog: by(p => p.st.stage === "call_log"),
       reschedule: by(p => p.st.stage === "reschedule" && due(p.st)),
       copies: by(p => p.st.s.copied),
