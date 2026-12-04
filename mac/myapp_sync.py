@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 61
+VERSION = 62
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2223,20 +2223,23 @@ def process_reader(state):
     return state["reader_status"]
 
 
-TODO_RULES = """Tu es l'assistant de planning de Thomas Galoux (MyToDo / MyCalendar). Il vient d'écrire une demande (« Tell Claude ») sur sa journée,
-un bloc, une mission ou son calendrier. Applique-la tout de suite avec les actions ci-dessous, sans la discuter : ce qu'il dit est vrai.
+TODO_RULES = """Tu es l'assistant de Thomas Galoux (MyToDo / MyCalendar). Il gère son temps lui-même : MyToDo est une liste de choses à faire
+par jour (sans heure) et des missions en 4 blocs (cat : school, job, personal, admin). Seuls les cours, examens, calls, rendez-vous et trajets
+ont une heure (calendrier). Il vient d'écrire une demande (« Tell Claude ») sur sa journée, une tâche, une mission ou son calendrier. Applique-la tout de suite avec les actions ci-dessous, sans la discuter : ce qu'il dit est vrai.
 
 Actions possibles (et rien d'autre) :
 - cancel : ids de blocs à supprimer (ids exacts de « blocks »).
 - move : [{"id", "date": "AAAA-MM-JJ", "start": "HH:MM" ou "", "end": "HH:MM" ou ""}] (heures vides = le planificateur le place ce jour-là).
-- add : [{"date", "start", "end", "title", "kind": event|study|sport|build|housework|free|other, "fixed": true si l'heure est imposée}].
+- todo_add : [{"date": "AAAA-MM-JJ", "text": court, "cat": school|job|personal|admin}] : une chose à faire ce jour-là (sans heure).
+- todo_remove : ids de tâches de « todo » à retirer ; todo_done : ids de tâches de « todo » qu'il dit avoir faites.
+- add : [{"date", "start", "end", "title", "kind": event|exam|travel|other}] : SEULEMENT un rendez-vous / examen / trajet à heure fixe.
 - busy : [{"date", "start", "end", "title"}] pour « je suis pris de … à … ».
 - done : ids de blocs qu'il dit avoir faits.
-- missions_add : [{"title" court, "deadline": "AAAA-MM-JJ" ou "", "hours": nombre ou "", "prio": 1|2|3}] ;
+- missions_add : [{"title" court, "deadline": "AAAA-MM-JJ" ou "", "hours": nombre ou "", "prio": 1|2|3, "cat": school|job|personal|admin}] ;
   missions_edit : [{"id", ...champs qui changent}] ; missions_done : [ids].
 - answer : une phrase en anglais simple qui dit ce que tu as changé (ou la question, si vraiment impossible de savoir).
 Les dates relatives (« demain », « vendredi ») partent de « now ». Heures de Paris.
-Réponds uniquement par un objet JSON {"cancel": [], "move": [], "add": [], "busy": [], "done": [], "missions_add": [], "missions_edit": [], "missions_done": [], "answer": ""}"""
+Réponds uniquement par un objet JSON {"todo_add": [], "todo_remove": [], "todo_done": [], "cancel": [], "move": [], "add": [], "busy": [], "done": [], "missions_add": [], "missions_edit": [], "missions_done": [], "answer": ""}"""
 
 
 def process_todo_notes(state):
@@ -2249,11 +2252,16 @@ def process_todo_notes(state):
     if not key: return "no key"
     cal = _cache_doc("state/calendar_out.json") or {}
     mis = (gh_doc("state/todo.json")[0] or {})
+    plan = (gh_doc("state/day_plan.json")[0] or {}); tst = (gh_doc("state/todo_state.json")[0] or {})
+    d0 = datetime.now().strftime("%Y-%m-%d")
+    todo_now = [{"id": t.get("id"), "date": dd, "text": t.get("text"), "cat": t.get("cat")} for dd, v in sorted((plan.get("days") or {}).items()) if dd >= d0 for t in (v.get("todo") or [])] \
+             + [{"id": t.get("id"), "date": t.get("date"), "text": t.get("text"), "cat": t.get("cat")} for t in (tst.get("todo_added") or []) if str(t.get("date", "")) >= d0]
     done = 0
     for n in pend[:3]:
         user = json.dumps({"request": n.get("text"), "about": n.get("target", ""),
                            "blocks": [{k: e.get(k) for k in ("id", "date", "start", "end", "title", "kind")} for e in (cal.get("events") or []) if not e.get("allday")][:220],
-                           "missions": [{k: x.get(k) for k in ("id", "title", "deadline", "hours", "prio")} for x in mis.get("missions", [])]}, ensure_ascii=False)
+                           "missions": [{k: x.get(k) for k in ("id", "title", "deadline", "hours", "prio", "cat")} for x in mis.get("missions", [])],
+                           "todo": todo_now}, ensure_ascii=False)
         user += "\n\nnow: " + (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%A %Y-%m-%d %H:%M") + " (Paris)"
         try:
             out = anthropic_call(key, TODO_RULES, user, max_tokens=900, model=READER_MODEL)
@@ -2276,16 +2284,24 @@ def process_todo_notes(state):
                     d.setdefault("busy", {}).setdefault(b["date"], []).append({"id": "busy-c" + hashlib.sha1((stamp + b["start"]).encode()).hexdigest()[:8], "start": b["start"], "end": b["end"], "title": str(b.get("title", "Busy"))[:60]})
             for i in j.get("done") or []: d.setdefault("done", {}).setdefault(today, {})[str(i)] = stamp
             for i in j.get("missions_done") or []: d.setdefault("mission_done", {})[str(i)] = stamp
+            for t in j.get("todo_add") or []:
+                if D(t.get("date")) and t.get("text"):
+                    d["todo_added"] = (d.get("todo_added") or []) + [{"id": "own-c" + hashlib.sha1((stamp + t["text"]).encode()).hexdigest()[:8], "date": t["date"], "text": str(t["text"])[:100],
+                                                                      "cat": t.get("cat") if t.get("cat") in ("school", "job", "personal", "admin") else "personal"}]
+            for i in j.get("todo_remove") or []: d.setdefault("cancelled", {})[str(i)] = stamp
+            dates = {t["id"]: t["date"] for t in todo_now}
+            for i in j.get("todo_done") or []: d.setdefault("done", {}).setdefault(dates.get(str(i), today), {})[str(i)] = stamp
             return d
         def mut_mis(d, j=j):
             d = d or {}; ms = d.get("missions") or []
             for a in j.get("missions_add") or []:
-                if a.get("title"): ms.append({"id": "m-c" + hashlib.sha1((stamp + a["title"]).encode()).hexdigest()[:8], "title": str(a["title"])[:80], "deadline": a.get("deadline") if D(a.get("deadline")) else "", "hours": a.get("hours") or "", "prio": int(a.get("prio") or 2)})
+                if a.get("title"): ms.append({"id": "m-c" + hashlib.sha1((stamp + a["title"]).encode()).hexdigest()[:8], "title": str(a["title"])[:80], "deadline": a.get("deadline") if D(a.get("deadline")) else "", "hours": a.get("hours") or "", "prio": int(a.get("prio") or 2),
+                                              "cat": a.get("cat") if a.get("cat") in ("school", "job", "personal", "admin") else "school"})
             for ed in j.get("missions_edit") or []:
-                ms = [{**x, **{k: v for k, v in ed.items() if k in ("title", "deadline", "hours", "prio", "steps")}} if x.get("id") == ed.get("id") else x for x in ms]
+                ms = [{**x, **{k: v for k, v in ed.items() if k in ("title", "deadline", "hours", "prio", "steps", "cat")}} if x.get("id") == ed.get("id") else x for x in ms]
             d["missions"] = ms; return d
         if DRY: log("todo note:", j); continue
-        if any(j.get(k) for k in ("cancel", "move", "add", "busy", "done", "missions_done")): gh_update("state/todo_state.json", mut_state, "Claude: " + str(n.get("text", ""))[:50])
+        if any(j.get(k) for k in ("cancel", "move", "add", "busy", "done", "missions_done", "todo_add", "todo_remove", "todo_done")): gh_update("state/todo_state.json", mut_state, "Claude: " + str(n.get("text", ""))[:50])
         if j.get("missions_add") or j.get("missions_edit"): gh_update("state/todo.json", mut_mis, "Claude: missions")
         ans = str(j.get("answer") or "Done.")[:240]
         gh_update("state/todo_notes.json", lambda d, nid=n["id"], ans=ans: {**(d or {}), "notes": [({**x, "status": "done", "answer": ans, "done_at": stamp} if x.get("id") == nid else x) for x in ((d or {}).get("notes") or [])]}, "Claude answered a MyToDo note")
