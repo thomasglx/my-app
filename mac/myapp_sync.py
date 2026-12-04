@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 64
+VERSION = 65
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1313,6 +1313,10 @@ def process_cl_requests(state):
     key = secret("myapp-anthropic")
     if not key: return "no API key"
     offers = {o["offer_id"]: o for o in (gh("export/offers.json", raw=True) or {}).get("offers", [])}
+    for m in (gh("state/offers_manual.json", raw=True) or {}).get("offers", []):     # added by you, before the bot's next run
+        if m.get("offer_id") and m["offer_id"] not in offers:
+            offers[m["offer_id"]] = {"offer_id": m["offer_id"], "company": m.get("company", ""), "title": m.get("title", ""), "location": m.get("location", ""),
+                                     "apply_url": m.get("url", ""), "source_urls": [m["url"]] if m.get("url") else []}
     names = (gh("state/overrides.json", raw=True) or {}).get("_names") or {}
     prompts = {x["id"]: x["versions"][-1]["text"] for x in (gh("state/networking_prompts.json", raw=True) or {}).get("prompts", [])}
     cl, _ = gh_doc("state/cover_letters.json"); cl = cl or {}

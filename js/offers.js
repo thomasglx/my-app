@@ -33,7 +33,7 @@ const Offers = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const injected = window.__MYAPP_PREVIEW__; // local preview only, never in the published app
-    if (injected) { state.exp = injected.exp; state.overrides = injected.overrides || {}; state.fit = injected.fit || {}; return; }
+    if (injected) { state.exp = injected.exp; state.overrides = injected.overrides || {}; state.fit = injected.fit || {}; state.manual = []; return; }
     const [exp, ov, live, cl, clr] = await Promise.all([GH.readJson(EXPORT), GH.readJson(OVERRIDES), GH.readJson("state/offers_live.json").catch(() => null),
       GH.readJson(CL_FILE).catch(() => null), GH.readJson(CL_REQ).catch(() => null)]);
     state.live = live || {}; state.cl = cl || {}; state.clReq = (clr || {}).requests || {};
@@ -41,6 +41,74 @@ const Offers = (() => {
     if (!exp) throw new Error("export/offers.json not found in MyOffers yet.");
     if ((exp.schema_version || 1) < 3) console.warn("MyOffers export is an older version: priorities are estimated, no actions.");
     state.exp = exp; state.overrides = ov || {};
+    state.manual = ((await GH.readJson(MANUAL).catch(() => null)) || {}).offers || [];
+    mergeManual();
+  }
+  /* ------------------------------------------------------------ offers you add yourself (+ Add an offer)
+     Saved in state/offers_manual.json (+ the text in state/offer_texts/<id>.json for the cover letter). The bot adds them to the
+     export at its next run with its own priority; until then they show here with a first guess. */
+  const MANUAL = "state/offers_manual.json";
+  function guessLevel(t) {
+    const n = (t || "").toLowerCase();
+    if (/risk|risque/.test(n)) return 8;
+    if (/private bank|banque priv|gestion priv|wealth/.test(n)) return 7;
+    if (/private equity|m&a|\bma\b|ecm|venture|transaction|corporate finance|fusion/.test(n)) return 5;
+    if (/leveraged|structured|dcm|debt capital|restructur|rating|notation|financement/.test(n)) return 4;
+    if (/credit|crédit|fixed income|obligataire|private debt|dette/.test(n)) return 3;
+    if (/equity research|recherche actions|analyste actions|equity analyst|sell.side|buy.side|actions|stock/.test(n)) return 1;
+    if (/asset management|gestion|portfolio|fund|investment|analyst|analyste/.test(n)) return 2;
+    return 6;
+  }
+  const LEVEL_NAME = { 1: "Equity research / equity buy-side", 2: "Buy-side & analytical", 3: "Credit / private debt / FI", 4: "Debt finance & advisory",
+                       5: "Deals (M&A, PE, VC, TS, ECM)", 6: "Other relevant", 7: "Private banking", 8: "Risk" };
+  function mergeManual() {
+    const have = new Set(state.exp.offers.map(o => o.offer_id));
+    (state.manual || []).filter(m => !have.has(m.offer_id) && !m.removed).forEach(m => {
+      const lv = guessLevel(m.title), band = { 1: "A", 2: "A", 3: "B", 4: "B", 5: "C", 6: "C", 7: "D", 8: "E" }[lv];
+      state.exp.offers.unshift({ offer_id: m.offer_id, title: m.title, company: m.company, location: m.location || "", market: "", family: "", label: "",
+        tier: 2, apply_url: m.url || "", source: "Added by you", source_urls: m.url ? [m.url] : [], first_seen: m.at, last_seen: m.at, posted_at: "",
+        active: true, found_by_bot: true, status: "apply", status_source: "manual", status_at: m.at.slice(0, 10), status_evidence: "Added by you",
+        level: lv, band, priority_label: `${band}${lv} · ${LEVEL_NAME[lv]}`, manual: true });
+    });
+  }
+  // a first guess of firm / role / location from a pasted offer (LinkedIn pages start with firm, title, "City · posted …")
+  function parseOffer(text) {
+    const L = text.split(/\n/).map(x => x.trim()).filter(Boolean).slice(0, 12);
+    const isLoc = x => / · /.test(x) || /(paris|london|londres|genève|geneva|zurich|luxembourg|bruxelles|brussels|france|switzerland|suisse|united kingdom)/i.test(x) && x.length < 90;
+    const isTitle = x => /(intern|stage|stagiaire|analyst|analyste|associate|graduate|trainee|alternan|gérant|junior|research|manager)/i.test(x) && x.length < 140;
+    const title = L.find(isTitle) || L[1] || L[0] || "";
+    const locLine = L.find(x => x !== title && isLoc(x)) || "";
+    const company = L.find(x => x !== title && x !== locLine && x.length < 60 && !/^(about|à propos|apply|postuler|save|easy apply)/i.test(x)) || "";
+    return { company, title, location: locLine.split(" · ")[0].replace(/\(.*?\)/g, "").trim() };
+  }
+  function addOfferDialog() {
+    let d = $("add-dialog");
+    if (!d) { d = document.createElement("dialog"); d.id = "add-dialog"; d.className = "cl-dialog"; document.body.appendChild(d);
+      d.addEventListener("click", e => { if (e.target === d || e.target.closest("[data-addclose]")) d.close(); if (e.target.closest("[data-addsave]")) saveManual(d); });
+      d.addEventListener("input", e => { if (e.target.id !== "ao-text") return; const g = parseOffer(e.target.value);
+        ["company", "title", "location"].forEach(k => { const f = d.querySelector("#ao-" + k); if (f && !f.dataset.touched) f.value = g[k]; }); });
+      d.addEventListener("change", e => { if (/^ao-(company|title|location)$/.test(e.target.id)) e.target.dataset.touched = "1"; }); }
+    d.innerHTML = `<div class="cl-head"><div><div class="company">Add an offer</div><div class="title">An offer you saw yourself (paused on LinkedIn, a post, a firm's site…)</div></div><button class="icon-btn" data-addclose title="Close">✕</button></div>
+      <label class="ao-l">Link to the offer<input id="ao-url" type="url" placeholder="https://www.linkedin.com/jobs/view/…"></label>
+      <label class="ao-l">Paste the whole offer<textarea id="ao-text" rows="10" placeholder="Copy the offer page (firm, title, location, missions, profile…) and paste it here"></textarea></label>
+      <div class="ao-row"><label class="ao-l">Firm<input id="ao-company"></label><label class="ao-l">Role<input id="ao-title"></label><label class="ao-l">Location<input id="ao-location"></label></div>
+      <p class="cl-hint">Firm, role and location fill in from what you paste: correct them if needed.</p>
+      <div class="cl-btns"><button class="btn primary" data-addsave>Add to MyOffers</button></div>`;
+    d.showModal(); d.querySelector("#ao-url").focus();
+  }
+  async function saveManual(d) {
+    const g = k => d.querySelector("#ao-" + k).value.trim();
+    const m = { offer_id: "man-" + Date.now().toString(36), url: g("url"), company: g("company"), title: g("title"), location: g("location"), at: new Date().toISOString() };
+    const text = g("text");
+    if (!m.company || !m.title) return toast("Give at least the firm and the role", true);
+    const same = m.url && state.exp.offers.find(o => o.apply_url === m.url || [].concat(o.source_urls || []).includes(m.url));
+    if (same) { d.close(); return toast(`Already in MyOffers: ${same.company} · ${same.title}`, true); }
+    state.manual = [...(state.manual || []), m]; mergeManual(); d.close(); render(); toast(`${m.company} added`);
+    if (window.__MYAPP_PREVIEW__) return;
+    try {
+      await GH.updateJson(MANUAL, x => ({ ...x, offers: [...((x || {}).offers || []), m] }), "MyApp: offer added " + m.company);
+      if (text.length > 100) await GH.updateJson("state/offer_texts/" + m.offer_id + ".json", () => ({ t: text, src: "pasted by you", at: m.at, company: m.company, title: m.title }), "MyApp: offer text " + m.company);
+    } catch (e) { toast("Not saved: " + e.message, true); }
   }
 
   /* What to display for one offer: the bot's export, plus manual changes not yet seen by the bot. */
@@ -121,6 +189,7 @@ const Offers = (() => {
   }
   const cleanLoc = l => String(l || "").replace(/\s*\d+\s+connections?.*$/i, "").replace(/\s+(Actively recruiting|Be an early applicant|Promoted).*$/i, "").replace(/^(.+?), \1(, \1)?$/, "$1").trim();
   function viaLabel(v) {
+    if (v.source === "Added by you") return "added by you";
     const h = hostOf(v.apply_url);
     if (!h) return "";
     if (h.includes("welcometothejungle")) return "via WTTJ";
@@ -461,6 +530,7 @@ const Offers = (() => {
     $("market").addEventListener("change", e => { state.market = e.target.value; render(); });
     $("top-only").addEventListener("change", e => { state.top = e.target.checked; render(); });
     $("sort").addEventListener("change", e => { state.sort = e.target.value; renderList(); });
+    $("add-offer").addEventListener("click", addOfferDialog);
     $("list").addEventListener("change", e => {
       const s = e.target.closest("[data-status]"); if (!s) return;
       const o = state.exp.offers.find(x => x.offer_id === s.dataset.status);
