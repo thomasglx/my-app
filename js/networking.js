@@ -1620,10 +1620,12 @@ const Networking = (() => {
       case "withdrawn": return addEvents([ev(pid, "withdrawn")], "withdrawn " + p.name);
       case "call-done": return addEvents([ev(pid, "call_done")], "call done " + p.name);
       case "rec-undo": {   // the recorded "call" never happened: remove it, no recap for that recording
-        const eid = a.dataset.eid, key = p.id + ":" + NetEngine.day((p.evs.find(e => e.id === eid) || {}).at || nowIso());
-        st.ov.deleted_events = [...(st.ov.deleted_events || []), eid]; st.ov.recap_skip = [...(st.ov.recap_skip || []), key]; model(); render();
+        const day = NetEngine.day((p.evs.find(e => e.id === a.dataset.eid) || {}).at || nowIso()), key = p.id + ":" + day;
+        // the app's and the Mac's "call done" of that recording (same day) both go
+        const ids = p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && NetEngine.day(e.at) === day).map(e => e.id);
+        st.ov.deleted_events = [...(st.ov.deleted_events || []), ...ids]; st.ov.recap_skip = [...(st.ov.recap_skip || []), key]; model(); render();
         toast(`${p.name}: the call stays booked, no recap`, true);
-        return save(OVR, d => ({ ...d, deleted_events: [...(d.deleted_events || []), eid], recap_skip: [...(d.recap_skip || []), key] }), "call didn't happen (recording)");
+        return save(OVR, d => ({ ...d, deleted_events: [...(d.deleted_events || []), ...ids], recap_skip: [...(d.recap_skip || []), key] }), "call didn't happen (recording)");
       }
       case "call-missed": { const cb = p.st.s.callBooked || {}; toast(`${p.name}: back on Today tomorrow with a message to reschedule`, true);
         return addEvents([ev(pid, "call_missed", { call_at: cb.call_at || "", resched_days: 1 })], "call didn't happen " + p.name); }
