@@ -22,7 +22,7 @@ const Todo = (() => {
   // routine time kept free but never shown: meals, housework, commute home, free time (blank in the calendar)
   const HIDDEN = new Set(["lunch", "dinner", "housework", "chores", "commute", "break", "rest", "free"]);
   const col = k => (KIND[k] || KIND.other)[1];
-  const ADD_KINDS = [["event", "Personal appointment (fixed time)"], ["study", "Schoolwork"], ["job", "Get a job (application, test, prep)"], ["sport", "Sport"], ["build", "Build MyApp"], ["housework", "Housework"], ["other", "Personal"]];
+  const ADD_KINDS = [["event", "Appointment"], ["job", "Interview / test"], ["other", "Personal"]];
   const st = { plan: {}, mis: {}, state: {}, rules: {}, notes: {}, tt: {}, open: null, page: "todo", week: null, pop: null, ask: null };
 
   async function load() {
@@ -46,7 +46,7 @@ const Todo = (() => {
   function exportCal() {
     const t = today(), ev = [];
     for (let i = 0; i < 14; i++) { const d = addD(t, i);
-      day(d).blocks.forEach(b => { if (b.passed || (b.done && !Planner.isFixed(b))) return;
+      day(d).blocks.forEach(b => { if (!Planner.inCalendar(b) || b.passed || (b.done && !Planner.isFixed(b))) return;
         ev.push({ id: b.id, date: d, start: b.start, end: b.end, title: b.title, kind: b.kind, detail: b.detail || "" }); }); }
     (st.mis.missions || []).filter(x => x.deadline && x.deadline >= t && !(st.state.mission_done || {})[x.id] && !(st.state.mission_cancelled || {})[x.id])
       .forEach(x => ev.push({ id: "dl-" + x.id, date: x.deadline, allday: true, title: "⚑ " + x.title, kind: "deadline" }));
@@ -112,7 +112,7 @@ const Todo = (() => {
     const H0 = 6, H1 = 24, px = 56;
     const dl = (st.mis.missions || []).filter(x => x.deadline && !(st.state.mission_cancelled || {})[x.id]);
     const cols = days.map(d => {
-      const r = { ...day(d) }; r.blocks = r.blocks.filter(b => !HIDDEN.has(b.kind));
+      const r = { ...day(d) }; r.blocks = r.blocks.filter(b => Planner.inCalendar(b));
       const undone = ((st.state.undone || {})[d]) || {};
       // blocks at the same time sit side by side (a call during your commute stays visible)
       const lane = new Map(), groups = [];
@@ -127,14 +127,14 @@ const Todo = (() => {
         const n = lanesOf(b), w = 100 / n, left = lane.get(b) * w;
         const bid = b.id.split("#")[0], no = !!undone[bid] || b.postponedFrom, yes = b.done && !b.passed;
         // ✗ / ✓ on every block of today and earlier: tell MyApp if you did it (not ticked = not done, planned again)
-        const tk = d <= today() && b.kind !== "busy" ? `<span class="cal-tk">${no ? `<span class="tk-st no">✗</span>` : yes ? `<span class="tk-st yes">✓</span>` : `<button class="tkb" data-td="notdone" data-d="${d}" data-id="${esc(bid)}" title="Not done">✕</button><button class="tkb" data-td="tick" data-d="${d}" data-id="${esc(bid)}" title="Done">✓</button>`}</span>` : "";
+        const tk = false && d <= today() && b.kind !== "busy" ? `<span class="cal-tk">${no ? `<span class="tk-st no">✗</span>` : yes ? `<span class="tk-st yes">✓</span>` : `<button class="tkb" data-td="notdone" data-d="${d}" data-id="${esc(bid)}" title="Not done">✕</button><button class="tkb" data-td="tick" data-d="${d}" data-id="${esc(bid)}" title="Done">✓</button>`}</span>` : "";
         return `<div class="cal-b ${yes ? "done" : ""} ${no ? "notdone" : ""} ${b.passed && !no ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(bid)}">
           ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}</div>`; }).join("");
       const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("");
       return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
     }).join("");
     const hours = [...Array(H1 - H0)].map((_, i) => `<div class="cal-hr" style="top:${i * px}px">${String(H0 + i).padStart(2, "0")}:00</div>`).join("");
-    const legend = [...new Map(Object.values(KIND).reverse().map(k => [k[0], k[1]])).entries()].reverse().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join("");
+    const legend = [...new Map(["class", "exam", "call", "deadline", "travel"].map(k => KIND[k]).map(k => [k[0], k[1]])).entries()].map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join("");
     const addForm = st.open === "add" ? `<form class="busy-form add-form" data-form="add"><input name="title" placeholder="What" required>
       <input name="date" type="date" required value="${esc(days.includes(today()) ? today() : w0)}"><input name="start" type="time" required><input name="end" type="time" required>
       <select name="kind">${ADD_KINDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn mini primary">Add</button></form>` : "";

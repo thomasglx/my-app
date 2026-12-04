@@ -16,7 +16,7 @@ const plan = rd("state/day_plan.json"), tt = rd("state/timetable.json"), st = rd
 const add = (s, n) => { const d = new Date(s + "T12:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const ev = [];
 for (let i = 0; i < 14; i++) { const d = add(today, i);
-  Planner.buildDay(plan, tt, calls, st, d, today, 0).blocks.forEach(b => { if (b.done && !Planner.isFixed(b)) return;
+  Planner.buildDay(plan, tt, calls, st, d, today, 0).blocks.forEach(b => { if (!Planner.inCalendar(b) || (b.done && !Planner.isFixed(b))) return;
     ev.push({ id: b.id, date: d, start: b.start, end: b.end, title: b.title, kind: b.kind, detail: b.detail || "" }); }); }
 (mis.missions || []).filter(x => x.deadline && x.deadline >= today && !(st.mission_done || {})[x.id] && !(st.mission_cancelled || {})[x.id])
   .forEach(x => ev.push({ id: "dl-" + x.id, date: x.deadline, allday: true, title: "⚑ " + x.title, kind: "deadline" }));

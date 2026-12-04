@@ -737,6 +737,8 @@ const Networking = (() => {
         ${isToday ? recBtn(p, true) : ""}</div>`; };
     const days = {}; up.forEach(p => { const d = NetEngine.day(p.st.s.callBooked.call_at) || "To set"; (days[d] = days[d] || []).push(p); });
     const dayLabel = d => d === "To set" ? "Date to set" : d === T ? "Today" : NetEngine.diff(T, d) === 1 ? "Tomorrow" : new Date(d + "T12:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
+    const recd = st.m.P.map(p => ({ p, e: p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && Date.now() - new Date(e.at) < 48 * 3600e3).slice(-1)[0] }))
+      .filter(x => x.e && !recapsOf(x.p).some(r => String(r.at) >= String(x.e.at).slice(0, 10)));
     // calls you proposed at a precise time, not answered yet
     const tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
     const tbcRow = x => prow(x.p, `<b>${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || "at " + x.at.slice(11))}</b> · you proposed it ${esc(fmt(x.msg.at))}${x.msg.channel && x.msg.channel !== "linkedin" ? " (" + esc(CH[x.msg.channel] || x.msg.channel) + ")" : ""}, waiting for their answer`,
@@ -747,6 +749,9 @@ const Networking = (() => {
       (st.m.today.interviews.length ? card("Interviews", st.m.today.interviews.length, st.m.today.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
         ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
         <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`).join("")) : "") +
+      // a recorded call in the last 2 days, recap not written yet: if nobody answered, say so (the call goes back to booked, no recap)
+      (recd.length ? card("Recorded calls", recd.length, `<div class="hint">Recap on its way. Nobody answered? Click "Didn't happen": the call stays booked and no recap is written.</div>` +
+        recd.map(({ p, e }) => prow(p, `Recorded ${esc(fmtT(e.at))} · ${Math.round((e.duration || 0) / 60)} min`, `<button class="btn mini ghost" data-act="rec-undo" data-pid="${esc(p.id)}" data-eid="${esc(e.id)}">Didn't happen</button>`)).join("")) : "") +
       (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
 
       `</div><div class="net-col">` +
@@ -1044,9 +1049,9 @@ const Networking = (() => {
      MyApp-call__<person id>__<Name>__<YYYY-MM-DD_HHhMM>.m4a; the Mac program transcribes it locally (Whisper),
      then the next run writes the recap and the thank-you draft. Nothing is uploaded before transcription. */
   const recBtn = (p, big) => big
-    ? `<button class="rec-big ${st.rec && st.rec.pid === p.id ? "on" : ""}" data-rec="${esc(p.id)}" ${st.rec && st.rec.pid !== p.id ? "disabled" : ""} title="Record the call (iPhone on speaker)"><span></span>${st.rec && st.rec.pid === p.id ? "Stop" : "Record"}</button>`
+    ? `<button class="rec-big ${st.rec && st.rec.pid === p.id ? "on" : ""}" data-rec="${esc(p.id)}" ${st.rec && st.rec.pid !== p.id ? "disabled" : ""} title="Record the call (iPhone on speaker)"><span></span>${st.rec && st.rec.pid === p.id ? "Stop" : "Record"}</button>${st.rec && st.rec.pid === p.id ? `<button class="btn mini ghost" data-recx="${esc(p.id)}" title="Nobody answered: discard the recording, the call stays booked">Didn't happen</button>` : ""}`
     : st.rec && st.rec.pid === p.id
-    ? `<button class="btn mini rec on" data-rec="${esc(p.id)}">■ Stop</button>`
+    ? `<button class="btn mini ghost" data-recx="${esc(p.id)}" title="Nobody answered: discard the recording, the call stays booked">Didn't happen</button><button class="btn mini rec on" data-rec="${esc(p.id)}">■ Stop</button>`
     : `<button class="btn mini rec" data-rec="${esc(p.id)}" ${st.rec ? "disabled" : ""} title="Record the call (iPhone on speaker)">● Record call</button>`;
   function recBar() {
     let b = $("recbar");
@@ -1054,7 +1059,7 @@ const Networking = (() => {
     if (!b) {
       b = document.createElement("div"); b.id = "recbar"; document.body.appendChild(b);
       b.innerHTML = `<span class="rec-dot"></span><span>Recording · <b>${esc(st.rec.name)}</b></span><canvas id="rec-wave" width="200" height="28"></canvas>
-        <span id="rec-time">00:00</span><span id="rec-warn"></span><button class="btn mini" data-rec="${esc(st.rec.pid)}">■ Stop</button>`;
+        <span id="rec-time">00:00</span><span id="rec-warn"></span><button class="btn mini ghost" data-recx="${esc(st.rec.pid)}" title="Nobody answered: discard the recording, the call stays booked">Didn't happen</button><button class="btn mini" data-rec="${esc(st.rec.pid)}">■ Stop</button>`;
     }
     const sec = Math.floor((Date.now() - st.rec.start) / 1000);
     $("rec-time").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
@@ -1106,9 +1111,9 @@ const Networking = (() => {
     recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
     toast("Recording. Keep this window open until you press Stop.", true);
   }
-  function stopRec() {
+  function stopRec(discard) {
     const r = st.rec; if (!r) return;
-    r.mr.onstop = () => {
+    r.mr.onstop = discard ? () => toast(`Recording discarded: the call with ${r.name} stays booked.`, true) : () => {
       const blob = new Blob(r.chunks, { type: r.type || "audio/mp4" });
       const ext = /webm/.test(r.type) ? "webm" : "m4a", d = new Date(r.start);
       const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
@@ -1126,7 +1131,9 @@ const Networking = (() => {
     window.onbeforeunload = null; st.rec = null;
     recBar(); render(); if (!$("person-wrap").hidden) openPerson($("person").dataset.pid);
   }
-  document.addEventListener("click", e => { const b = e.target.closest("[data-rec]"); if (b) { e.preventDefault(); e.stopPropagation(); toggleRec(b.dataset.rec); } }, true);
+  document.addEventListener("click", e => {
+    const x = e.target.closest("[data-recx]"); if (x) { e.preventDefault(); e.stopPropagation(); return stopRec(true); }
+    const b = e.target.closest("[data-rec]"); if (b) { e.preventDefault(); e.stopPropagation(); toggleRec(b.dataset.rec); } }, true);
 
   // ------------------------------------------------------------ person sheet
   /* LinkedIn profile as bubbles (read-only). The raw text stays stored for Claude's drafts. */
@@ -1612,6 +1619,12 @@ const Networking = (() => {
       case "accepted": return addEvents([ev(pid, "accepted")], "accepted " + p.name);
       case "withdrawn": return addEvents([ev(pid, "withdrawn")], "withdrawn " + p.name);
       case "call-done": return addEvents([ev(pid, "call_done")], "call done " + p.name);
+      case "rec-undo": {   // the recorded "call" never happened: remove it, no recap for that recording
+        const eid = a.dataset.eid, key = p.id + ":" + NetEngine.day((p.evs.find(e => e.id === eid) || {}).at || nowIso());
+        st.ov.deleted_events = [...(st.ov.deleted_events || []), eid]; st.ov.recap_skip = [...(st.ov.recap_skip || []), key]; model(); render();
+        toast(`${p.name}: the call stays booked, no recap`, true);
+        return save(OVR, d => ({ ...d, deleted_events: [...(d.deleted_events || []), eid], recap_skip: [...(d.recap_skip || []), key] }), "call didn't happen (recording)");
+      }
       case "call-missed": { const cb = p.st.s.callBooked || {}; toast(`${p.name}: back on Today tomorrow with a message to reschedule`, true);
         return addEvents([ev(pid, "call_missed", { call_at: cb.call_at || "", resched_days: 1 })], "call didn't happen " + p.name); }
       case "call-moved": return openPerson(pid), personAction("book");

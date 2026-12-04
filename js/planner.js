@@ -103,6 +103,9 @@ const Planner = (() => {
     fx.forEach(a => fx.forEach(b => { if (a !== b && m(a.start) < m(b.end) && m(b.start) < m(a.end)) a.clash = (a.clash ? a.clash + ", " : "") + b.title; }));
     return r;
   }
-  return { reflow, nowNext, m, hm, isFixed, buildDay };
+  // MyCalendar and Apple Calendar show only what is fixed: SKEMA classes, exams, calls, travel and what you added yourself
+  // (deadlines are all-day). Everything else is in the MyToDo list: you manage your own time.
+  const inCalendar = b => ["class", "exam", "call", "travel"].includes(b.kind) || /^add-/.test(b.id || "");
+  return { reflow, nowNext, m, hm, isFixed, buildDay, inCalendar };
 })();
 if (typeof module !== "undefined") module.exports = Planner;
