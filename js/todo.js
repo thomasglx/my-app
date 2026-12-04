@@ -32,7 +32,9 @@ const Todo = (() => {
   }
   function toast(m, ok) { const t = $("toast"); t.textContent = m; t.className = "toast " + (ok ? "ok" : "bad"); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500); }
   const save = (path, mutate, msg) => GH.updateJson(path, mutate, msg).catch(e => toast("Not saved: " + e.message));
-  function calls() { try { return Networking.calls() || []; } catch (e) { return []; } }
+  function allCalls() { try { return Networking.calls() || []; } catch (e) { return []; } }
+  const calls = () => allCalls().filter(c => !c.allday);
+  const dayCalls = d => allCalls().filter(c => c.allday && c.at === d);   // past calls with no known time: in the all-day row
   const day = d => Planner.buildDay(st.plan, st.tt, calls(), st.state, d, today(), nowMin());
   const allBlock = id => { for (const d of Object.keys((st.plan.days || {}))) { const b = st.plan.days[d].blocks.find(x => x.id === id); if (b) return { ...b, date: d }; }
     const a = (st.state.added || []).find(x => x.id === id); return a || null; };
@@ -45,11 +47,12 @@ const Todo = (() => {
   function exportSoon() { clearTimeout(expT); expT = setTimeout(exportCal, 2500); }
   function exportCal() {
     const t = today(), ev = [];
-    for (let i = 0; i < 14; i++) { const d = addD(t, i);
-      day(d).blocks.forEach(b => { if (!Planner.inCalendar(b) || b.passed || (b.done && !Planner.isFixed(b))) return;
+    for (let i = -120; i < 14; i++) { const d = addD(t, i);   // past events stay in the calendar (ticked or not)
+      day(d).blocks.forEach(b => { if (!Planner.inCalendar(b)) return;
         ev.push({ id: b.id, date: d, start: b.start, end: b.end, title: b.title, kind: b.kind, detail: b.detail || "" }); }); }
-    (st.mis.missions || []).filter(x => x.deadline && x.deadline >= t && !(st.state.mission_done || {})[x.id] && !(st.state.mission_cancelled || {})[x.id])
+    (st.mis.missions || []).filter(x => x.deadline && x.deadline >= addD(t, -120) && !(st.state.mission_cancelled || {})[x.id])
       .forEach(x => ev.push({ id: "dl-" + x.id, date: x.deadline, allday: true, title: "⚑ " + x.title, kind: "deadline" }));
+    allCalls().filter(c => c.allday).forEach(c => ev.push({ id: "call-" + c.pid + "-" + c.at, date: c.at, allday: true, title: `Call ${c.name}${c.firm ? " (" + c.firm + ")" : ""}`, kind: "call" }));
     GH.updateJson(OUT, () => ({ generated_at: new Date().toISOString(), by: "app", events: ev }), "Calendar out (app)").catch(() => {});
   }
 
@@ -161,7 +164,8 @@ const Todo = (() => {
         const tk = false && d <= today() && b.kind !== "busy" ? `<span class="cal-tk">${no ? `<span class="tk-st no">✗</span>` : yes ? `<span class="tk-st yes">✓</span>` : `<button class="tkb" data-td="notdone" data-d="${d}" data-id="${esc(bid)}" title="Not done">✕</button><button class="tkb" data-td="tick" data-d="${d}" data-id="${esc(bid)}" title="Done">✓</button>`}</span>` : "";
         return `<div class="cal-b ${yes ? "done" : ""} ${no ? "notdone" : ""} ${b.passed && !no ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(bid)}">
           ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}</div>`; }).join("");
-      const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("");
+      const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("")
+        + dayCalls(d).map(c => `<div class="cal-dl call" title="${esc(c.name + (c.firm ? " · " + c.firm : ""))}">📞 ${esc(c.name)}</div>`).join("");
       return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
     }).join("");
     const hours = [...Array(H1 - H0)].map((_, i) => `<div class="cal-hr" style="top:${i * px}px">${String(H0 + i).padStart(2, "0")}:00</div>`).join("");

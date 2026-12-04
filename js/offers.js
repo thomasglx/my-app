@@ -332,6 +332,30 @@ const Offers = (() => {
     return d;
   }
   function openCl(id) { const d = fillCl(id); if (!d.open) d.showModal(); }
+  /* "+ Cover letter": a box with the offer's full text. If MyApp already has it (LinkedIn page you opened, offer page read by your Mac)
+     it is already in the box; otherwise paste it. Then your Mac writes the letter with your Cover letter prompt + this text. */
+  async function offerTextFor(o) {
+    const ids = [o.apply_url || "", ...([].concat(o.source_urls || []))].map(u => (String(u).match(/\/jobs\/view\/(\d+)|currentJobId=(\d+)/) || []).slice(1).find(Boolean)).filter(Boolean);
+    for (const f of [...ids.map(i => "li-" + i), o.offer_id]) {
+      try { const d = await GH.readJson("state/offer_texts/" + f + ".json"); if (d && (d.t || "").length > 300) return { text: d.t, src: d.src || "the LinkedIn page you opened" }; } catch {}
+    }
+    return null;
+  }
+  async function openNewCl(id) {
+    const d = clDialog(), o = state.exp.offers.find(x => x.offer_id === id), v = o ? view(o) : {};
+    d.dataset.id = id;
+    const head = `<div class="cl-head"><div><div class="company">${esc(v.company || "")}</div><div class="title">${esc(cleanTitle(v.title, v.company))}</div></div><button class="icon-btn" data-clclose title="Close">✕</button></div>`;
+    d.innerHTML = head + `<p class="cl-hint">Looking for the offer's text…</p>`; if (!d.open) d.showModal();
+    const got = o ? await offerTextFor(o) : null;
+    const li = /linkedin/.test(hostOf(v.apply_url) || "") || (v.source || "").includes("LinkedIn");
+    d.innerHTML = head + (got
+      ? `<p class="cl-msg">✓ MyApp has the full offer (${esc(got.src)}). Check it, add anything missing, then write.</p>`
+      : `<p class="cl-msg">Paste the whole offer below (missions, profile, team, location, start date). Your letter is written from it and your Cover letter prompt.</p>` +
+        (li ? `<p class="cl-hint">Tip: copy it from the LinkedIn offer page (Open offer ↗, select the description, ⌘C).</p>` : "")) +
+      `<textarea id="cl-text" rows="14" placeholder="Paste the offer here">${esc(got ? got.text : "")}</textarea>
+      <div class="cl-btns"><button class="btn primary" data-clsend>Write my letter</button></div>`;
+    const ta = d.querySelector("#cl-text"); if (ta && !got) ta.focus();
+  }
 
   function renderList() {
     const items = sorted(filtered());
@@ -452,7 +476,7 @@ const Offers = (() => {
       if (nx) { const o = state.exp.offers.find(x => x.offer_id === nx.dataset.notint); return save(nx.dataset.notint, { status: "not_interested" }, `${o ? o.company : ""} → Not interested`); }
       const ed = e.target.closest("[data-edit]"); if (ed) return openRename(ed.dataset.edit);
       const cv = e.target.closest("[data-clview], [data-clpaste]"); if (cv) return openCl(cv.dataset.clview || cv.dataset.clpaste);
-      const cn = e.target.closest("[data-clnew]"); if (cn) { const o = state.exp.offers.find(x => x.offer_id === cn.dataset.clnew); return clRequest(cn.dataset.clnew, {}, o ? o.company : ""); }
+      const cn = e.target.closest("[data-clnew]"); if (cn) return openNewCl(cn.dataset.clnew);
     });
     window.addEventListener("scroll", hideTip, { passive: true });
   }

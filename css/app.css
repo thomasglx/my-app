@@ -930,3 +930,7 @@ details.net-card summary { cursor: pointer; }
 .mis-card .mis-t { flex: 1; text-align: left; font-size: 13.5px; }
 .mis-card .tl-act { display: flex; gap: 4px; flex: none; }
 .mis-card .tl-act .btn { width: auto; min-width: 0; padding: 2px 8px; flex: none; }
+
+.cal-dl.call { background: #D93A2B; }
+/* all-day row: room for 2 chips, same height for every day so the columns stay aligned */
+.cal-all { height: 44px; } .cal-hours { margin-top: 70px; }

@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 62
+VERSION = 63
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2384,9 +2384,10 @@ def publish_tracked(state, people, conns=()):
 # Exams, Get a job and Build MyApp are created by MyApp if they don't exist.
 JOB_CAL, JOB_RGB = "Get a job", (0.0, 0.60, 0.65)
 NEW_CALS = [{"title": JOB_CAL, "rgb": JOB_RGB, "near": "work for school"}, {"title": "Exams", "rgb": (0.11, 0.16, 0.27), "near": "SKEMA lessons"},
-            {"title": "Build MyApp", "rgb": (0.18, 0.36, 0.66), "near": "work for school"}]
+            {"title": "Build MyApp", "rgb": (0.18, 0.36, 0.66), "near": "work for school"},
+            {"title": "Deadlines", "rgb": (0.07, 0.07, 0.07), "near": "SKEMA lessons"}]
 CAL_OF = {"class": "SKEMA lessons", "exam": "Exams", "study": "work for school", "admin": "work for school",
-          "news": JOB_CAL, "interview": JOB_CAL, "networking": JOB_CAL, "job": JOB_CAL, "deadline": JOB_CAL,
+          "news": JOB_CAL, "interview": JOB_CAL, "networking": JOB_CAL, "job": JOB_CAL, "deadline": "Deadlines",
           "call": "RDV", "sport": "SPORT", "build": "Build MyApp"}
 PERSONAL_CAL = "time for me/commute"
 ALERT_MIN = {"call": [30], "exam": [60], "class": [15], "travel": [120], "event": [30], "deadline": [900], "study": [0], "networking": [0],
@@ -2417,16 +2418,20 @@ def process_calendar(state):
     cmap = state.setdefault("cal_map", {})                 # id -> {"uid", "cal", "sig", "date"}
     want = {}
     for e in doc.get("events", []):
-        if e.get("date", "") < today: continue
         if e.get("kind") in ("free", "rest", "break", "lunch", "dinner", "housework", "chores", "commute"): continue   # kept free but blank
         cal = CAL_OF.get(e.get("kind"), PERSONAL_CAL)
         sig = hashlib.sha1(json.dumps([e.get("date"), e.get("start"), e.get("end"), e.get("title"), cal, e.get("allday", False)]).encode()).hexdigest()[:12]
         want[e["id"]] = dict(e, cal=cal, sig=sig)
-    for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)   # past events stay in your calendar as history
     purge = None
     if state.get("cal_engine") != "eventkit":   # first EventKit run: remove what the old Calendar scripting made, then rebuild
         cmap.clear(); purge = [time.time() - 14 * 86400, time.time() + 60 * 86400]
-    dele = [(k, v) for k, v in cmap.items() if k not in want or want[k]["sig"] != v["sig"]]
+    if not state.get("cal_hist_v1"):            # once: rebuild the past (classes, exams, calls, deadlines) as history, without duplicates
+        mid = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)
+        purge = [mid - 125 * 86400, mid] if not purge else [min(purge[0], mid - 125 * 86400), purge[1]]
+        state["cal_hist_v1"] = True
+    # the past is history: never deleted (what you had last week stays); only future events follow MyApp's changes
+    dele = [(k, v) for k, v in cmap.items() if v.get("date", "") >= today and (k not in want or want[k]["sig"] != v["sig"])]
     make = [e for k, e in want.items() if k not in cmap or cmap[k]["sig"] != e["sig"]]
     if not dele and not make and not purge:
         state["cal_sig"] = sig_all; state["cal_status"] = f"ok ({len(want)} events)"; return state["cal_status"]

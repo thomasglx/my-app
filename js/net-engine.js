@@ -540,6 +540,28 @@ const NetEngine = (() => {
 
   /* Calls you proposed at a precise time ("mardi 18h ?") that the person hasn't answered yet: to be confirmed.
      (When they answer, the time is booked automatically by suggestions().) Last 14 days, future times only. */
+  // calls that took place (for the calendar history): for each person, each booking followed by a "call done", or the last booking
+  // whose time is past and that wasn't marked "didn't happen" / moved. Kept in MyCalendar and Apple Calendar.
+  function pastCalls(model, today, daysBack) {
+    const from = addDays(today, -(daysBack || 60)), out = [];
+    model.P.forEach(p => {
+      const ev = p.evs.filter(e => ["call_booked", "call_done", "call_missed"].includes(e.type)).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      ev.forEach((e, i) => {
+        if (e.type !== "call_booked" || !/T\d\d:\d\d/.test(e.call_at || "")) return;
+        const at = e.call_at.slice(0, 16), d = at.slice(0, 10); if (d >= today || d < from) return;
+        const nx = ev.slice(i + 1).find(x => x.type !== "call_booked" || (x.call_at || "").slice(0, 16) !== at);
+        if (nx && (nx.type === "call_missed" || nx.type === "call_booked")) return;     // didn't happen, or moved to another time
+        if (!out.some(c => c.pid === p.id && c.at === at)) out.push({ pid: p.id, name: p.name, firm: p.firm || "", at, past: true });
+      });
+      // calls logged without a booking (older calls, from your recaps): on their day, all-day if no time is known
+      ev.forEach((e, i) => {
+        if (e.type !== "call_done" || ev.slice(0, i).some(x => x.type === "call_booked")) return;
+        const at = String(e.at || ""), d = at.slice(0, 10); if (d >= today || d < from || out.some(c => c.pid === p.id && c.at.slice(0, 10) === d)) return;
+        out.push({ pid: p.id, name: p.name, firm: p.firm || "", at: /T\d\d:\d\d/.test(at) && !/T00:00/.test(at) ? at.slice(0, 16) : d, past: true, allday: !/T\d\d:\d\d/.test(at) || /T00:00/.test(at) });
+      });
+    });
+    return out;
+  }
   function proposals(model, today, done) {
     const out = [], lo = addDays(today, -14);
     model.P.forEach(p => {
@@ -777,6 +799,6 @@ const NetEngine = (() => {
 
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm", reschedule: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
-  return { tzShift, DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
+  return { pastCalls, tzShift, DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
            addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, proposals, findWhen, pkey, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();
