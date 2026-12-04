@@ -17,7 +17,7 @@ const Todo = (() => {
   // colours = your Apple calendars
   const SCH = ["SKEMA lessons", "#F08A24"], SW = ["work for school", "#B23CC8"], JOB = ["Get a job", "#0099A6"], ME = ["Personal", "#E0B000"];
   const KIND = { class: SCH, exam: ["Exams", "#1C2945"], study: SW, admin: SW,
-    news: JOB, interview: JOB, networking: JOB, job: JOB, deadline: JOB, call: ["RDV (calls)", "#D93A2B"], sport: ["SPORT", "#3A7D2C"], build: ["Build MyApp", "#2D5DA8"],
+    news: JOB, interview: JOB, networking: JOB, job: JOB, deadline: ["Deadlines", "#111"], call: ["RDV (calls)", "#D93A2B"], sport: ["SPORT", "#3A7D2C"], build: ["Build MyApp", "#2D5DA8"],
     commute: ME, housework: ME, chores: ME, lunch: ME, dinner: ME, break: ME, rest: ME, free: ME, event: ME, travel: ME, busy: ["Busy", "#888"], other: ME };
   // routine time kept free but never shown: meals, housework, commute home, free time (blank in the calendar)
   const HIDDEN = new Set(["lunch", "dinner", "housework", "chores", "commute", "break", "rest", "free"]);
@@ -145,6 +145,8 @@ const Todo = (() => {
     const w0 = st.week || monday(today()), days = [...Array(7)].map((_, i) => addD(w0, i));
     const H0 = 6, H1 = 24, px = 56;
     const dl = (st.mis.missions || []).filter(x => x.deadline && !(st.state.mission_cancelled || {})[x.id]);
+    // all-day row (deadlines, older calls): same height for every day of the week so the hours stay aligned
+    const nAll = Math.max(1, ...days.map(d => dl.filter(x => x.deadline === d).length + dayCalls(d).length)), allH = nAll * 18 + 8;
     const cols = days.map(d => {
       const r = { ...day(d) }; r.blocks = r.blocks.filter(b => Planner.inCalendar(b));
       const undone = ((st.state.undone || {})[d]) || {};
@@ -166,7 +168,7 @@ const Todo = (() => {
           ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}</div>`; }).join("");
       const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("")
         + dayCalls(d).map(c => `<div class="cal-dl call" title="${esc(c.name + (c.firm ? " · " + c.firm : ""))}">📞 ${esc(c.name)}</div>`).join("");
-      return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
+      return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all" style="height:${allH}px">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
     }).join("");
     const hours = [...Array(H1 - H0)].map((_, i) => `<div class="cal-hr" style="top:${i * px}px">${String(H0 + i).padStart(2, "0")}:00</div>`).join("");
     const legend = [...new Map(["class", "exam", "call", "deadline", "travel"].map(k => KIND[k]).map(k => [k[0], k[1]])).entries()].map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join("");
@@ -175,7 +177,7 @@ const Todo = (() => {
       <select name="kind">${ADD_KINDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn mini primary">Add</button></form>` : "";
     return `<div class="cal-top"><div class="cal-nav"><button class="btn mini ghost" data-td="wk" data-n="-7">←</button><button class="btn mini ghost" data-td="wk" data-n="0">This week</button><button class="btn mini ghost" data-td="wk" data-n="7">→</button>
       <b>${esc(fmtDay(w0))} – ${esc(fmtDay(addD(w0, 6)))}</b></div><button class="btn mini primary" data-td="add">+ Add</button></div>${addForm}
-      <div class="cal-legend">${legend}</div><div class="cal-wrap"><div class="cal-hours" style="height:${(H1 - H0) * px}px">${hours}</div><div class="cal-grid">${cols}</div></div>`;
+      <div class="cal-legend">${legend}</div><div class="cal-wrap"><div class="cal-hours" style="height:${(H1 - H0) * px}px;margin-top:${26 + allH}px">${hours}</div><div class="cal-grid">${cols}</div></div>`;
   }
 
   /* ---------- popover on a block: done / not done / move / cancel / tell Claude ---------- */
