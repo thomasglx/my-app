@@ -934,3 +934,6 @@ details.net-card summary { cursor: pointer; }
 .cal-dl.call { background: #D93A2B; }
 /* all-day row: room for 2 chips, same height for every day so the columns stay aligned */
 .cal-all { height: 44px; } .cal-hours { margin-top: 70px; }
+
+.ideas-card { grid-column: 1 / -1; border-top: 3px solid #2D5DA8; }
+.idea-form { display: flex; gap: 8px; margin: 4px 0 8px; } .idea-form input { flex: 1; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 14px; }

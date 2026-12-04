@@ -102,6 +102,17 @@ const Todo = (() => {
       <span class="td-text">${esc(t.text)}${t.carried ? ` <span class="tag">since ${esc(fmtDay(t.date))}</span>` : ""}${m && m.deadline ? ` <span class="muted small">· ${m.title.toLowerCase() === t.text.toLowerCase() ? "due" : esc(m.title)} ${esc(fmtDay(m.deadline))}</span>` : ""}</span>
       <span class="td-cat c-${t.cat || "personal"}">${esc(CATN[t.cat] || "Personal")}</span>
       <button class="td-x" data-td="tdx" data-id="${esc(t.id)}" title="Not needed: remove">✕</button></div>`; };
+  /* Automation ideas: everything you want to add to MyApp, kept in one list (not in the daily to-do) */
+  function ideasCard() {
+    const dn = st.state.idea_done || {}, all = (st.mis.ideas || []).filter(x => !(st.state.idea_removed || {})[x.id]);
+    const open = all.filter(x => !dn[x.id]), done = all.filter(x => dn[x.id]);
+    const row = x => `<div class="td-item ${dn[x.id] ? "done" : ""}"><button class="td-check ${dn[x.id] ? "on" : ""}" data-td="${dn[x.id] ? "iundo" : "idone"}" data-id="${esc(x.id)}" title="${dn[x.id] ? "Not done after all" : "Built ✓"}">${dn[x.id] ? "✓" : ""}</button>
+      <span class="td-text">${esc(x.text)} <span class="muted small">· ${esc(fmtDay(String(x.at).slice(0, 10)))}</span></span><button class="td-x" data-td="ix" data-id="${esc(x.id)}" title="Remove">✕</button></div>`;
+    return `<div class="net-card ideas-card"><h3>Automation ideas <span class="count">${open.length}</span>${tip("Everything you want to add or change in MyApp. Tick it when it's built.")}</h3>
+      <form class="idea-form" data-form="idea"><input name="text" placeholder="New idea for MyApp…" required autocomplete="off"><button class="btn mini primary">Add</button></form>
+      ${open.map(row).join("") || '<div class="muted small">No idea yet.</div>'}
+      ${done.length ? `<details class="td-donebox"><summary>${done.length} built</summary>${done.map(row).join("")}</details>` : ""}</div>`;
+  }
   function pTodo() {
     const d = today(), r = day(d);
     const fixed = r.blocks.filter(b => Planner.inCalendar(b));
@@ -134,6 +145,7 @@ const Todo = (() => {
         ${st.open === "addt" ? `<form class="busy-form" data-form="addt"><input name="text" placeholder="Task" required><select name="cat">${CATS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn mini primary">Add</button></form>` : ""}
         <div class="td-btns"><button class="btn mini ghost" data-td="addt">+ Add a task</button><button class="btn mini ghost" data-td="claude" data-target="day:${d}">✨ Tell Claude</button></div></div>
       <div class="mis-grid">${CATS.map(misCard).join("")}</div>
+      ${ideasCard()}
       ${pending.length ? `<div class="net-card"><h3>Sent to Claude <span class="count">${pending.length}</span>${tip("Claude applies it within a minute (your Mac must be on).")}</h3>${pending.map(n => `<div class="mis-row"><span class="mis-t">${esc(n.text)}</span></div>`).join("")}</div>` : ""}
       ${answered.length ? `<div class="net-card"><h3>✨ Claude did</h3>${answered.map(n => `<div class="mis-row"><span class="mis-t"><b>${esc(n.answer)}</b>${tip("You wrote: " + n.text)}</span></div>`).join("")}</div>` : ""}
       <details class="net-card"><summary><b>Your rules</b>${tip("The planner follows these. Edit anything and save.")}</summary><textarea id="td-rules" rows="24">${esc(st.rules.rules || "")}</textarea><button class="btn mini primary" data-td="rules">Save rules</button></details>
@@ -225,6 +237,9 @@ const Todo = (() => {
     const a = b.dataset.td, d = b.dataset.d || today(), id = b.dataset.id;
     if (a === "tick") { st.pop = null; return setState(x => { x.done = x.done || {}; (x.done[d] = x.done[d] || {})[id] = new Date().toISOString(); if (x.postponed) delete x.postponed[id]; if (x.undone && x.undone[d]) delete x.undone[d][id]; }, "To Do: done " + id); }
     if (a === "undo") return setState(x => { if (x.done && x.done[d]) delete x.done[d][id]; }, "To Do: undo " + id);
+    if (a === "idone") return setState(x => { (x.idea_done = x.idea_done || {})[id] = new Date().toISOString(); }, "To Do: idea built");
+    if (a === "iundo") return setState(x => { if (x.idea_done) delete x.idea_done[id]; }, "To Do: idea reopened");
+    if (a === "ix") return setState(x => { (x.idea_removed = x.idea_removed || {})[id] = new Date().toISOString(); }, "To Do: idea removed");
     if (a === "tdx") return setState(x => { (x.cancelled = x.cancelled || {})[id] = new Date().toISOString(); }, "To Do: removed " + id);
     if (a === "addt") { st.open = st.open === "addt" ? null : "addt"; return render(); }
     if (a === "notdone") { st.pop = null;
@@ -280,6 +295,12 @@ const Todo = (() => {
       const id = f.dataset.id, ch = { deadline: v.deadline || "", hours: v.hours ? +v.hours : "", prio: +v.prio || 2, cat: v.cat || "school" };
       st.mis.missions = (st.mis.missions || []).map(x => x.id === id ? { ...x, ...ch } : x); st.open = null; render(); exportSoon();
       return save(MIS, x => ({ ...x, missions: (x.missions || []).map(m => m.id === id ? { ...m, ...ch } : m) }), "To Do: mission edited");
+    }
+    if (f.dataset.form === "idea") {
+      const i = { id: "i-" + Date.now(), text: v.text.trim(), at: new Date().toISOString() };
+      st.mis.ideas = [...(st.mis.ideas || []), i]; render();
+      const n = document.querySelector('[data-form="idea"] input'); if (n) n.focus();
+      return save(MIS, x => ({ ...x, ideas: [...(x.ideas || []), i] }), "To Do: idea added");
     }
     if (f.dataset.form === "addt") {
       const t = { id: "own-" + Date.now(), date: d, text: v.text.trim(), cat: v.cat || "personal" };

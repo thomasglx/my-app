@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 63
+VERSION = 64
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2237,9 +2237,10 @@ Actions possibles (et rien d'autre) :
 - done : ids de blocs qu'il dit avoir faits.
 - missions_add : [{"title" court, "deadline": "AAAA-MM-JJ" ou "", "hours": nombre ou "", "prio": 1|2|3, "cat": school|job|personal|admin}] ;
   missions_edit : [{"id", ...champs qui changent}] ; missions_done : [ids].
+- ideas_add : [texte court] : une idée d'automatisation / de fonctionnalité pour MyApp (bloc « Automation ideas »).
 - answer : une phrase en anglais simple qui dit ce que tu as changé (ou la question, si vraiment impossible de savoir).
 Les dates relatives (« demain », « vendredi ») partent de « now ». Heures de Paris.
-Réponds uniquement par un objet JSON {"todo_add": [], "todo_remove": [], "todo_done": [], "cancel": [], "move": [], "add": [], "busy": [], "done": [], "missions_add": [], "missions_edit": [], "missions_done": [], "answer": ""}"""
+Réponds uniquement par un objet JSON {"ideas_add": [], "todo_add": [], "todo_remove": [], "todo_done": [], "cancel": [], "move": [], "add": [], "busy": [], "done": [], "missions_add": [], "missions_edit": [], "missions_done": [], "answer": ""}"""
 
 
 def process_todo_notes(state):
@@ -2299,10 +2300,12 @@ def process_todo_notes(state):
                                               "cat": a.get("cat") if a.get("cat") in ("school", "job", "personal", "admin") else "school"})
             for ed in j.get("missions_edit") or []:
                 ms = [{**x, **{k: v for k, v in ed.items() if k in ("title", "deadline", "hours", "prio", "steps", "cat")}} if x.get("id") == ed.get("id") else x for x in ms]
+            for t in j.get("ideas_add") or []:
+                if str(t).strip(): d["ideas"] = (d.get("ideas") or []) + [{"id": "i-c" + hashlib.sha1((stamp + str(t)).encode()).hexdigest()[:8], "text": str(t).strip()[:200], "at": stamp}]
             d["missions"] = ms; return d
         if DRY: log("todo note:", j); continue
         if any(j.get(k) for k in ("cancel", "move", "add", "busy", "done", "missions_done", "todo_add", "todo_remove", "todo_done")): gh_update("state/todo_state.json", mut_state, "Claude: " + str(n.get("text", ""))[:50])
-        if j.get("missions_add") or j.get("missions_edit"): gh_update("state/todo.json", mut_mis, "Claude: missions")
+        if j.get("missions_add") or j.get("missions_edit") or j.get("ideas_add"): gh_update("state/todo.json", mut_mis, "Claude: missions")
         ans = str(j.get("answer") or "Done.")[:240]
         gh_update("state/todo_notes.json", lambda d, nid=n["id"], ans=ans: {**(d or {}), "notes": [({**x, "status": "done", "answer": ans, "done_at": stamp} if x.get("id") == nid else x) for x in ((d or {}).get("notes") or [])]}, "Claude answered a MyToDo note")
         notify("Claude · MyToDo", ans)
