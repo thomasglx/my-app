@@ -66,40 +66,71 @@ const Todo = (() => {
     <span class="tl-time">${esc(b.start)}–${esc(b.end)}</span><span class="tl-title">${esc(b.title)}${b.moved && !b.done ? ' <span class="tag">moved</span>' : ""}${b.postponed ? ' <span class="tag">postponed</span>' : ""}${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}${b.detail ? tip(b.detail) : ""}</span>
     <span class="tl-act">${actions(b, d)}</span></div>`;
 
-  /* ---------- MyTo Do ---------- */
+  /* ---------- MyToDo: today's checklist + missions in 4 blocks ----------
+     Today = what to do, ticked when done. Only fixed things have a time (classes, exams, calls, appointments, travel).
+     The list comes from the morning run (day_plan.days[d].todo); items not ticked on earlier days come back until done or ✕. */
+  const CATS = [["school", "SKEMA courses"], ["job", "Get a job"], ["personal", "Personal"], ["admin", "Administration"]];
+  const CATN = Object.fromEntries(CATS);
+  const misOf = id => (st.mis.missions || []).find(m => m.id === id);
+  // older plans have timed blocks only: turn their flexible blocks into to-do items (one per task, no time)
+  function legacyTodo(d) {
+    const T = { news: ["MyNews + quiz", "job"], networking: ["Networking: today's list in MyNetworking", "job"], interview: ["Interview prep", "job"],
+      build: ["Build MyApp", "personal"], sport: ["Sport", "personal"], job: [null, "job"], study: [null, "school"], admin: [null, "admin"] };
+    const out = new Map();
+    (((st.plan.days || {})[d] || {}).blocks || []).forEach(b => { const t = T[b.kind]; if (!t) return;
+      const m = b.for && misOf(b.for), text = t[0] || (m ? m.title : b.title), key = b.kind + ":" + (b.for || text);
+      if (b.kind === "sport" && b.title) { if (!out.has(key)) out.set(key, { id: "td-" + d + "-" + b.id, text: b.title.replace(/^Sport: /, ""), cat: "personal" }); return; }
+      if (!out.has(key)) out.set(key, { id: "td-" + d + "-" + b.id, text, cat: t[1], mission: b.for || "" }); });
+    return [...out.values()];
+  }
+  const todoOf = d => { const x = (st.plan.days || {})[d] || {}; return (x.todo || legacyTodo(d)).map(t => ({ ...t, date: d })); };
+  const isDone = t => !!(((st.state.done || {})[t.date] || {})[t.id]), isGone = t => !!(st.state.cancelled || {})[t.id];
+  function todayList(d) {
+    const own = (st.state.todo_added || []).filter(t => t.date === d);
+    const mine = [...todoOf(d), ...own];
+    // not ticked on the last 7 days: still to do (unless the same task is already in today's list)
+    const texts = new Set(mine.map(t => t.text.toLowerCase()));
+    const carried = [...Array(7)].map((_, i) => addD(d, -7 + i)).flatMap(dd => [...todoOf(dd), ...(st.state.todo_added || []).filter(t => t.date === dd)])
+      .filter(t => !isDone(t) && !isGone(t) && !texts.has(t.text.toLowerCase()) && (texts.add(t.text.toLowerCase()), true)).map(t => ({ ...t, carried: true }));
+    return [...carried, ...mine].filter(t => !isGone(t));
+  }
+  const tdItem = t => { const m = t.mission && misOf(t.mission), done = isDone(t);
+    return `<div class="td-item ${done ? "done" : ""}"><button class="td-check ${done ? "on" : ""}" data-td="${done ? "undo" : "tick"}" data-d="${t.date}" data-id="${esc(t.id)}" title="${done ? "Not done after all" : "Done"}">${done ? "✓" : ""}</button>
+      <span class="td-text">${esc(t.text)}${t.carried ? ` <span class="tag">since ${esc(fmtDay(t.date))}</span>` : ""}${m && m.deadline ? ` <span class="muted small">· ${m.title.toLowerCase() === t.text.toLowerCase() ? "due" : esc(m.title)} ${esc(fmtDay(m.deadline))}</span>` : ""}</span>
+      <span class="td-cat c-${t.cat || "personal"}">${esc(CATN[t.cat] || "Personal")}</span>
+      <button class="td-x" data-td="tdx" data-id="${esc(t.id)}" title="Not needed: remove">✕</button></div>`; };
   function pTodo() {
-    const d = today(), r = day(d), nn = Planner.nowNext(r.blocks, nowMin());
-    const big = b => b ? `<div class="now-t" style="border-color:${col(b.kind)}"><div class="now-h">${esc(b.start)}–${esc(b.end)}</div><div class="now-title">${esc(b.title)}${b.detail ? tip(b.detail) : ""}</div></div>` : `<div class="muted">Nothing planned.</div>`;
+    const d = today(), r = day(d);
+    const fixed = r.blocks.filter(b => Planner.inCalendar(b));
+    const list = todayList(d), open = list.filter(t => !isDone(t)), done = list.filter(isDone);
     const clashes = [...Array(7)].map((_, i) => addD(d, i)).flatMap(dd => day(dd).blocks.filter(b => b.clash && b.kind === "call").map(b => `<div>⚠ <b>${esc(fmtDay(dd))} ${esc(b.start)}</b>: ${esc(b.title)} is at the same time as ${esc(b.clash)}.</div>`));
-    const busyForm = st.open === "busy" ? `<form class="busy-form" data-form="busy"><input name="label" placeholder="What" required>
-      <input name="start" type="time" required value="${Planner.hm(Math.ceil(nowMin() / 15) * 15 % 1440)}"><input name="end" type="time" required><button class="btn mini primary">Add</button></form>` : "";
     const ms = st.state.mission_done || {}, mc = st.state.mission_cancelled || {};
     const mis = (st.mis.missions || []).filter(x => !ms[x.id] && !mc[x.id]).sort((a, b) => (a.deadline || "9999").localeCompare(b.deadline || "9999") || (a.prio || 9) - (b.prio || 9));
-    const misRow = x => { const open = st.open === "m:" + x.id;
+    const misRow = x => { const open = st.open === "m:" + x.id, late = x.deadline && x.deadline < d;
       return `<div class="mis-line p${x.prio || 3} ${open ? "open" : ""}"><div class="mis-row">
-        <span class="mis-d">${x.deadline ? esc(fmtDay(x.deadline)) : "No date"}</span>
+        <span class="mis-d ${late ? "late" : ""}">${x.deadline ? esc(fmtDay(x.deadline)) : "No date"}</span>
         <button class="mis-t linklike" data-td="mopen" data-id="${esc(x.id)}">${esc(x.title)}</button>
-        ${x.hours ? `<span class="mis-h">≈${esc(x.hours)}h</span>` : `<button class="btn mini ghost ask" data-td="mopen" data-id="${esc(x.id)}">How long?</button>`}
         <span class="tl-act"><button class="btn mini" data-td="mdone" data-id="${esc(x.id)}" title="Done">✓</button><button class="btn mini ghost" data-td="claude" data-target="${esc("mission:" + x.id + ":" + x.title)}" title="Tell Claude">✨</button><button class="btn mini ghost" data-td="mcancel" data-id="${esc(x.id)}" title="Cancel this mission">✕</button></span></div>
         ${open ? `<form class="mis-more" data-form="medit" data-id="${esc(x.id)}">${x.steps ? `<div class="mis-steps">${esc(x.steps)}</div>` : ""}
           <label>Deadline <input type="date" name="deadline" value="${esc(x.deadline || "")}"></label>
           <label>Time it takes <input type="number" name="hours" min="0.5" step="0.5" value="${esc(x.hours || "")}"> h</label>
+          <label>Block <select name="cat">${CATS.map(([k, l]) => `<option value="${k}" ${(x.cat || "school") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
           <label>Priority <select name="prio">${[1, 2, 3].map(p => `<option value="${p}" ${+x.prio === p ? "selected" : ""}>P${p}</option>`).join("")}</select></label>
           <button class="btn mini primary">Save</button></form>` : ""}</div>`; };
-    const cl = calls().filter(c => c.at.slice(0, 10) >= d).sort((a, b) => a.at.localeCompare(b.at));
+    const misCard = ([k, l]) => { const xs = mis.filter(x => (x.cat || "school") === k);
+      return `<div class="net-card mis-card c-${k}"><h3>${esc(l)} <span class="count">${xs.length}</span></h3>${xs.map(misRow).join("") || '<div class="muted small">Nothing.</div>'}
+        ${st.open === "addm:" + k ? `<form class="busy-form" data-form="addm" data-cat="${k}"><input name="title" placeholder="Mission" required><input name="deadline" type="date"><select name="prio"><option value="1">P1</option><option value="2" selected>P2</option><option value="3">P3</option></select><button class="btn mini primary">Add</button></form>` : `<button class="btn mini ghost" data-td="addm" data-cat="${k}">+ Add</button>`}</div>`; };
     const pending = (st.notes.notes || []).filter(n => n.status === "pending");
     const answered = (st.notes.notes || []).filter(n => n.status === "done" && n.answer && Date.now() - new Date(n.done_at || n.at) < 2 * 864e5).slice(-5).reverse();
     return `<div class="td-grid">
-      <div class="net-card td-now"><div class="now-pair"><div><div class="kicker">NOW</div>${big(nn.now)}</div><div><div class="kicker">NEXT</div>${big(nn.next)}</div></div>
+      <div class="net-card td-today"><h3>Today · ${esc(fmtDay(d))} <span class="count">${open.length} to do</span>${tip("Tick a task when it's done. You manage your time: only classes, exams, calls and appointments have a time. A task not ticked stays here the next days until it's done or you remove it (✕).")}</h3>
+        ${fixed.length ? `<div class="td-fixed">${fixed.map(b => `<div class="td-fx"><span class="td-time">${esc(b.start)}</span><span class="tl-dot" style="background:${col(b.kind)}"></span><span>${esc(b.title)}</span>${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}</div>`).join("")}</div>` : ""}
         ${clashes.length ? `<div class="clash-box">${clashes.join("")}</div>` : ""}
-        <div class="td-btns"><button class="btn mini primary" data-td="replan">↻ Replan</button><button class="btn mini" data-td="busy">I'm busy from… to…</button><button class="btn mini ghost" data-td="claude" data-target="day:${d}">✨ Tell Claude</button></div>${busyForm}</div>
-      <div class="net-card"><h3>Today · ${esc(fmtDay(d))}${tip("Tick ✓ when a task is done (also if you finish early): the rest of the day moves up. A task whose time passed asks ✓ Done / ✗ Not done; ✗ puts it back in the next free slot. ⋯ to move it to another day, cancel it or tell Claude.")}</h3>
-        ${r.blocks.map(b => row(b, d, nn.now && b.id === nn.now.id)).join("") || '<div class="empty">No plan for today yet.</div>'}
-        ${r.overflow.length ? `<div class="overflow">Doesn't fit today, moved to tomorrow: ${r.overflow.map(o => `<b>${esc(o.title)}</b>`).join(", ")}</div>` : ""}</div>
-      <div class="net-card"><h3>Missions by deadline <span class="count">${mis.length}</span>${tip("Click a mission to see its steps, change its deadline or say how long it takes: the planner uses that time to place the work blocks.")}</h3>${mis.map(misRow).join("") || '<div class="empty">No missions.</div>'}
-        ${st.open === "addm" ? `<form class="busy-form" data-form="addm"><input name="title" placeholder="Mission" required><input name="deadline" type="date"><input name="hours" type="number" min="0.5" step="0.5" placeholder="hours"><select name="prio"><option value="1">P1</option><option value="2" selected>P2</option><option value="3">P3</option></select><button class="btn mini primary">Add</button></form>` : `<button class="btn mini ghost" data-td="addm">+ Add a mission</button>`}</div>
-      <div class="net-card"><h3>Calls & trips${tip("Calls come from MyNetworking only. Trips come from your tickets in Gmail.")}</h3>${cl.map(c => `<div class="mis-row"><span class="mis-d">${esc(fmtDay(c.at.slice(0, 10)))} ${esc(c.at.slice(11, 16))}</span><span class="mis-t">${esc(c.name)}${c.firm ? ` · ${esc(c.firm)}` : ""}</span></div>`).join("") || '<div class="muted small">No call booked.</div>'}
-        ${(st.mis.trips || []).map(t => `<div class="mis-row"><span class="mis-d">✈︎ Trip</span><span class="mis-t">${esc(t.title)}${tip(t.out + " · back " + t.back)}</span></div>`).join("")}</div>
+        <div class="td-list">${open.map(tdItem).join("") || '<div class="empty">Nothing left for today.</div>'}</div>
+        ${done.length ? `<details class="td-donebox"><summary>${done.length} done today</summary>${done.map(tdItem).join("")}</details>` : ""}
+        ${st.open === "addt" ? `<form class="busy-form" data-form="addt"><input name="text" placeholder="Task" required><select name="cat">${CATS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn mini primary">Add</button></form>` : ""}
+        <div class="td-btns"><button class="btn mini ghost" data-td="addt">+ Add a task</button><button class="btn mini ghost" data-td="claude" data-target="day:${d}">✨ Tell Claude</button></div></div>
+      <div class="mis-grid">${CATS.map(misCard).join("")}</div>
       ${pending.length ? `<div class="net-card"><h3>Sent to Claude <span class="count">${pending.length}</span>${tip("Claude applies it within a minute (your Mac must be on).")}</h3>${pending.map(n => `<div class="mis-row"><span class="mis-t">${esc(n.text)}</span></div>`).join("")}</div>` : ""}
       ${answered.length ? `<div class="net-card"><h3>✨ Claude did</h3>${answered.map(n => `<div class="mis-row"><span class="mis-t"><b>${esc(n.answer)}</b>${tip("You wrote: " + n.text)}</span></div>`).join("")}</div>` : ""}
       <details class="net-card"><summary><b>Your rules</b>${tip("The planner follows these. Edit anything and save.")}</summary><textarea id="td-rules" rows="24">${esc(st.rules.rules || "")}</textarea><button class="btn mini primary" data-td="rules">Save rules</button></details>
@@ -188,6 +219,8 @@ const Todo = (() => {
     const a = b.dataset.td, d = b.dataset.d || today(), id = b.dataset.id;
     if (a === "tick") { st.pop = null; return setState(x => { x.done = x.done || {}; (x.done[d] = x.done[d] || {})[id] = new Date().toISOString(); if (x.postponed) delete x.postponed[id]; if (x.undone && x.undone[d]) delete x.undone[d][id]; }, "To Do: done " + id); }
     if (a === "undo") return setState(x => { if (x.done && x.done[d]) delete x.done[d][id]; }, "To Do: undo " + id);
+    if (a === "tdx") return setState(x => { (x.cancelled = x.cancelled || {})[id] = new Date().toISOString(); }, "To Do: removed " + id);
+    if (a === "addt") { st.open = st.open === "addt" ? null : "addt"; return render(); }
     if (a === "notdone") { st.pop = null;
       // recorded as not done (the morning run plans it again); a one-off task from an earlier day also comes back today
       const mark = x => { x.undone = x.undone || {}; (x.undone[d] = x.undone[d] || {})[id] = new Date().toISOString(); if (x.done && x.done[d]) delete x.done[d][id]; };
@@ -203,7 +236,8 @@ const Todo = (() => {
     if (a === "mcancel") { if (!confirm("Confirm the cancellation of this mission?")) return;
       return setState(x => { (x.mission_cancelled = x.mission_cancelled || {})[id] = new Date().toISOString(); }, "To Do: mission cancelled"); }
     if (a === "mopen") { st.open = st.open === "m:" + id ? null : "m:" + id; return render(); }
-    if (a === "busy" || a === "addm" || a === "add") { st.open = st.open === a ? null : a; return render(); }
+    if (a === "addm") { const k = "addm:" + b.dataset.cat; st.open = st.open === k ? null : k; return render(); }
+    if (a === "busy" || a === "add") { st.open = st.open === a ? null : a; return render(); }
     if (a === "wk") { const n = +b.dataset.n; st.week = n ? addD(st.week || monday(today()), n) : monday(today()); return render(); }
     if (a === "replan") { render(); exportSoon(); return toast("Day rebuilt from now", true); }
     if (a === "claude") { st.pop = null; st.ask = b.dataset.target; return render(); }
@@ -237,12 +271,16 @@ const Todo = (() => {
       return toast("Request sent to Claude", true);
     }
     if (f.dataset.form === "medit") {
-      const id = f.dataset.id, ch = { deadline: v.deadline || "", hours: v.hours ? +v.hours : "", prio: +v.prio || 2 };
+      const id = f.dataset.id, ch = { deadline: v.deadline || "", hours: v.hours ? +v.hours : "", prio: +v.prio || 2, cat: v.cat || "school" };
       st.mis.missions = (st.mis.missions || []).map(x => x.id === id ? { ...x, ...ch } : x); st.open = null; render(); exportSoon();
       return save(MIS, x => ({ ...x, missions: (x.missions || []).map(m => m.id === id ? { ...m, ...ch } : m) }), "To Do: mission edited");
     }
+    if (f.dataset.form === "addt") {
+      const t = { id: "own-" + Date.now(), date: d, text: v.text.trim(), cat: v.cat || "personal" };
+      st.open = null; return setState(x => { x.todo_added = [...(x.todo_added || []), t]; }, "To Do: task added");
+    }
     if (f.dataset.form === "addm") {
-      const m = { id: "m-" + Date.now(), title: v.title, deadline: v.deadline || "", hours: v.hours ? +v.hours : "", prio: +v.prio || 2 };
+      const m = { id: "m-" + Date.now(), title: v.title, deadline: v.deadline || "", hours: v.hours ? +v.hours : "", prio: +v.prio || 2, cat: f.dataset.cat || "school" };
       st.open = null; st.mis.missions = [...(st.mis.missions || []), m]; render(); exportSoon();
       return save(MIS, x => ({ ...x, missions: [...(x.missions || []), m] }), "To Do: mission added");
     }

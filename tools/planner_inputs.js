@@ -27,7 +27,12 @@ Object.entries((plan.days || {})).forEach(([d, v]) => (v.blocks || []).forEach(b
     if (cancelled) return; if (done) pr.done_h += mins(b) / 60; else if (over) pr.not_done_h += mins(b) / 60; else pr.planned_ahead_h += mins(b) / 60; }
   if (over && !done && !cancelled && !ROUTINE.has(b.kind)) unticked.push({ date: d, id: b.id, kind: b.kind, title: b.title, for: b.for || "", hours: mins(b) / 60 });
 }));
+// to-do items of earlier days never ticked: the app keeps showing them until done or removed (don't repeat them)
+const todo_carried = Object.entries(plan.days || {}).filter(([d]) => d < today).flatMap(([d, v]) => (v.todo || []).map(t => ({ ...t, date: d })))
+  .concat((tst.todo_added || []).filter(t => t.date < today))
+  .filter(t => !(((tst.done || {})[t.date] || {})[t.id]) && !(tst.cancelled || {})[t.id]);
 const out = {
+  todo_carried,
   schoolwork_progress: progress,     // per mission id: hours done (ticked), not done (to plan again), already planned ahead
   not_done: unticked,                // one-off blocks never ticked: plan them again
 

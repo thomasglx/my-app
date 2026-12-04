@@ -909,3 +909,24 @@ details.net-card summary { cursor: pointer; }
 .cal-b.short .tkb { width: 16px; height: 16px; line-height: 16px; font-size: 10px; }
 .tk-st { font-weight: 700; font-size: 12px; } .tk-st.no { color: #fff; background: #C0392B; border-radius: 5px; padding: 0 4px; }
 .cal-b.notdone { opacity: .55; text-decoration: line-through; }
+/* MyToDo: today's checklist + 4 mission blocks */
+.td-today { grid-column: 1 / -1; }
+.td-fixed { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 2px 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.td-fx { display: flex; align-items: center; gap: 7px; font-size: 13.5px; } .td-time { font-weight: 700; color: var(--deep); font-variant-numeric: tabular-nums; }
+.td-item { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.td-item:last-child { border-bottom: 0; }
+.td-check { width: 22px; height: 22px; flex: none; border-radius: 6px; border: 1.5px solid #b7bec3; background: #fff; cursor: pointer; color: #fff; font-size: 13px; line-height: 19px; padding: 0; }
+.td-check:hover { border-color: var(--deep); } .td-check.on { background: #2E7D4F; border-color: #2E7D4F; }
+.td-text { flex: 1; font-size: 14px; color: var(--deep); } .td-item.done .td-text { text-decoration: line-through; color: var(--muted); }
+.td-cat { font-size: 11px; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+.c-school.td-cat { background: #F3E4F7; color: #7B2A8C; } .c-job.td-cat { background: #DFF3F4; color: #006B74; } .c-personal.td-cat { background: #FBF1D3; color: #7A5B00; } .c-admin.td-cat { background: #E8EAED; color: #3C4650; }
+.td-x { border: 0; background: none; color: #a3a9ad; cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 50%; } .td-x:hover { background: #C0392B; color: #fff; }
+.td-donebox { margin-top: 8px; } .td-donebox summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.mis-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
+.mis-card.c-school { border-top: 3px solid #B23CC8; } .mis-card.c-job { border-top: 3px solid #0099A6; } .mis-card.c-personal { border-top: 3px solid #E0B000; } .mis-card.c-admin { border-top: 3px solid #6B7680; }
+.mis-d.late { color: #A23A2A; font-weight: 700; }
+.mis-card .mis-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.mis-card .mis-d { flex: none; width: 82px; font-size: 12.5px; }
+.mis-card .mis-t { flex: 1; text-align: left; font-size: 13.5px; }
+.mis-card .tl-act { display: flex; gap: 4px; flex: none; }
+.mis-card .tl-act .btn { width: auto; min-width: 0; padding: 2px 8px; flex: none; }
