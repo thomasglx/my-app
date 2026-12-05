@@ -654,7 +654,8 @@ const Networking = (() => {
   P.requests = () => {
     const t = st.m.today, T = todayIso();
     const fdone = st.ov.firm_done || {};
-    const firms = t.firms.filter(f => fdone[f.firm_id || f.firm] !== T);          // "Request sent ✓" hides a firm for today
+    const firms = t.firms.filter(f => fdone[f.firm_id || f.firm] !== T);          // just clicked: gone at once (the engine keeps it out 14 days)
+    const wait = t.firmsWaiting || [];
     const cool = t.cooling.filter(p => NetEngine.diff(T, p.st.due) <= 14);         // only the ones coming back within 2 weeks
     const lastSync = [(st.ov.list_sync || {}).sent, (st.ov.list_sync || {}).conn, st.ov.sent_sync_at].filter(Boolean).sort().pop();
     const addCard = card("Add someone yourself", null, `<div class="hint">For someone who is not in the list above (a person met elsewhere, a referral…): paste their LinkedIn link.</div><button class="btn mini ${st.open === "firm:" ? "" : "primary"}" data-open="firm:">${st.open === "firm:" ? "Close" : "Add a person"}</button>${st.open === "firm:" ? addForm(null) : ""}`);
@@ -662,6 +663,8 @@ const Networking = (() => {
         <div class="sync-links"><a class="btn mini" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a><a class="btn mini" href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a>
         <span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (lastSync ? "Last sync " + fmtT(lastSync) : "Never synced")}</span></div>${syncMissingHtml()}<div class="arch-sep"></div>${archiveBlock()}`);
     return card("Firms for today", firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped. Press People to open LinkedIn filtered on the right people, send your requests, then press Request sent ✓.</div>` + firms.map(firmBlock).join("") || empty("Done for today.")) +
+      (wait.length ? card("Waiting for acceptances", wait.length, `<div class="hint">Requests sent: these firms come back in 14 days if nobody accepts. Open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> once in Safari so MyApp adds the people (and counts your requests).</div>` +
+        more("firms-wait", wait.map(f => `<div class="row"><div class="row-main"><div class="row-title">${esc(f.firm)}</div><div class="row-sub">Requests sent ${esc(fmt(f.sentOn))} · back on ${esc(fmt(NetEngine.addDays(f.sentOn, 14)))}</div></div><div class="row-side"><button class="btn mini ghost" data-firmundo="${esc(f.firm_id || f.firm)}" title="Put it back in Firms for today">Undo</button></div></div>`), 4)) : "") +
       `<div class="pair">${addCard}${syncCard}</div>` +
       card("Referred in calls", t.referred.length, t.referred.map(p => { const k = p.id + ":referral:skip";
         return prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button><button class="btn mini ghost" data-open="${esc(k)}" title="Not sending a request">${st.open === k ? "Close" : "✕"}</button>`, k) + (st.open === k ? refForm(p) : ""); }).join("") || empty("None.")) +
@@ -1594,9 +1597,12 @@ const Networking = (() => {
     if (tc) return addEvents([ev(tc.dataset.pid, "call_booked", { call_at: tc.dataset.at })], "call confirmed");
     const tx = t.closest("[data-tbcx]");
     if (tx) { const cur = { ...(st.ov.proposals_done || {}), [tx.dataset.tbcx]: nowIso() }; st.ov.proposals_done = cur; render(); return save(OVR, d => ({ ...d, proposals_done: { ...(d.proposals_done || {}), ...cur } }), "proposal dismissed"); }
+    const fu = t.closest("[data-firmundo]");
+    if (fu) { const k = fu.dataset.firmundo, cur = { ...(st.ov.firm_done || {}) }; delete cur[k]; st.ov.firm_done = cur; model(); render();
+      return save(OVR, d => { const x = { ...(d.firm_done || {}) }; delete x[k]; return { ...d, firm_done: x }; }, "firm back for today"); }
     const fd = t.closest("[data-firmdone]");
     if (fd) { const k = fd.dataset.firmdone, cur = { ...(st.ov.firm_done || {}), [k]: todayIso() }; st.ov.firm_done = cur; render();
-      toast("Done for today ✓ · open Sent invitations once later so MyApp adds the people", true);
+      model(); render(); toast("Requests sent ✓ · the firm waits 14 days for acceptances", true);
       return save(OVR, d => ({ ...d, firm_done: { ...(d.firm_done || {}), [k]: todayIso() } }), "firm done for today"); }
     const ts = t.closest("[data-tset]"); if (ts) return setTaskDue(ts.dataset.tset, ts.dataset.d);
     const tf = t.closest("[data-tfilt]"); if (tf) { st.tfilt = tf.dataset.tfilt; return render(); }

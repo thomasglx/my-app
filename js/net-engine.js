@@ -344,7 +344,9 @@ const NetEngine = (() => {
       else if (applied.length) { boost = 1; why = `Applied ${applied[0].status_at}`; }
       return { ...f, at, active, boost, why, covered: active.length >= S.perFirm, newWave: at.length > 0 && active.length === 0 };
     });
-    const firmsToday = firms.filter(f => !f.covered && (f.status === "To research" || f.newWave || f.boost))
+    // "Request sent ✓": the firm waits 14 days for acceptances (the people show up when you open Sent invitations), then comes back as a new wave
+    const fdone = ov.firm_done || {}, waitingFirm = f => { const d0 = fdone[f.firm_id || f.firm]; return d0 && diff(d0, today) < 14; };
+    const firmsToday = firms.filter(f => !f.covered && !waitingFirm(f) && (f.status === "To research" || f.newWave || f.boost))
       .sort((a, b) => b.boost - a.boost || (a.newWave - b.newWave) || (a.rank || 9999) - (b.rank || 9999));
 
     // Old connections to message today (by role priority)
@@ -384,6 +386,7 @@ const NetEngine = (() => {
       referred: by(p => p.st.stage === "to_contact" && p.introduced_by && !p.st.paused),
       cooling: by(p => p.st.stage === "withdrawn" && p.introduced_by && p.st.due > today, (a, b) => a.st.due.localeCompare(b.st.due)),
       firms: firmsToday.slice(0, Math.max(3, Math.ceil(reqLeft / 2))),
+      firmsWaiting: firms.filter(waitingFirm).map(f => ({ ...f, sentOn: fdone[f.firm_id || f.firm] })),
       withdraw: by(p => p.st.stage === "withdraw").slice(0, 10),
       nudges: by(p => p.st.stage === "talking" && due(p.st) && !p.st.paused && p.st.info.startsWith("You wrote last")),
     };
