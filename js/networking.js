@@ -1626,9 +1626,10 @@ const Networking = (() => {
       case "withdrawn": return addEvents([ev(pid, "withdrawn")], "withdrawn " + p.name);
       case "call-done": return addEvents([ev(pid, "call_done")], "call done " + p.name);
       case "rec-undo": {   // the recorded "call" never happened: remove it, no recap for that recording
-        const day = NetEngine.day((p.evs.find(e => e.id === a.dataset.eid) || {}).at || nowIso()), key = p.id + ":" + day;
+        const e0 = p.evs.find(e => e.id === a.dataset.eid) || {}, day = NetEngine.day(e0.at || nowIso());
+        const key = p.id + "@" + (e0.at || nowIso());   // only this recording (±45 min), never the whole day
         // the app's and the Mac's "call done" of that recording (same day) both go
-        const ids = p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && NetEngine.day(e.at) === day).map(e => e.id);
+        const ids = p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && Math.abs(new Date(e.at) - new Date(e0.at || Date.now())) <= 45 * 60e3).map(e => e.id);
         st.ov.deleted_events = [...(st.ov.deleted_events || []), ...ids]; st.ov.recap_skip = [...(st.ov.recap_skip || []), key]; model(); render();
         toast(`${p.name}: the call stays booked, no recap`, true);
         return save(OVR, d => ({ ...d, deleted_events: [...(d.deleted_events || []), ...ids], recap_skip: [...(d.recap_skip || []), key] }), "call didn't happen (recording)");
