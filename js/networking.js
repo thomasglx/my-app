@@ -576,6 +576,11 @@ const Networking = (() => {
   P.today = () => {
     const t = st.m.today, out = [deviceBar(), statBoxes()], ar = archInfo();
     let snooze = 0; try { snooze = +localStorage.getItem("myapp-arch-later") || 0; } catch (e) {}
+    // safety net: a real recorded call (10+ min) with no recap 6 h later is flagged at the top, so nothing gets lost silently
+    const noRecap = st.m.P.map(p => ({ p, e: p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && (e.duration || 0) >= 600
+        && Date.now() - new Date(e.at) > 6 * 3600e3 && Date.now() - new Date(e.at) < 14 * 864e5).slice(-1)[0] }))
+      .filter(x => x.e && !recapsOf(x.p).some(r => String(r.at) >= String(x.e.at).slice(0, 10)));
+    if (noRecap.length) out.splice(1, 0, `<div class="device warn">⚠ Recap missing for ${noRecap.map(x => `<a href="#" data-person="${esc(x.p.id)}">${esc(x.p.name)}</a> (call ${esc(fmt(x.e.at))}, ${Math.round(x.e.duration / 60)} min)`).join(", ")}. It should have been written by now: tell Claude in the chat.</div>`);
     if (ar.old && Date.now() - snooze > 3 * 864e5) out.splice(1, 0, `<div class="device arch-nudge">${ar.days === null ? "No LinkedIn archive imported yet." : `Your LinkedIn archive is ${ar.days} days old.`} Update it so your history stays exact. <button class="btn mini primary" data-arch="open">Update ↗</button><button class="btn mini ghost" data-arch="later">Later</button></div>`);
     const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
       `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
