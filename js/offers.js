@@ -40,7 +40,7 @@ const Offers = (() => {
     state.fit = await GH.readJson("state/offer_fit.json").catch(() => null) || {};
     if (!exp) throw new Error("export/offers.json not found in MyOffers yet.");
     if ((exp.schema_version || 1) < 3) console.warn("MyOffers export is an older version: priorities are estimated, no actions.");
-    state.exp = exp; state.overrides = ov || {};
+    state.exp = exp; state.overrides = keepRecent(ov || {});
     state.manual = ((await GH.readJson(MANUAL).catch(() => null)) || {}).offers || [];
     mergeManual();
   }
@@ -122,7 +122,9 @@ const Offers = (() => {
     if (lv && lv.at > (o.status_at || "") && (RANK[lv.status] ?? 0) >= (RANK[o.status] ?? 0) && lv.status !== o.status && !(ov.set_at && ov.set_at > lv.at)) {
       Object.assign(v, { status: lv.status, status_source: "gmail", status_at: lv.at.slice(0, 10), status_evidence: lv.evidence });
     }
-    if (ov.status && ov.set_at && ov.set_at > (state.exp.generated_at || "") && ov.status !== o.status && !(lv && lv.at > ov.set_at)) {
+    // compare real times, not text: the export's time has a "+01:00" offset, your clicks are in UTC ("Z")
+    const T = x => { const t = Date.parse(x || ""); return isNaN(t) ? 0 : t; };
+    if (ov.status && ov.set_at && T(ov.set_at) > T(state.exp.generated_at) && ov.status !== o.status && !(lv && T(lv.at) > T(ov.set_at))) {
       Object.assign(v, { status: ov.status, status_source: "manual", status_at: ov.set_at.slice(0, 10),
                          status_evidence: "Set manually in the app", pending: true });
     }
@@ -149,8 +151,21 @@ const Offers = (() => {
     }
   }
 
+  /* GitHub can serve a copy of the file that is up to a minute old: a reload right after a click would bring the offer back.
+     Your changes of the last 10 minutes are re-applied on top of what is read, until GitHub shows them. */
+  const recent = {};
+  function keepRecent(ov) {
+    const now = Date.now();
+    Object.entries(recent).forEach(([id, r]) => {
+      if (now - new Date(r.set_at) > 10 * 60e3) { delete recent[id]; return; }
+      const cur = ov[id];
+      if (!cur || String(cur.set_at || "") < r.set_at) ov[id] = { ...(cur || {}), ...r.patch, set_at: r.set_at };
+    });
+    return ov;
+  }
   async function save(offerId, patch, label) {
     const set_at = new Date().toISOString();
+    recent[offerId] = { patch: { ...((recent[offerId] || {}).patch || {}), ...patch }, set_at };
     const prev = state.overrides[offerId];
     state.overrides[offerId] = { ...(prev || {}), ...patch, set_at };
     render();
@@ -160,6 +175,7 @@ const Offers = (() => {
                           `MyApp: ${label}`);
       toast("Saved ✓");
     } catch (e) {
+      delete recent[offerId];
       if (prev) state.overrides[offerId] = prev; else delete state.overrides[offerId];
       render(); toast("Not saved: " + e.message, true);
     }
