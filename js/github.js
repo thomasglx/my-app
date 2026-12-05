@@ -72,14 +72,22 @@ const GH = (() => {
     return (await res.json()).content.sha;
   }
 
-  /* Read-modify-write with retries: the bot may commit between our read and our write. */
-  async function updateJson(path, mutate, message) {
-    for (let i = 0; i < 4; i++) {
-      const { data, sha } = await readWithSha(path);
-      const next = mutate(data || {});
-      try { return await writeJson(path, next, sha, message); }
-      catch (e) { if (e.status !== 409 || i === 3) throw e; await new Promise(r => setTimeout(r, 800 * (i + 1))); }
-    }
+  /* Read-modify-write with retries: the bot or the Mac may commit between our read and our write.
+     Writes to the same file go one after the other (a queue per file): several quick clicks (e.g. ✕ on many offers)
+     no longer collide with each other and get undone. */
+  const queues = {};
+  function updateJson(path, mutate, message) {
+    const run = async () => {
+      for (let i = 0; i < 6; i++) {
+        const { data, sha } = await readWithSha(path);
+        const next = mutate(data || {});
+        try { return await writeJson(path, next, sha, message); }
+        catch (e) { if (e.status !== 409 || i === 5) throw e; await new Promise(r => setTimeout(r, 600 * (i + 1) + Math.random() * 400)); }
+      }
+    };
+    const p = (queues[path] || Promise.resolve()).catch(() => {}).then(run);
+    queues[path] = p;
+    return p;
   }
 
   class GhError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
