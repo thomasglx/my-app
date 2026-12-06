@@ -2,16 +2,20 @@
    right answers), a search across every past brief, 👍/👎 per story and a Tell Claude box. */
 const News = (() => {
   const $ = id => document.getElementById(id);
-  const IDX = "state/news/index.json", FB = "state/news_feedback.json", QR = "state/news_quiz.json", NOTES = "state/news_notes.json";
+  const IDX = "state/news/index.json", FB = "state/news_feedback.json", QR = "state/news_quiz.json", NOTES = "state/news_notes.json", CM = "state/news_comments.json";
   const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split(/\n\s*\n/).map(p => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+  const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split(/\n\s*\n/).map(p => {
+    const L = p.split("\n");
+    if (L.every(l => /^\s*(- |→ |• )/.test(l))) return `<ul>${L.map(l => `<li>${l.replace(/^\s*(- |→ |• )/, "")}</li>`).join("")}</ul>`;
+    return `<p>${p.replace(/\n/g, "<br>")}</p>`; }).join("");
   const fmtDay = s => new Date(s + "T12:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  const st = { idx: null, brief: null, quiz: null, fb: {}, qr: {}, date: null, q: "", mode: "read", qi: 0, ans: {}, sel: new Set() };
+  const st = { idx: null, brief: null, quiz: null, fb: {}, qr: {}, date: null, q: "", mode: "read", qi: 0, ans: {}, sel: new Set(), cm: [], cmOpen: null };
   function toast(m, ok) { const t = $("toast"); t.textContent = m; t.className = "toast " + (ok ? "ok" : "bad"); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500); }
   const save = (p, f, m) => GH.updateJson(p, f, m).catch(e => toast("Not saved: " + e.message));
 
   async function load() {
-    const [idx, fb, qr] = await Promise.all([IDX, FB, QR].map(p => GH.readJson(p).catch(() => null)));
+    const [idx, fb, qr, cm] = await Promise.all([IDX, FB, QR, CM].map(p => GH.readJson(p).catch(() => null)));
+    st.cm = (cm || {}).comments || [];
     st.idx = idx || { briefs: [] }; st.fb = (fb || {}).votes || {}; st.qr = qr || { results: {}, missed: [] };
     st.qr.results = st.qr.results || {}; st.qr.missed = st.qr.missed || [];
     if (!st.date && st.idx.briefs.length) st.date = st.idx.briefs[0].date;
@@ -35,6 +39,27 @@ const News = (() => {
 
   function vote(id) { const v = st.fb[`${st.date}:${id}`]; return `<span class="nw-vote"><button class="${v === 1 ? "on" : ""}" data-nw="up" data-id="${esc(id)}" title="More like this">👍</button><button class="${v === -1 ? "on" : ""}" data-nw="down" data-id="${esc(id)}" title="Less like this">👎</button></span>`; }
 
+  /* ---------- comments: select a passage you don't understand → Comment; then "Ask Claude" sends them all at once.
+     They are answered by a scheduled Claude run (Opus, on your subscription: no API), then show under the passage. */
+  const mine = () => st.cm.filter(c => c.date === st.date && c.status !== "deleted");
+  function marks(html) {   // highlight each commented passage in the text (first match in its story)
+    mine().forEach(c => { const q = esc(c.quote || "").trim(); if (q.length < 3) return;
+      const i = html.indexOf(q); if (i < 0) return;
+      html = html.slice(0, i) + `<mark class="nw-cm ${c.status}" data-nw="cm" data-id="${esc(c.id)}" title="${c.status === "answered" ? "Claude answered: click" : c.status === "asked" ? "Sent to Claude" : "Your comment (not sent yet)"}">${q}</mark>` + html.slice(i + q.length); });
+    return html;
+  }
+  function cmCard(c) {
+    return `<div class="nw-cmc ${c.status}" id="cmc-${esc(c.id)}"><div class="nw-cmq">“${esc(c.quote)}”</div>${c.question ? `<div class="nw-cmmy"><b>You:</b> ${esc(c.question)}</div>` : ""}
+      ${c.status === "answered" ? `<div class="nw-cma">${md(c.answer || "")}</div>` : `<div class="muted small">${c.status === "asked" ? "Sent to Claude · answered at the next run" : "Not sent yet"}</div>`}
+      <div class="nw-cmb">${c.status === "draft" ? `<button class="btn mini ghost" data-nw="cmdel" data-id="${esc(c.id)}">Remove</button>` : ""}<button class="btn mini ghost" data-nw="cmgo" data-id="${esc(c.id)}">See in the text</button></div></div>`;
+  }
+  function cmPanel() {
+    const cs = mine(); if (!cs.length) return "";
+    const dr = cs.filter(c => c.status === "draft"), ask = cs.filter(c => c.status === "asked"), ans = cs.filter(c => c.status === "answered");
+    return `<details class="net-card nw-cmp" ${st.cmOpen || dr.length ? "open" : ""}><summary><b>Your comments</b> <span class="count">${cs.length}</span>${ans.length ? ` <span class="tag ok">${ans.length} answered</span>` : ""}${ask.length ? ` <span class="tag">${ask.length} with Claude</span>` : ""}</summary>
+      ${dr.length ? `<div class="nw-cmask"><span>${dr.length} comment${dr.length > 1 ? "s" : ""} not sent yet</span><button class="btn mini primary" data-nw="cmask">Ask Claude (${dr.length})</button></div>` : ""}
+      ${[...dr, ...ask, ...ans].map(cmCard).join("")}</details>`;
+  }
   function pRead() {
     const b = st.brief;
     if (!b) return `<div class="empty">No brief yet. The first one arrives after the 6:00 run once your Mac sends the newsletters and market data.</div>`;
@@ -86,7 +111,7 @@ const News = (() => {
     const body = $("news-body"), hits = results();
     try {
       body.innerHTML = (st.q.trim().length >= 2 ? `<div class="net-card"><h3>${hits.length} brief${hits.length === 1 ? "" : "s"} mention "${esc(st.q)}"</h3>${hits.join("") || '<div class="empty">Nothing found.</div>'}</div>` : "")
-        + (st.mode === "quiz" ? pQuiz() : pRead()) + pastList();
+        + (st.mode === "quiz" ? pQuiz() : cmPanel() + marks(pRead())) + pastList();
     } catch (e) { console.error(e); body.innerHTML = `<div class="empty error">This page hit a bug: ${esc(e.message)}.</div>`; }
   }
 
@@ -115,10 +140,49 @@ const News = (() => {
       const k = `${st.date}:${b.dataset.id}`, v = a === "up" ? 1 : -1, nv = st.fb[k] === v ? 0 : v;
       st.fb[k] = nv; render(); return save(FB, x => ({ ...x, votes: { ...(x.votes || {}), [k]: nv } }), "MyNews: vote");
     }
+    if (a === "cm" || a === "cmgo") { const id = b.dataset.id;
+      if (a === "cm") {   // like a comment in Word: the answer opens right under the passage
+        document.querySelectorAll(".nw-pop").forEach(x => x.remove());
+        const c = st.cm.find(x => x.id === id); if (!c) return;
+        const pop = document.createElement("div"); pop.className = "nw-pop"; pop.innerHTML = `<button class="icon-btn nw-popx" title="Close">✕</button>` + cmCard(c);
+        const r = b.getBoundingClientRect(), art = document.querySelector(".nw").getBoundingClientRect();
+        pop.style.top = (window.scrollY + r.bottom + 8) + "px"; pop.style.left = (window.scrollX + art.left + 12) + "px"; pop.style.width = (art.width - 24) + "px";
+        pop.querySelector(".nw-popx").onclick = () => pop.remove(); document.body.appendChild(pop); return; }
+      const m = document.querySelector(`mark[data-id="${id}"]`); return m ? m.scrollIntoView({ behavior: "smooth", block: "center" }) : toast("This passage is no longer in the text"); }
+    if (a === "cmdel") { const id = b.dataset.id; st.cm = st.cm.filter(c => c.id !== id); render(); return save(CM, x => ({ ...x, comments: (x.comments || []).filter(c => c.id !== id) }), "MyNews: comment removed"); }
+    if (a === "cmask") { const ids = new Set(mine().filter(c => c.status === "draft").map(c => c.id)), at = new Date().toISOString();
+      st.cm.forEach(c => { if (ids.has(c.id)) { c.status = "asked"; c.asked_at = at; } }); render(); toast(`${ids.size} sent to Claude: answered at the next run`, true);
+      return save(CM, x => ({ ...x, comments: (x.comments || []).map(c => ids.has(c.id) ? { ...c, status: "asked", asked_at: at } : c) }), "MyNews: ask Claude"); }
     if (a === "note") { const t = $("nw-note").value.trim(); if (!t) return; const n = { id: "nn-" + Date.now(), at: new Date().toISOString(), text: t, status: "pending" };
       $("nw-note").value = ""; await save(NOTES, x => ({ ...x, notes: [...(x.notes || []), n] }), "MyNews: note to Claude"); return toast("Sent: the next brief takes it into account", true); }
   });
   document.addEventListener("input", e => { if (e.target.id === "news-search") { st.q = e.target.value; render(); } });
+  // select text in the brief → a "Comment" button appears next to it
+  document.addEventListener("selectionchange", () => {
+    const sel = window.getSelection(), btn = $("nw-cmbtn");
+    const t = sel && sel.toString().trim(), node = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    const inside = node && node.closest && node.closest(".nw");
+    if (!t || t.length < 3 || t.length > 600 || !inside) { if (btn) btn.hidden = true; return; }
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    let x = btn; if (!x) { x = document.createElement("button"); x.id = "nw-cmbtn"; x.className = "btn mini primary nw-cmbtn"; x.textContent = "💬 Comment"; document.body.appendChild(x);
+      x.addEventListener("mousedown", ev => ev.preventDefault()); x.addEventListener("click", openComment); }
+    x.hidden = false; x.style.top = (window.scrollY + r.bottom + 6) + "px"; x.style.left = (window.scrollX + Math.max(8, r.left)) + "px";
+    x.dataset.quote = t.replace(/\s+/g, " "); const story = node.closest(".nw-story"); x.dataset.story = story ? story.id.replace(/^nw-/, "") : "";
+  });
+  function openComment() {
+    const x = $("nw-cmbtn"), quote = x.dataset.quote, story = x.dataset.story; x.hidden = true;
+    let d = $("nw-cmdlg"); if (!d) { d = document.createElement("dialog"); d.id = "nw-cmdlg"; d.className = "cl-dialog"; document.body.appendChild(d); }
+    d.innerHTML = `<div class="cl-head"><div><div class="company">Comment</div><div class="title">What don't you understand here? (optional: leave empty to get the passage explained)</div></div><button class="icon-btn" data-x>✕</button></div>
+      <div class="nw-cmq">“${esc(quote)}”</div><textarea id="nw-cmtext" rows="3" placeholder="e.g. Why does a hold keep the franc softer?"></textarea>
+      <div class="cl-btns"><button class="btn" data-save="draft">Save · ask later</button><button class="btn primary" data-save="asked">Ask Claude now</button></div>`;
+    d.onclick = ev => { if (ev.target === d || ev.target.closest("[data-x]")) d.close();
+      const sv = ev.target.closest("[data-save]"); if (!sv) return;
+      const c = { id: "c-" + Date.now().toString(36), date: st.date, story, quote, question: $("nw-cmtext").value.trim(), status: sv.dataset.save, at: new Date().toISOString() };
+      d.close(); st.cm.push(c); window.getSelection().removeAllRanges(); render();
+      save(CM, x0 => ({ ...x0, comments: [...((x0 || {}).comments || []), c] }), "MyNews: comment");
+      toast(c.status === "asked" ? "Sent to Claude: answered at the next run" : "Saved: press Ask Claude when you're done", true); };
+    d.showModal(); $("nw-cmtext").focus();
+  }
 
   async function show() { if (!st.idx) await load(); render(); }
   async function refresh() { st.date = null; await load(); render(); }
