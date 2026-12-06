@@ -141,13 +141,18 @@ const News = (() => {
       st.fb[k] = nv; render(); return save(FB, x => ({ ...x, votes: { ...(x.votes || {}), [k]: nv } }), "MyNews: vote");
     }
     if (a === "cm" || a === "cmgo") { const id = b.dataset.id;
-      if (a === "cm") {   // like a comment in Word: the answer opens right under the passage
+      if (a === "cm") {   // like a comment in Word: the answer opens in the right margin, level with the passage
         document.querySelectorAll(".nw-pop").forEach(x => x.remove());
         const c = st.cm.find(x => x.id === id); if (!c) return;
-        const pop = document.createElement("div"); pop.className = "nw-pop"; pop.innerHTML = `<button class="icon-btn nw-popx" title="Close">✕</button>` + cmCard(c);
-        const r = b.getBoundingClientRect(), art = document.querySelector(".nw").getBoundingClientRect();
-        pop.style.top = (window.scrollY + r.bottom + 8) + "px"; pop.style.left = (window.scrollX + art.left + 12) + "px"; pop.style.width = (art.width - 24) + "px";
-        pop.querySelector(".nw-popx").onclick = () => pop.remove(); document.body.appendChild(pop); return; }
+        const pop = document.createElement("div"); pop.className = "nw-pop"; pop.innerHTML = `<button class="nw-popx" title="Close (Esc)">✕</button>` + cmCard(c);
+        const r = b.getBoundingClientRect(), art = b.closest(".nw").getBoundingClientRect(), room = document.documentElement.clientWidth - art.right - 28;
+        if (room >= 260) { pop.style.top = (window.scrollY + r.top - 6) + "px"; pop.style.left = (window.scrollX + art.right + 14) + "px"; pop.style.width = Math.min(380, room) + "px"; }
+        else { pop.style.top = (window.scrollY + r.bottom + 8) + "px"; pop.style.left = (window.scrollX + art.left + 12) + "px"; pop.style.width = (art.width - 24) + "px"; }   // narrow screen: under the passage
+        const close = () => { pop.remove(); document.removeEventListener("keydown", esc_); };
+        const esc_ = e => { if (e.key === "Escape") close(); };
+        pop.querySelector(".nw-popx").onclick = close; document.addEventListener("keydown", esc_); document.body.appendChild(pop);
+        if (room >= 260) { const over = pop.getBoundingClientRect().bottom - (window.innerHeight - 12); if (over > 0) pop.style.top = (parseFloat(pop.style.top) - Math.min(over, r.top - 12)) + "px"; }   // keep it on screen
+        return; }
       const m = document.querySelector(`mark[data-id="${id}"]`); return m ? m.scrollIntoView({ behavior: "smooth", block: "center" }) : toast("This passage is no longer in the text"); }
     if (a === "cmdel") { const id = b.dataset.id; st.cm = st.cm.filter(c => c.id !== id); render(); return save(CM, x => ({ ...x, comments: (x.comments || []).filter(c => c.id !== id) }), "MyNews: comment removed"); }
     if (a === "cmask") { const ids = new Set(mine().filter(c => c.status === "draft").map(c => c.id)), at = new Date().toISOString();

@@ -959,4 +959,6 @@ mark.nw-cm.answered { background: #DDF1E4; border-bottom-color: #2E7D4F; } mark.
 #nw-cmtext { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 
 .nw-pop { position: absolute; z-index: 40; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 4px 8px; max-height: 60vh; overflow: auto; }
-.nw-pop .nw-cmc { margin: 6px 0; } .nw-popx { float: right; }
+.nw-pop .nw-cmc { margin: 6px 0; } .nw-pop { font-size: 14px; line-height: 1.5; padding-top: 30px; }
+.nw-popx { position: absolute; top: 6px; right: 8px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: #333; font-size: 14px; line-height: 1; cursor: pointer; }
+.nw-popx:hover { background: #f1efe9; }
