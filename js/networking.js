@@ -30,20 +30,31 @@ const Networking = (() => {
     return /equity research|recherche action|analyste financier actions/.test(t) ? "equity research" : /portfolio|gérant|gerant|gestion/.test(t) ? "portfolio manager"
       : /private debt|dette privée|direct lending/.test(t) ? "private debt" : /credit|crédit/.test(t) ? "credit analyst" : /m&a|fusions|corporate finance/.test(t) ? "M&A"
       : /private equity|capital[- ]investissement|lbo/.test(t) ? "private equity" : /structured|structur|leveraged|acquisition finance/.test(t) ? "structured finance" : /ecm|dcm|capital markets/.test(t) ? "capital markets" : /risk|risque/.test(t) ? "risk" : "analyst"; };
-  const firmRole = f => { const o = ((st.offers || {}).offers || []).find(o => o.status === "apply" && NetEngine.firmMatch(o.company, f.firm)); return roleWords(o ? o.title : f.type); };
-  // LinkedIn location codes (from a search you filtered yourself): the People search opens on the firm's city
-  const GEO = { Luxembourg: "104042105" };
-  const peopleUrl = f => { const kw = firmRole(f);
-    return f.linkedin ? f.linkedin.replace(/\/$/, "") + "/people/?keywords=" + encodeURIComponent(kw)
-      : "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(String(f.firm || "").replace(/\b(S\.?A\.?|SAS|SARL|AG)\b\.?/g, "").replace(/\(.*?\)/g, "").trim() + " " + kw)
-        + (GEO[f.market] ? "&origin=FACETED_SEARCH&geoUrn=" + encodeURIComponent(JSON.stringify([GEO[f.market]])) : ""); };
+  const aliasMatch = (f, x) => (f.aliases || [f.firm]).some(a => NetEngine.firmMatch(x, a)) || (f.brand && NetEngine.firmMatch(x, f.brand + (f.section === "Asset Management" ? " Asset Management" : "")));
+  const firmRole = f => { const o = ((st.offers || {}).offers || []).find(o => o.status === "apply" && aliasMatch(f, o.company)); return roleWords(o ? o.title : f.type); };
+  /* "People · analyst" opens LinkedIn already filtered (Current company + Location) when MyApp knows the ids: they are learned
+     the first time you filter a people search yourself (your Safari script saves them in state/networking_li_filters.json).
+     Filters known ⇒ only the role in the search bar. Not known yet ⇒ "brand section city" in the search bar. */
+  const GEO = { Paris: "106383538", Luxembourg: "104042105" };
+  const geoOf = city => { if (!city) return ""; const g = Object.entries((st.liFilters || {}).geos || {}).find(([, v]) => NetEngine.norm(String(v.label || "").split(",")[0]) === NetEngine.norm(city));
+    return g ? g[0] : GEO[city] || ""; };
+  const companyOf = f => { const c = Object.entries((st.liFilters || {}).companies || {}).find(([, v]) => aliasMatch(f, v.label || "")); return c ? c[0] : ""; };
+  const peopleUrl = f => {
+    const kw = firmRole(f), geo = geoOf(f.city), comp = companyOf(f), S = "https://www.linkedin.com/search/results/people/?";
+    const facet = (k, v) => v ? "&" + k + "=" + encodeURIComponent(JSON.stringify([v])) : "";
+    if (comp) return S + "keywords=" + encodeURIComponent(kw) + "&origin=FACETED_SEARCH" + facet("geoUrn", geo) + facet("currentCompany", comp);
+    if (f.linkedin) return f.linkedin.replace(/\/$/, "") + "/people/?keywords=" + encodeURIComponent(kw);
+    const words = [f.brand || f.firm, f.section, geo ? "" : f.city].filter(Boolean).join(" ");
+    return S + "keywords=" + encodeURIComponent(words) + (geo ? "&origin=FACETED_SEARCH" + facet("geoUrn", geo) : "");
+  };
+  const peopleTip = f => companyOf(f) ? `Opens already filtered: ${firmRole(f)} · current company · ${f.city}` : `Search: ${[f.brand, f.section, geoOf(f.city) ? "" : f.city].filter(Boolean).join(" ")}${geoOf(f.city) ? " · location " + f.city : ""}. Filter once by Current company: MyApp remembers it.`;
   const profileUrl = p => p.linkedin || searchUrl(p.name + (p.firm ? " " + p.firm : ""));
   const CH = { linkedin: "LinkedIn", whatsapp: "WhatsApp", sms: "SMS", imessage: "iMessage", email: "E-mail", phone: "Phone" };
 
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {}, offerOv: inj.offerOv || {} }); return model(); }
+    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {}, offerOv: inj.offerOv || {}, liFilters: inj.liFilters || {} }); return model(); }
     st.loadedAt = Date.now();
     let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
@@ -55,14 +66,15 @@ const Networking = (() => {
     // live messages seen in the last minutes that the Mac hasn't filed yet stay on screen
     const filed = new Set(((inbox || {}).events || []).map(e => e.id)), keep = (st.liveMem || []).filter(e => !filed.has(e.id) && Date.now() - new Date(e.at) < 864e5);
     if (keep.length) inbox = { ...(inbox || {}), events: [...((inbox || {}).events || []), ...keep] };
-    Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: (aid || {}).drafts || {}, profiles: prof || {}, advice: adv });
+    Object.assign(st, { base, ov: ov || {}, prompts: prompts || { prompts: [] }, offers, inbox, ai: cleanAi((aid || {}).drafts || {}), profiles: prof || {}, advice: adv });
     st.notes = ((await GH.readJson(NOTES).catch(() => null)) || {}).notes || [];
     st.offerOv = (await GH.readJson("state/overrides.json").catch(() => null)) || {};
+    st.liFilters = (await GH.readJson("state/networking_li_filters.json").catch(() => null)) || {};
     st.lastOv = clone(st.ov);
     persistAuto();
     model();
   }
-  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads, st.others); return st.m; }
+  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads, st.others, st.advice); return st.m; }
 
   /* Writes are queued so two quick clicks never overwrite each other. */
   let chain = Promise.resolve();
@@ -190,6 +202,24 @@ const Networking = (() => {
   const nameFromUrl = url => { const m = String(url).match(/\/in\/([^/?#]+)/); return m ? decodeURIComponent(m[1]).replace(/-[0-9a-f]{5,}$/i, "").split("-").filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(" ") : ""; };
   const person = id => st.m.P.find(p => p.id === id);
 
+  /* Older drafts may hold a code fence (```tu) and Claude's JSON after the message: keep only the message, and the tu/vous it really uses */
+  function cleanAi(all) {
+    const out = {};
+    Object.entries(all || {}).forEach(([k, d]) => {
+      if (!d || d.no_reply) { out[k] = d; return; }
+      let t = String(d.text || ""), form = d.form;
+      const js = t.search(/\n\s*\{\s*"text"\s*:/); if (js > 0) t = t.slice(0, js);
+      const fence = t.match(/^```(tu|vous|en)\b/); if (fence) form = fence[1];
+      t = t.split("\n").filter(l => !/^\s*```/.test(l)).join("\n").trim();
+      if (!fence && /\b(tu|te|toi|ton|ta|tes)\b/i.test(t) && !/\b(vous|votre|vos)\b/i.test(t)) form = "tu";
+      out[k] = { ...d, text: t, form };
+    });
+    return out;
+  }
+  // interviews to date, without the ones you removed (✕ here or in MyOffers → Action needed)
+  const ivList = () => { const rm = st.ov.iv_removed || {}, acts = (st.offerOv || {})._actions || {};
+    const wrongOffer = new Set(((st.offers || {}).actions || []).filter(x => (acts[x.action_id] || {}).wrong).map(x => x.offer_id));
+    return (st.m.today.interviews || []).filter(x => !rm[x.offer.offer_id] && !wrongOffer.has(x.offer.offer_id)); };
   // ------------------------------------------------------------ message drafts
   function promptOf(id) { const p = (st.prompts.prompts || []).find(x => x.id === id); return p ? p.versions[p.versions.length - 1].text : ""; }
   // the best Claude draft for this person and kind: the scheduled / API draft for this exact situation,
@@ -204,7 +234,7 @@ const Networking = (() => {
     }
     const nd = (st.ai || {})[p.id + ":" + kind + ":note"];
     if (nd && (nd.at || "") > ((p.st.s.lastContact || {}).at || "") && (!ai || (nd.at || "") > (ai.at || ""))) ai = nd;
-    return ai || null;
+    return ai && !ai.no_reply ? ai : null;
   }
   const draftSlot = (p, kind) => { const dk = p.st && NetEngine.draftKey(p); return dk && dk.split(":")[1] === kind ? dk : p.id + ":" + kind + ":note"; };
   function draftFor(p, kind, form) {
@@ -270,9 +300,12 @@ const Networking = (() => {
     const rc = kind === "thanks" ? recapsOf(p)[0] : null;
     const recapBox = rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
     const taskBox = task ? `<div class="their"><span>Task${task.src === "call" ? " from your call" : task.src === "conversation" ? " from your conversation" : ""}</span>${esc(task.text)}${task.why ? `<br><span class="muted">${esc(task.why)}</span>` : ""}</div>` : "";
-    return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}"${task ? ` data-task-id="${esc(task.id)}"` : ""}>${theirs}${recapBox}${taskBox}
+    const dk0 = NetEngine.draftKey(p), noRep = kind === "reply" && dk0 && (st.ai || {})[dk0] && (st.ai || {})[dk0].no_reply ? (st.ai || {})[dk0] : null;
+    const noRepBox = noRep ? `<div class="their rc-remind"><span>✨ Claude · no reply needed</span>${esc(noRep.why || "Their message closes the exchange.")}<div class="comp-btns"><span class="grow"></span><button class="btn mini primary" data-act="handled">No reply needed ✓</button></div></div>` : "";
+    const coldAsk = ["first", "followup"].includes(kind) && asked.has(dk0 || "");
+    return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}"${task ? ` data-task-id="${esc(task.id)}"` : ""}>${theirs}${noRepBox}${recapBox}${taskBox}
       <div class="comp-top"><div class="seg small">${["tu", "vous", "en"].map(f => `<button class="seg-b ${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f}</button>`).join("")}</div>
-        <span class="muted small">${task && !d.ai ? "✨ Claude is writing this message (about a minute)…" : d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…"
+        <span class="muted small">${task && !d.ai ? "✨ Claude is writing this message (about a minute)…" : d.ai ? `✨ Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "✨ Claude is writing your reply (about a minute)…" : coldAsk ? "✨ Claude is writing this message from their profile (about a minute)…"
         : kind === "reply" && lr && (lr.partial || !lr.text) ? "Open the conversation once (LinkedIn) so Claude gets their full message and writes your reply" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
       ${miss.length ? `<div class="comp-miss">To fill: ${miss.map(esc).join(" · ")}</div>` : ""}
@@ -350,11 +383,11 @@ const Networking = (() => {
     const key = "firm:" + f.firm_id;
     const ppl = f.at.map(p => `${pname(p)} <span class="stage-chip">${esc(p.st.label)}</span>`).join(" · ");
     return `<div class="row ${st.open === key ? "is-open" : ""}"><div class="row-main"><div class="row-title">${esc(f.firm)}</div>
-        <div class="row-sub">#${f.rank} · ${esc(f.tier)} · ${esc(f.type)} · ${esc(f.city || f.market)}</div>
+        <div class="row-sub">#${f.rank} · ${esc(f.tier)}${f.ids && f.ids.length > 1 ? ` · ${f.ids.length} registrations merged` : ""}${companyOf(f) ? "" : ` · <span class="muted">not filtered yet</span>`}</div>
         ${f.why ? `<div class="row-sub"><span class="why">${esc(f.why.replace(/&amp;/g, "&"))}</span></div>` : ""}
         ${f.newWave ? `<div class="row-sub"><span class="why">Nobody accepted: new wave</span></div>` : ""}
         ${ppl ? `<div class="row-sub">${ppl}</div>` : ""}</div>
-      <div class="row-side"><a class="btn mini primary" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener" title="LinkedIn People page, filtered on: ${esc(firmRole(f))}">People · ${esc(firmRole(f))} ↗</a><button class="btn mini ghost" data-firmdone="${esc(f.firm_id || f.firm)}" title="You sent your requests at this firm: it leaves the list for today. The people are added by the sync (or at once if you used Connect).">Request sent ✓</button></div></div>
+      <div class="row-side"><a class="btn mini primary" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener" title="${esc(peopleTip(f))}">People${companyOf(f) ? " · " + esc(firmRole(f)) : ""} ↗</a><button class="btn mini ghost" data-firmdone="${esc(f.firm_id || f.firm)}" title="You sent your requests at this firm: it leaves the list for today. The people are added by the sync (or at once if you used Connect).">Request sent ✓</button></div></div>
       ${st.open === key ? addForm(f) : ""}`;
   }
   const addForm = f => `<form class="addp" data-firm="${esc(f ? f.firm_id : "")}">
@@ -667,9 +700,9 @@ const Networking = (() => {
     const syncCard = card("Sync with LinkedIn", null, `<div class="hint">Automatic: open one of these pages in Safari and scroll to the bottom. MyApp updates your requests and new connections within seconds. Requests you send with Connect are also recorded at once.</div>
         <div class="sync-links"><a class="btn mini" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a><a class="btn mini" href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a>
         <span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (lastSync ? "Last sync " + fmtT(lastSync) : "Never synced")}</span></div>${syncMissingHtml()}<div class="arch-sep"></div>${archiveBlock()}`);
-    return card("Firms for today", firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped. Press People to open LinkedIn filtered on the right people, send your requests, then press Request sent ✓.</div>` + firms.map(firmBlock).join("") || empty("Done for today.")) +
+    return card("Firms for today", firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped. One fixed list a day (${t.firmsPerDay} firms = your ${st.m.S.requestsDayMax} requests, 2 people each): a firm you finish is not replaced. Press People, send your requests, then Request sent ✓.</div>` + (firms.map(firmBlock).join("") || empty(`Done for today ✓ ${t.firmsDoneToday} firm${t.firmsDoneToday > 1 ? "s" : ""}. New list tomorrow.`))) +
       (wait.length ? card("Waiting for acceptances", wait.length, `<div class="hint">Requests sent: these firms come back in 14 days if nobody accepts. Open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> once in Safari so MyApp adds the people (and counts your requests).</div>` +
-        more("firms-wait", wait.map(f => `<div class="row"><div class="row-main"><div class="row-title">${esc(f.firm)}</div><div class="row-sub">Requests sent ${esc(fmt(f.sentOn))} · back on ${esc(fmt(NetEngine.addDays(f.sentOn, 14)))}</div></div><div class="row-side"><button class="btn mini ghost" data-firmundo="${esc(f.firm_id || f.firm)}" title="Put it back in Firms for today">Undo</button></div></div>`), 4)) : "") +
+        more("firms-wait", wait.map(f => `<div class="row"><div class="row-main"><div class="row-title">${esc(f.firm)}</div><div class="row-sub">Requests sent ${esc(fmt(f.sentOn))} · back on ${esc(fmt(NetEngine.addDays(f.sentOn, 14)))}</div></div><div class="row-side"><button class="btn mini ghost" data-firmundo="${esc((f.ids || [f.firm_id || f.firm]).join("|"))}" title="Put it back in Firms for today">Undo</button></div></div>`), 4)) : "") +
       `<div class="pair">${addCard}${syncCard}</div>` +
       card("Referred in calls", t.referred.length, t.referred.map(p => { const k = p.id + ":referral:skip";
         return prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button><button class="btn mini ghost" data-open="${esc(k)}" title="Not sending a request">${st.open === k ? "Close" : "✕"}</button>`, k) + (st.open === k ? refForm(p) : ""); }).join("") || empty("None.")) +
@@ -754,9 +787,9 @@ const Networking = (() => {
     return `<div class="net-grid"><div class="net-col">` +
       card("Upcoming", up.length, Object.entries(days).map(([d, ps]) => `<div class="day-bubble"><div class="day-h">${esc(dayLabel(d))}<span>${ps.length} call${ps.length > 1 ? "s" : ""}</span></div>${ps.map(callCard).join("")}</div>`).join("") || empty("No call booked.")) +
       (tbc.length ? card("To be confirmed", tbc.length, tbc.map(tbcRow).join("")) : "") +
-      (st.m.today.interviews.length ? card("Interviews", st.m.today.interviews.length, st.m.today.interviews.map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
+      (ivList().length ? card("Interviews", ivList().length, ivList().map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
         ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
-        <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}</div></div>`).join("")) : "") +
+        <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}<button class="btn mini ghost" data-act="iv-remove" data-iv="${esc(x.offer.offer_id)}" title="Not an interview (e.g. only an application confirmation): remove it">✕</button></div></div>`).join("")) : "") +
       // a recorded call in the last 2 days, recap not written yet: if nobody answered, say so (the call goes back to booked, no recap)
       (recd.length ? card("Recorded calls", recd.length, `<div class="hint">Recap on its way. Nobody answered? Click "Didn't happen": the call stays booked and no recap is written.</div>` +
         recd.map(({ p, e }) => prow(p, `Recorded ${esc(fmtT(e.at))} · ${Math.round((e.duration || 0) / 60)} min`, `<button class="btn mini ghost" data-act="rec-undo" data-pid="${esc(p.id)}" data-eid="${esc(e.id)}">Didn't happen</button>`)).join("")) : "") +
@@ -1038,8 +1071,11 @@ const Networking = (() => {
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-recapof]"); if (!b) return;
-    e.preventDefault(); e.stopPropagation(); st.openRecap = b.dataset.recapof; openPerson(b.dataset.recapof);
-    setTimeout(() => $("p-recaps")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    e.preventDefault(); e.stopPropagation();
+    const pr = person(b.dataset.recapof), rc = pr && recapsOf(pr)[0];
+    if (rc && rc.file) return previewPdf(rc.file);              // "Open recap" opens the recap, not the card
+    st.openRecap = rc ? rc.id : null; openPerson(b.dataset.recapof);
+    setTimeout(() => document.querySelector("#person .act-call.open")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
   }, true);
   document.addEventListener("click", e => {
     const b = e.target.closest && e.target.closest("[data-arch]"); if (!b) return;
@@ -1385,6 +1421,102 @@ const Networking = (() => {
   }
   setInterval(pollNotes, 10000);
 
+  /* ---- Contact card (v2): who they are in a few lines (no repeats), the whole profile in one click, then one feed:
+     messages as chat bubbles, calls as red bubbles holding their prep sheet and recap, other events as small lines.
+     The last few things show; "See earlier" opens the rest. */
+  function profileFacts(p) {
+    const pr = (st.profiles || {})[p.id], raw = pr?.text || "";
+    const pp = raw ? NetEngine.parseProfile(NetEngine.cleanProfile(raw, p.name).text) : null, S = pp ? pp.sections : {}, isD = NetEngine.isDates;
+    const junk = e => !e || !e[0] || /^\+?\d+$/.test(String(e[0]).trim()) || String(e[0]).trim().length < 3;
+    const jobs = (S.EXPERIENCE || []).filter(e => !junk(e));
+    const dates = e => (e.find((l, i) => i > 0 && isD(l)) || "");
+    const cur = jobs.find(e => /present|aujourd/i.test(dates(e))) || jobs[0];
+    const firmOf = e => (e && e[1] && !isD(e[1]) ? e[1].split(" · ")[0] : "");
+    return { pr, pp, cur, firm: firmOf(cur) || p.firm || "", role: cur ? cur[0] : (p.title || ""), since: cur ? dates(cur).split("·")[0].trim().replace(/\s*[-–]\s*(Present|aujourd.*)$/i, "").trim() : "",
+             hooks: pp ? NetEngine.hooksFor(pp, (st.ov.settings || {}).hooks) : [] };
+  }
+  // what links you to them: your own hooks + who referred them + colleagues you already spoke to
+  function linksOf(p, hooks) {
+    const out = hooks.map(h => `<span class="phook sm" title="${esc(h.where.join(", "))}">${esc(h.label)}</span>`);
+    if (p.introduced_by) { const by = person(p.introduced_by_id) || st.m.P.find(x => x.name === p.introduced_by);
+      out.push(`<span class="phook sm ref">Referred by ${by ? `<a class="pname" data-open-person="${esc(by.id)}">${esc(p.introduced_by)}</a>` : esc(p.introduced_by)}${p.introduced_call ? ` · your call ${esc(fmt(p.introduced_call))}` : ""}</span>`); }
+    const fk = p.firm && NetEngine.norm(p.firm);
+    st.m.P.filter(x => x.id !== p.id && !x.passive && x.firm && x.id !== p.introduced_by_id && NetEngine.firmMatch(x.firm, p.firm) && (x.st.s.callDone || x.st.s.lastRecv)).slice(0, 3)
+      .forEach(x => out.push(`<span class="phook sm">Colleague of <a class="pname" data-open-person="${esc(x.id)}">${esc(x.name)}</a>${x.st.s.callDone ? ` (your call ${esc(fmt(x.st.s.callDone.at))})` : ""}</span>`));
+    return out;
+  }
+  const LASTLBL = { message_sent: "You wrote", message_received: "They wrote", call_done: "Call", call_booked: "Call booked", request_sent: "Request sent", accepted: "Accepted your request", contact_logged: "Contact" };
+  function keyFacts(p, full) {
+    const f = profileFacts(p), pp = f.pp, T = todayIso();
+    const yrs = pp ? NetEngine.careerYears(pp) : null, auto = pp ? NetEngine.guessSeniority(pp) : "";
+    const sen = p.seniority === "student" && auto && auto !== "student" ? auto : (p.seniority || auto);
+    const chips = [pp && pp.location && `📍 ${esc(pp.location.split(",")[0])}`, yrs != null && `${yrs} yr${yrs > 1 ? "s" : ""} experience`, sen && esc(sen)].filter(Boolean);
+    const last = p.evs.filter(e => LASTLBL[e.type] && !e.approx).slice(-1)[0];
+    const call = p.st.s.callDone, rc = recapsOf(p)[0];
+    const sub = rc ? (rc.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "") : "";
+    const wait = p.wait_until && p.wait_until > T ? ` · ⏸ until ${fmt(p.wait_until)}` : "";
+    const row = (k, v) => v ? `<div class="kf-r"><span class="kf-k">${k}</span><span class="kf-v">${v}</span></div>` : "";
+    const links = linksOf(p, f.hooks);
+    return `<div class="kf">
+      ${row("Now", `<b>${esc(f.role || "–")}</b>${f.firm ? " · " + esc(f.firm) : ""}${f.since ? ` <span class="muted small">since ${esc(f.since)}</span>` : ""}`)}
+      ${chips.length ? `<div class="pchips kf-chips">${chips.map(c => `<span class="pchip">${c}</span>`).join("")}</div>` : ""}
+      ${row("Link", links.length ? links.join(" ") : `<span class="muted small">nothing in common found</span>`)}
+      ${row("Last action", last ? `${LASTLBL[last.type]} · ${esc(fmt(last.at))}` : `<span class="muted small">none</span>`)}
+      ${row("Last call", call ? `${esc(rc ? recapWhen(sub, rc).replace(/^Call /, "") : fmtT(call.at))}${rc && recapMin(sub) ? " · " + esc(recapMin(sub)) : ""}${rc && rc.file ? ` <button class="cbtn mini" data-pdfprev="${esc(rc.file)}">📄 Recap</button>` : ""}` : `<span class="muted small">N/A</span>`)}
+      ${row("Next", `<b>${esc(p.st.label)}</b>${p.st.due && !wait ? " · " + (p.st.due <= T ? "due" : fmt(p.st.due)) : ""}${wait}`)}
+      ${p.how_known ? row("How you know", esc(p.how_known)) : ""}${(p.context || []).slice(-2).map(c => row("Note", esc(c))).join("")}
+      <button class="cbtn mini" data-cpanel="prof">${full ? "Hide full profile" : f.pr ? "Full profile ▸" : "No profile yet · paste it ▸"}</button>
+      ${full ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
+  }
+  // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
+  function fullProfile(p, f) {
+    if (!f.pr) return `<div class="pb-empty">Open their LinkedIn profile and click <b>→ MyApp</b>, or paste it here.</div>
+      <textarea class="ptext" id="profile-text" rows="6" placeholder="Paste the whole LinkedIn profile page here"></textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini" data-pact="profile">Save profile</button></div>`;
+    const html = profileView(p)
+      .replace(/<details class="pmore"><summary>[^<]*<\/summary>/g, "").replace(/<\/details>/g, "")      // nothing folded
+      .replace(/<details class="praw">[\s\S]*$/, "")                                                      // no raw text
+      .replace(/<div class="pheadline">[\s\S]*?<\/div>/, "").replace(/<div class="phooks[\s\S]*?<\/div>\s*(?=<div class="psec"|$)/, "");
+    return html.replace(/<div class="pchips">(?:(?!<\/div>)[\s\S])*<\/div>/, "");                          // chips are above already
+  }
+  function activity(p, all) {
+    const evs = p.evs.slice().sort((a, b) => a.at.localeCompare(b.at)), items = [], used = new Set();
+    const sheets = evs.filter(e => e.kind === "call_sheet"), recs = evs.filter(e => e.kind === "recap");
+    const SYS = { request_sent: "Request sent", accepted: "Accepted your request", withdrawn: "Request withdrawn", handled: "No reply needed", closed: "Closed", reopened: "Reopened", call_missed: "Call didn't happen", contact_logged: "Contact logged" };
+    evs.forEach(e => {
+      if (used.has(e.id)) return;
+      if (e.type === "message_sent" || e.type === "message_received") return items.push({ at: e.at, html: `<div class="bub ${e.type === "message_sent" ? "me" : "them"}"><div class="bub-meta">${chan(e.channel)} ${esc(fmtT(e.at))}</div>${e.text ? `<div class="bub-t">${esc(e.text)}</div>` : `<div class="bub-t muted">${e.digest ? "LinkedIn notice: open the conversation once to load the text" : "(sent, no text kept)"}</div>`}</div>` });
+      if (e.type === "call_done") {
+        // the same call can be logged twice (phone log + recording): one bubble per call (3 h window)
+        evs.filter(c => c.type === "call_done" && c !== e && c.at > e.at && (new Date(c.at) - new Date(e.at)) < 3 * 36e5).forEach(c => used.add(c.id));
+        const rc = recs.find(r => !used.has(r.id) && r.at >= e.at.slice(0, 10)), sh = sheets.filter(x => !used.has(x.id) && x.at <= e.at).pop();
+        [rc, sh].forEach(x => x && used.add(x.id));
+        return items.push({ at: e.at, html: callBub(e, rc, sh) });
+      }
+      if (e.kind === "recap") return items.push({ at: e.at, html: callBub(null, e, null) });
+      if (e.kind === "call_sheet") { if (!evs.some(c => c.type === "call_done" && c.at >= e.at)) items.push({ at: e.at, html: `<div class="bub call plan"><div class="bub-meta">📞 Call prepared · ${esc(fmtT(e.at))}</div><details><summary>Prep sheet</summary><div class="tl-t">${recapHtml(e.text)}</div></details></div>` }); return; }
+      if (e.type === "call_booked") { const later = evs.some(c => (c.type === "call_booked" || c.type === "call_done") && c.at > e.at); if (!later && e.call_at) items.push({ at: e.at, html: `<div class="act-sys">📅 Call booked for ${esc(fmtT(e.call_at))}</div>` }); return; }
+      if (e.type === "note") return items.push({ at: e.at, html: `<div class="act-sys note">📝 ${esc(String(e.text || "").slice(0, 300))}${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>` });
+      if (SYS[e.type] || e.type === "skipped") items.push({ at: e.at, html: `<div class="act-sys">${SYS[e.type] || "No need"} · ${esc(fmt(e.at))}${e.reason ? " · " + esc(e.reason) : ""}${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>` });
+    });
+    if (!items.length) return empty("Nothing yet.");
+    const N = 6, shown = all ? items : items.slice(-N), hidden = items.length - shown.length;
+    return `<div class="feed">${hidden ? `<button class="cbtn mini feed-more" data-feedall="${esc(p.id)}">See earlier (${hidden})</button>` : ""}${shown.map(x => x.html).join("")}</div>
+      ${(p.notes || []).length && all ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}`;
+  }
+  function callBub(c, rc, sh) {
+    const sub = rc ? (rc.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "") : "";
+    const when = c ? fmtT(c.at) : rc ? recapWhen(sub, rc).replace(/^Call /, "") : "";
+    const keys = rc ? recapKeys(rc.text).slice(0, 4) : [];
+    const open = rc && st.openRecap === rc.id;
+    return `<div class="bub call act-call${open ? " open" : ""}"><div class="bub-meta">📞 Call · ${esc(when)}${rc && recapMin(sub) ? " · " + esc(recapMin(sub)) : c && c.duration ? " · " + Math.round(c.duration / 60) + " min" : ""}</div>
+      ${keys.length ? `<ul class="rc-keys">${keys.map(k => `<li>${esc(short(k))}</li>`).join("")}</ul>` : rc ? "" : `<div class="bub-t muted">No recap yet. <button class="cbtn mini" data-pact="paste-transcript">Paste a transcript or your notes</button></div>`}
+      <div class="call-docs">${sh ? `<details><summary>Prep notes</summary><div class="tl-t">${recapHtml(sh.text)}</div></details>` : ""}
+      ${rc ? (rc.file ? `<button class="cbtn mini" data-pdfprev="${esc(rc.file)}">📄 Recap</button>` : "") + `<details ${open ? "open" : ""}><summary>Recap notes</summary><div class="tl-t">${recapHtml(rc.text)}</div></details>` : ""}</div></div>`;
+  }
+  document.addEventListener("click", e => {
+    const a = e.target.closest("[data-feedall]"); if (a) { e.preventDefault(); st.feedAll = a.dataset.feedall; return openPerson(a.dataset.feedall); }
+    const o = e.target.closest("[data-open-person]"); if (o && $("person") && !$("person-wrap").hidden) { e.preventDefault(); e.stopPropagation(); st.feedAll = null; return openPerson(o.dataset.openPerson); }
+  }, true);
   // Profile in 4 lines: now, before, school, in common. The full profile opens below it.
   function profileSummary(p, full) {
     const pr = (st.profiles || {})[p.id], raw = pr?.text || "";
@@ -1449,16 +1581,17 @@ const Networking = (() => {
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
       <div class="phead"><div><div class="ptitle">${esc(p.name)}</div></div>
         <div class="pmain">${mainAction(p)}<details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
-          <button data-pact="book">Book a call</button><button data-pact="note">Add a note or recap</button>
+          <button data-pact="book">Book a call</button><button data-pact="paste-transcript">Paste a call transcript</button><button data-pact="note">Add a note or recap</button>
           <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
           ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
       ${contactStrip(p)}
-      ${profileSummary(p, panel === "prof")}
-      ${nextTaskLine(p)}${nextBlock(p)}
+      ${keyFacts(p, panel === "prof")}
+      ${nextTaskLine(p)}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${notesBlock(p)}
-      <div class="cbtns">${pbtn("conv", `Conversation${nMsg ? ` <span>${nMsg}</span>` : ""}`)}${pbtn("hist", `History <span>${p.evs.length}</span>`)}${pbtn("edit", "✎ Edit details")}</div>
-      ${panel === "conv" ? `<div class="cpanel">${convSection(p) || empty("No messages yet.")}${recapSection(p)}</div>` : panel === "hist" ? `<div class="cpanel">${hist}</div>` : panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}`;
+      <div class="psec" style="display:flex;align-items:center;gap:8px">Latest ${(() => { const th = (st.threads || {})[p.id]; return th && th.thread ? `<a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">conversation on LinkedIn ↗</a>` : ""; })()}<span class="grow"></span>${pbtn("edit", "✎ Edit details")}</div>
+      ${panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}
+      ${activity(p, st.feedAll === p.id)}`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
     loadPdfs();
     if (st.profiles === null && !preview()) GH.readJson(PROFILES).then(x => { st.profiles = x || {}; if ($("person").dataset.pid === id) openPerson(id); }).catch(() => {});
@@ -1470,6 +1603,11 @@ const Networking = (() => {
       replied: `<form class="pact" data-do="replied"><div class="addp-row">${chSel(p.st.bestChannel)}<input type="datetime-local" name="at" value="${nowIso().slice(0, 16)}"></div><textarea name="text" rows="4" placeholder="Paste their message"></textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`,
       logged: `<form class="pact" data-do="logged"><div class="addp-row">${chSel("phone")}<input name="text" placeholder="What was it about? (optional)"></div><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`,
       book: `<form class="pact" data-do="book"><div class="addp-row"><input type="datetime-local" name="at" required></div><div class="hint">Several calls the same day? Put them back to back, 15 min apart.</div><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Book</button></div></form>`,
+      "paste-transcript": `<form class="pact" data-do="transcript"><div class="hint">Call not recorded in MyApp? Paste the transcript of your recording, or of your own spoken recap made just after the call (MacWhisper, Voice Memos…). Claude writes the recap at the next run (8:00, 12:00, 16:00, 20:00), like for a recorded call.</div>
+        <div class="addp-row"><input type="datetime-local" name="at" value="${esc(((p.st.s.callDone || p.st.s.callBooked || {}).call_at || (p.st.s.callDone || {}).at || nowIso()).slice(0, 16))}" required><input name="min" type="number" min="1" max="180" placeholder="Minutes (optional)">
+        <select name="lang"><option value="fr">Français</option><option value="en">English</option></select></div>
+        <label class="small"><input type="checkbox" name="self" checked> This is my own recap after the call (not the call itself)</label>
+        <textarea name="text" rows="8" placeholder="Paste the transcript here" required></textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Send to Claude</button></div></form>`,
       note: `<form class="pact" data-do="note"><textarea name="text" rows="3" placeholder="Note" required></textarea><label class="small"><input type="checkbox" name="recap"> This is a call recap</label><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`,
     };
     if (forms[act]) { box.innerHTML = forms[act]; return; }
@@ -1488,6 +1626,14 @@ const Networking = (() => {
     if (f.dataset.do === "logged") addEvents([ev(id, "contact_logged", { channel: x.ch, text: x.text || "" })], "contact " + p.name);
     if (f.dataset.do === "book") addEvents([ev(id, "call_booked", { call_at: x.at })], "call booked " + p.name);
     if (f.dataset.do === "note") addEvents([ev(id, "note", { text: x.text, ...(x.recap ? { kind: "recap" } : {}) })], "note " + p.name);
+    if (f.dataset.do === "transcript") {
+      const callAt = new Date(x.at).toISOString(), key = callAt.slice(0, 10) + "_" + id + "_" + Math.random().toString(16).slice(2, 8);
+      const body = { person: id, name: p.name, firm: p.firm || "", call_at: callAt, duration_min: x.min ? +x.min : null, language: x.lang, text: x.text.trim(),
+                     kind: x.self ? "self_recap" : "transcript", notes: x.self ? "Thomas's own spoken recap made just after the call, not the call itself." : "", source: "pasted", at: nowIso() };
+      save("state/transcripts/" + key + ".json", () => body, "transcript " + p.name);
+      if (!p.evs.some(e => e.type === "call_done" && NetEngine.day(e.at) === NetEngine.day(callAt))) addEvents([ev(id, "call_done", { at: callAt, channel: "phone", source: "app" })], "call done " + p.name);
+      toast("Sent: the recap comes at the next run", true);
+    }
     openPerson(id);
   }
 
@@ -1603,8 +1749,8 @@ const Networking = (() => {
     const tx = t.closest("[data-tbcx]");
     if (tx) { const cur = { ...(st.ov.proposals_done || {}), [tx.dataset.tbcx]: nowIso() }; st.ov.proposals_done = cur; render(); return save(OVR, d => ({ ...d, proposals_done: { ...(d.proposals_done || {}), ...cur } }), "proposal dismissed"); }
     const fu = t.closest("[data-firmundo]");
-    if (fu) { const k = fu.dataset.firmundo, cur = { ...(st.ov.firm_done || {}) }; delete cur[k]; st.ov.firm_done = cur; model(); render();
-      return save(OVR, d => { const x = { ...(d.firm_done || {}) }; delete x[k]; return { ...d, firm_done: x }; }, "firm back for today"); }
+    if (fu) { const ks = fu.dataset.firmundo.split("|"), cur = { ...(st.ov.firm_done || {}) }; ks.forEach(k => delete cur[k]); st.ov.firm_done = cur; model(); render();
+      return save(OVR, d => { const x = { ...(d.firm_done || {}) }; ks.forEach(k => delete x[k]); return { ...d, firm_done: x }; }, "firm back for today"); }
     const fd = t.closest("[data-firmdone]");
     if (fd) { const k = fd.dataset.firmdone, cur = { ...(st.ov.firm_done || {}), [k]: todayIso() }; st.ov.firm_done = cur; render();
       model(); render(); toast("Requests sent ✓ · the firm waits 14 days for acceptances", true);
@@ -1644,6 +1790,12 @@ const Networking = (() => {
       case "call-moved": return openPerson(pid), personAction("book");
       case "ics": return download(`Call ${p.name}.ics`, NetEngine.ics(p, p.st.s.callBooked.call_at), "text/calendar");
       case "vcard": return download(`${p.name}.vcf`, NetEngine.vcard(p), "text/vcard");
+      case "iv-remove": {
+        const oid = a.dataset.iv, acts = ((st.offers || {}).actions || []).filter(x => x.offer_id === oid && /interview|assessment/i.test(x.type));
+        st.ov.iv_removed = { ...(st.ov.iv_removed || {}), [oid]: nowIso() }; render();
+        if (acts.length && !preview()) GH.updateJson("state/overrides.json", d => ({ ...d, _actions: { ...(d._actions || {}), ...Object.fromEntries(acts.map(x => [x.action_id, { done: true, wrong: true, set_at: nowIso() }])) } }), "MyApp: not an interview").catch(() => {});
+        return save(OVR, d => ({ ...d, iv_removed: { ...(d.iv_removed || {}), [oid]: nowIso() } }), "interview removed");
+      }
       case "iv-save": { const inp = document.querySelector(`input[data-iv="${a.dataset.iv}"]`); if (!inp.value) return; return setOv("interviews", a.dataset.iv, { at: inp.value, set_at: nowIso() }, "interview date"); }
       case "prompt-save": {
         const text = $("prompt-text").value, id = st.promptSel, v = { at: nowIso(), by: "you", text };
@@ -1940,6 +2092,22 @@ const Networking = (() => {
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "",
         agenda: st.m.P.filter(x => x.st.stage === "call" && x.st.s.callBooked).map(x => `${x.name}: call ${x.st.s.callBooked.call_at}`).slice(0, 10) };
     }
+    // cold messages shown today (first message, follow-up): written at once by your Mac from the profile, so they are ready
+    // to send (the template alone leaves gaps such as [élément nouveau]). Only with a captured profile, within today's limit.
+    const cold = [...(st.m.today.first || []), ...(st.m.today.followups || [])].slice(0, Math.max(0, st.m.counters.msgLeft));
+    for (const p of cold) {
+      const key = NetEngine.draftKey(p);
+      if (!key || asked.has(key) || (st.ai || {})[key]) continue;
+      const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "";
+      if (!clean) continue;
+      const kind = key.split(":")[1];
+      const conv = p.evs.filter(e => ["message_sent", "message_received", "note"].includes(e.type) && e.kind !== "call_sheet").slice(-8)
+        .map(e => ({ at: e.at, type: e.type, kind: e.kind, text: (e.text || "").slice(0, 1500) }));
+      items[key] = { key, kind, prompt_id: KIND[kind], form: NetEngine.form(p), channel: "linkedin", reason: p.st.info, at: nowIso(),
+        person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
+                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", introduced_by: p.introduced_by || "" },
+        profile: clean.slice(0, 6000), in_common: NetEngine.hooksFor(NetEngine.parseProfile(clean), (st.ov.settings || {}).hooks).map(h => h.label + " (" + h.where.join(", ") + ")"), conversation: conv, agenda: [] };
+    }
     // planned tasks due today: their message, written from the task, the conversation, the recaps and the profile
     for (const tk of dueTasks().filter(x => x.kind === "message" || x.kind === "email")) {
       const p = tk.p, key = p.id + ":task_" + tk.id;
@@ -1967,7 +2135,7 @@ const Networking = (() => {
     const d = await GH.readJson(DRAFTS).catch(() => null); if (!d) return;
     const fresh = Object.keys(d.drafts || {}).filter(k => !(st.ai || {})[k]);
     if (!fresh.length) return;
-    st.ai = d.drafts || {};
+    st.ai = cleanAi(d.drafts || {});
     if (!st.open && !(document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))) render();
     toast("Draft ready" + (fresh.length > 1 ? `s (${fresh.length})` : ""), true);
   }

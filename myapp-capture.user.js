@@ -8,7 +8,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      21
+// @version      22
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -381,6 +381,39 @@
       data: JSON.stringify({ message: "Job offer: " + (company || "") + " – " + (title || id), content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => console.log("[MyApp] job", id, "→ GitHub", r.status) });
   }, 1500);
+
+
+  /* ---- People search filters (v22): when you filter a LinkedIn people search by Current company and/or Location, MyApp
+     learns the company id and the location id (from the address) with the name that goes with them (from the results:
+     "Current: … at <Company>", and the location lines). Next time, "People · analyst" opens the search already filtered.
+     Nothing is clicked; only the ids and names are saved (state/networking_li_filters.json). */
+  const learned = {};
+  setInterval(async () => {
+    if (!location.pathname.startsWith("/search/results/people")) return;
+    const q = new URLSearchParams(location.search);
+    const ids = k => { try { return JSON.parse(q.get(k) || "[]"); } catch { return []; } };
+    const comp = ids("currentCompany"), geo = ids("geoUrn");
+    if (comp.length !== 1 && geo.length !== 1) return;
+    const lines = (document.querySelector("main") || document.body).innerText.split("\n").map(x => x.trim()).filter(Boolean);
+    const top = arr => { const c = {}; arr.forEach(x => c[x] = (c[x] || 0) + 1); const b = Object.entries(c).sort((a, b) => b[1] - a[1])[0]; return b && b[1] >= 2 ? b[0] : ""; };
+    const company = comp.length === 1 ? top(lines.filter(l => /^(Current|Actuel)\s*:/i.test(l)).map(l => l.replace(/^.*?\s(at|chez)\s+/i, "").trim())) : "";
+    const place = geo.length === 1 ? top(lines.filter(l => /^[A-ZÀ-Ý][^,]{1,40}(, [^,]{2,40}){1,2}$/.test(l) && !/\b(at|chez)\b/.test(l))) : "";
+    const key = comp.join() + "|" + geo.join() + "|" + company + "|" + place;
+    if ((!company && comp.length === 1) || (!place && geo.length === 1) || learned[key]) return;
+    learned[key] = 1;
+    const t = await token(); if (!t) return;
+    const url = `https://api.github.com/repos/${REPO}/contents/state/networking_li_filters.json`;
+    GM.xmlHttpRequest({ method: "GET", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, onload: r => {
+      let doc = { companies: {}, geos: {} }, sha;
+      if (r.status === 200) { const j = JSON.parse(r.responseText); sha = j.sha; try { doc = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g, ""))))); } catch {} }
+      doc.companies = doc.companies || {}; doc.geos = doc.geos || {};
+      if (company) doc.companies[comp[0]] = { label: company, at: new Date().toISOString() };
+      if (place) doc.geos[geo[0]] = { label: place, at: new Date().toISOString() };
+      gmPut({ method: "PUT", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "LinkedIn search filter: " + (company || place), content: b64(JSON.stringify(doc, null, 1)), ...(sha ? { sha } : {}), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+        onload: r2 => console.log("[MyApp] search filter learned", company, place, r2.status) });
+    } });
+  }, 3000);
 
   let pending = "";
   setInterval(() => {

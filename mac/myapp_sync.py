@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 65
+VERSION = 66
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1813,7 +1813,50 @@ DRAFT_RULES = """Tu écris pour Thomas Galoux (étudiant MSc FMI à SKEMA, vise 
 langue et le même tu/vous. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring. N'invente aucun fait : si une
 information manque (une date, une réponse à une question personnelle), mets-la entre crochets [à compléter].
 person.how_known et person.context sont des faits donnés par Thomas lui-même : respecte-les toujours.
+Si son dernier message clôt simplement l'échange (« parfait, à toi aussi », un merci, une confirmation de ce qui est déjà convenu),
+ou si le call est déjà calé ou fait après son message (voir conversation et agenda), et qu'une réponse n'apporterait rien :
+réponds {"no_reply": true, "why": "une phrase en anglais"} au lieu d'un message.
+"form" = le tu/vous réellement utilisé dans ton texte. Pas de bloc de code (pas de ```), pas de texte autour du JSON : les
+modèles ```tu / ```vous de son prompt sont des exemples, ne les recopie pas.
 Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
+
+COLD_RULES = """Tu écris pour Thomas Galoux (étudiant MSc FMI à SKEMA, vise l'equity research / l'analyse buy-side) un message LinkedIn à froid
+(kind "first" = premier message après l'acceptation de sa demande, kind "followup" = relance 10 jours après un premier message resté
+sans réponse). Suis exactement son prompt ci-dessous (structure, tournures, tu/vous, salutation, signature). Le message doit être
+PRÊT À ENVOYER : aucun crochet, aucun « [élément nouveau] » ni autre trou à remplir. Remplis chaque partie avec des faits du profil
+(profile), de la conversation et de person.how_known / person.context. Une relance ne répète pas le premier message : elle apporte un
+élément nouveau réel (un de ses 6 pitches qui colle à la personne, un point précis de son parcours). Si un fait indispensable manque,
+réponds {"skip": true, "why": "..."}. Ne jamais mentionner l'entreprise de son père ni son modèle de scoring.
+Pas de bloc de code (pas de ```), pas de texte autour du JSON.
+Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", "form": "tu" | "vous" | "en", "why": "une phrase en anglais : ce que le message fait"}."""
+
+
+def parse_draft(out):
+    """Claude's answer → {"text", "form", "why"} (or {"no_reply"} / {"skip"}), robust to a code fence, a template echoed before
+       the JSON, or a JSON cut short. The text never keeps ``` lines."""
+    out = (out or "").strip()
+    j = None
+    for c in re.findall(r"\{[\s\S]*\}", out)[::-1] + ([out[out.find("{"):]] if "{" in out else []):
+        try:
+            j = json.loads(c, strict=False)
+            if isinstance(j, dict): break
+        except Exception:
+            j = None
+    if not isinstance(j, dict):
+        j = {}
+        m = re.search(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"', out)
+        if m:
+            try: j["text"] = json.loads('"' + m.group(1) + '"')
+            except Exception: j["text"] = m.group(1).replace("\\n", "\n")
+            for k in ("form", "why"):
+                mk = re.search(r'"' + k + r'"\s*:\s*"((?:[^"\\]|\\.)*)', out)
+                if mk: j[k] = mk.group(1)
+        else:
+            fb = re.search(r"```(tu|vous|en)?\s*\n([\s\S]*?)(?:\n```|$)", out)
+            j = {"text": fb.group(2) if fb else out, **({"form": fb.group(1)} if fb and fb.group(1) else {})}
+    if j.get("text"):
+        j["text"] = "\n".join(l for l in str(j["text"]).replace("\r", "").split("\n") if not l.strip().startswith("```")).strip()
+    return j
 
 TASK_RULES = """Tu écris pour Thomas Galoux (étudiant MSc FMI à SKEMA, vise l'equity research / l'analyse buy-side) le message d'une tâche
 planifiée qui tombe aujourd'hui (« task ») : une action précise envers cette personne, décidée dans un call, une conversation ou une note.
@@ -1859,16 +1902,23 @@ def process_draft_requests(state):
         if k in drafts_doc.get("drafts", {}): done.append(k); continue
         if tries.get(k, 0) >= 3: done.append(k); continue
         tries[k] = tries.get(k, 0) + 1
-        system = (TASK_RULES if it.get("kind") == "task" else DRAFT_RULES) + "\n\n## Son prompt « " + it.get("prompt_id", "reply") + " »\n" + ptext.get(it.get("prompt_id", "reply"), "")
-        user = json.dumps({k2: it.get(k2) for k2 in ("person", "form", "channel", "reason", "task", "profile", "conversation", "linkedin_thread", "agenda") if it.get(k2) is not None}, ensure_ascii=False)
+        rules = TASK_RULES if it.get("kind") == "task" else COLD_RULES if it.get("kind") in ("first", "followup") else DRAFT_RULES
+        system = rules + "\n\n## Son prompt « " + it.get("prompt_id", "reply") + " »\n" + ptext.get(it.get("prompt_id", "reply"), "")
+        user = json.dumps({k2: it.get(k2) for k2 in ("person", "form", "channel", "reason", "task", "profile", "in_common", "conversation", "linkedin_thread", "agenda") if it.get(k2) is not None}, ensure_ascii=False)
         user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
         try:
             out = anthropic_call(key, system, user)
-            m = re.search(r"\{[\s\S]*\}", out)
-            j = json.loads(m.group(0)) if m else {"text": out.strip()}
+            j = parse_draft(out)
+            now_ = iso(datetime.now(timezone.utc))
+            if j.get("no_reply"):
+                drafts_doc.setdefault("drafts", {})[k] = {"text": "", "no_reply": True, "why": j.get("why", ""), "at": now_, "by": "claude-api"}
+                done.append(k); wrote += 1; continue
+            if j.get("skip"): done.append(k); log("draft skipped:", k, j.get("why", "")); continue
             if not j.get("text"): continue
-            drafts_doc.setdefault("drafts", {})[k] = {"text": j["text"].strip(), "form": j.get("form") or it.get("form", ""), "why": j.get("why", ""),
-                                                      "at": iso(datetime.now(timezone.utc)), "by": "claude-api"}
+            if it.get("kind") in ("first", "followup") and re.search(r"\[[^\]]{2,}\]", j["text"]): log("draft with a gap, again later:", k); continue
+            form = j.get("form") if j.get("form") in ("tu", "vous", "en") else ""
+            if not form: form = "tu" if re.search(r"\b(tu|te|toi|ton|ta|tes)\b", j["text"], re.I) else "vous" if re.search(r"\b(vous|votre|vos)\b", j["text"], re.I) else (it.get("form") or "")
+            drafts_doc.setdefault("drafts", {})[k] = {"text": j["text"].strip(), "form": form, "why": j.get("why", ""), "at": now_, "by": "claude-api"}
             done.append(k); wrote += 1
         except urllib.error.HTTPError as e:
             log("draft API error:", e.code, e.read()[:300])
@@ -2474,15 +2524,17 @@ ObjC.import('EventKit'); ObjC.import('Foundation'); ObjC.import('AppKit');
 function run(argv) {
   const ops = JSON.parse(argv[0]);
   const store = $.EKEventStore.alloc.init;
-  let st = $.EKEventStore.authorizationStatusForEntityType(0);   // 0 = events
+  // JXA returns the status as a bridged object: "st !== 3" was always true (that's the "status 3" error). Compare as a number.
+  let st = Number($.EKEventStore.authorizationStatusForEntityType(0));   // 0 = events
   if (st === 0) {   // not asked yet: ask, and wait for the answer
     let done = false;
     const cb = function (granted, err) { done = true; };
     if (store.respondsToSelector('requestFullAccessToEventsWithCompletion:')) store.requestFullAccessToEventsWithCompletion(cb);
     else store.requestAccessToEntityTypeCompletion(0, cb);
     for (let i = 0; i < 120 && !done; i++) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.5));
-    st = $.EKEventStore.authorizationStatusForEntityType(0);
+    st = Number($.EKEventStore.authorizationStatusForEntityType(0));
   }
+  if (st === 4) return JSON.stringify({error: "Calendars access is 'Add events only': System Settings > Privacy & Security > Calendars > set it to Full Access"});
   if (st !== 3) return JSON.stringify({error: "no access to Calendars (status " + st + "): System Settings > Privacy & Security > Calendars > allow it for osascript / Terminal"});
   const cals = {}; const all = store.calendarsForEntityType(0);
   for (let i = 0; i < all.count; i++) { const c = all.objectAtIndex(i); cals[c.title.js] = c; }

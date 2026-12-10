@@ -491,6 +491,7 @@ const Offers = (() => {
           <div class="action-btns">
             ${a.email_url ? `<a class="btn ghost" href="${esc(a.email_url)}" target="_blank" rel="noopener">Open e-mail ↗</a>` : ""}
             <button class="btn primary" data-done="${esc(a.action_id)}">Done ✓</button>
+            <button class="btn ghost action-x" data-wrong="${esc(a.action_id)}" title="Wrong: this e-mail doesn't ask you to do anything (e.g. a simple application confirmation). Removes it here and in Networking → Interviews.">✕</button>
           </div>
         </article>`;
       }).join("") + `</div>`;
@@ -525,17 +526,18 @@ const Offers = (() => {
 
   function bind() {
     $("actions").addEventListener("click", e => {
-      const b = e.target.closest("[data-done]"); if (!b) return;
+      const b = e.target.closest("[data-done], [data-wrong]"); if (!b) return;
+      const wrong = !!b.dataset.wrong, aid = b.dataset.done || b.dataset.wrong;
       const all = [...(state.exp.actions || []), ...((state.live || {}).actions || [])];
-      const a = all.find(x => x.action_id === b.dataset.done);
+      const a = all.find(x => x.action_id === aid);
       // the invitation and its reminders are one card: mark them all done at once
-      const ids = a ? [...new Set(all.filter(x => x.offer_id === a.offer_id && x.type === a.type).map(x => x.action_id))] : [b.dataset.done];
-      const value = { done: true, set_at: new Date().toISOString() };
+      const ids = a ? [...new Set(all.filter(x => x.offer_id === a.offer_id && x.type === a.type).map(x => x.action_id))] : [aid];
+      const value = { done: true, ...(wrong ? { wrong: true } : {}), set_at: new Date().toISOString() };
       ids.forEach(id => { state.overrides._actions = { ...(state.overrides._actions || {}), [id]: value }; });
       render();
       if (window.__MYAPP_PREVIEW__) return;
-      GH.updateJson(OVERRIDES, data => ({ ...data, _actions: { ...(data._actions || {}), ...Object.fromEntries(ids.map(id => [id, value])) } }), `MyApp: ${a ? a.company + " " + a.label : "action"} done`)
-        .then(() => toast("Saved ✓")).catch(err => toast("Not saved: " + err.message, true));
+      GH.updateJson(OVERRIDES, data => ({ ...data, _actions: { ...(data._actions || {}), ...Object.fromEntries(ids.map(id => [id, value])) } }), `MyApp: ${a ? a.company + " " + a.label : "action"} ${wrong ? "removed (wrong)" : "done"}`)
+        .then(() => toast(wrong ? "Removed ✓" : "Saved ✓")).catch(err => toast("Not saved: " + err.message, true));
     });
     $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) { state.tab = b.dataset.tab; render(); } });
     $("band-filter").addEventListener("click", e => {

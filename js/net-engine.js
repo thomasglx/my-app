@@ -24,6 +24,52 @@ const NetEngine = (() => {
   const firmMatch = (a, b) => { const x = firmKey(a), y = firmKey(b); return !!x && x === y; };
   const nameKey = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]+/g, " ").trim();
 
+
+  /* A firm as a person would name it: brand · section · city ("Edmond de Rothschild · Asset Management · Luxembourg"),
+     whatever the registered name ("…(FRANCE) S.A. SUCCURSALE DE LUXEMBOURG"). Registrations of the same brand, section and
+     city are one firm in Today and Requests. */
+  const CITY = [[/paris|puteaux|courbevoie|issy|neuilly|montrouge|nanterre|boulogne|suresnes|maisons-alfort|la d[ée]fense|levallois|charenton/i, "Paris"],
+    [/gen[eè]v|geneva|carouge|lancy|ch[âa]telaine|bellevue|collonge|v[ée]senaz|cologny|plan-les-ouates|thônex|ch[êe]ne/i, "Geneva"],
+    [/luxembourg|senningerberg|strassen|munsbach|bertrange|hesperange|leudelange|howald|windhof|contern|grevenmacher|wecker|wasserbillig|capellen|mamer/i, "Luxembourg"],
+    [/lausanne|pully|prilly|lutry|renens/i, "Lausanne"], [/london|londres/i, "London"], [/bruxelles|brussels/i, "Brussels"], [/z[üu]rich/i, "Zurich"]];
+  const cityOf = f => { const c = String(f.city || ""); for (const [rx, v] of CITY) if (rx.test(c)) return v;
+    if (!c && f.market) { for (const [rx, v] of CITY) if (rx.test(f.market)) return v; }
+    return c.replace(/\s*(cedex)?\s*\d+$/i, "").replace(/\s+GE$/, "").trim(); };
+  const SECTION = { "Asset manager": "Asset Management", "Fund management company": "Asset Management", "Private markets": "Private Markets",
+    "Independent wealth manager": "Wealth Management", "Private bank": "Private Banking", "Securities firm / broker": "Equity Research",
+    "Broker / sell-side": "Equity Research", "Investment research": "Equity Research", "Independent research": "Equity Research", "M&A boutique": "M&A",
+    "Investment bank": "Investment Banking", "Big 4 – deals": "Transaction Services", "Rating agency": "Ratings", "Hedge fund": "Hedge Fund" };
+  const SMALL = new Set(["de", "du", "des", "la", "le", "les", "et", "and", "of", "the", "co", "for", "en", "von", "van", "di", "da"]);
+  const titleCase = s => s.split(/(\s+|-|')/).map(w => {
+    if (!/[A-Za-zÀ-ÿ]/.test(w)) return w;
+    if (w !== w.toUpperCase()) return w;                                   // already written by a person: keep it
+    const l = w.toLowerCase();
+    if (SMALL.has(l)) return l === "co" ? "Co" : l;
+    if (w.replace(/[^A-Z&]/g, "").length <= 4 && !/[AEIOUY]{2}/.test(w) || /^(BNP|UBS|HSBC|AXA|DNCA|ING|UBP|CIC|BHF|ODDO|CPR|AXA|BPCE|LFDE|AM|CA|SG|JP)$/.test(w)) return w;
+    return l[0].toUpperCase() + l.slice(1);
+  }).join("").replace(/^./, c => c.toUpperCase());
+  const LEGAL = /\b(s\.?\s?a\.?\s?s\.?|s\.?\s?[àa]\.?\s?r\.?\s?l\.?|s\.?\s?a\.?|sa|sas|sarl|sca|scs|se|ag|gmbh|ltd|limited|llp|plc|inc|llc|bv|nv|spa|sicav)\b\.?/gi;
+  const BRAND = { "jpmorgan": "J.P. Morgan", "alliancebernstein": "AllianceBernstein", "blackrock": "BlackRock", "financiere de l'echiquier": "La Financière de l'Echiquier",
+    "societe generale": "Société Générale", "lazard freres": "Lazard Frères", "credit mutuel": "Crédit Mutuel", "h2o am": "H2O", "fil": "Fidelity International" };
+  function firmLabel(f) {
+    let raw = String(f.firm || ""), section = SECTION[f.type] || "";
+    const par = (raw.match(/\(([^)]*)\)/) || [])[1] || "";
+    if (/equit|research/i.test(par)) section = "Equity Research";
+    let b = raw.replace(/\(.*?\)/g, " ").split(/\s[–—]\s|\s-\s/)[0].replace(/,.*?\b(branch|zweigniederlassung|succursale|limited|ltd|st-h|saint-h|en abr|inc)\b.*$/i, " ").replace(/-\s*(luxembourg|lux|france|europe|suisse)\b/gi, " ")
+      .replace(/\b(succursale|zweigniederlassung|branch|filiale)\b.*$/i, " ")
+      .replace(LEGAL, " ")
+      .replace(/\b(luxembourg|lux|france|europe|suisse|switzerland|schweiz|international|paris|gen[eè]ve|geneva|london)\b/gi, " ")
+      .replace(/\b(funds? management( company)?|investment funds|fund solutions|funds)\b/gi, " ")
+      .replace(/\s+/g, " ").trim();
+    if (section === "Asset Management") b = b.replace(/(?<!\bde)\s+(global asset management|asset management|investment managers?|investment management|global investors|investment solutions|gestion)$/i, "").trim();
+    if (section === "Equity Research") b = b.replace(/\s+(equities|research|securities)$/i, "").trim();
+    b = b.replace(/[\s,.&-]+$/, "").replace(/^[\s,.-]+/, "");
+    let brand = titleCase(b || raw).replace(/\bL'(?=[A-Z])/g, "l'");
+    brand = BRAND[brand.toLowerCase()] || brand;
+    const city = cityOf(f);
+    return { brand, section, city, key: norm(brand) + "|" + section + "|" + city, label: [brand, section, city].filter(Boolean).join(" · ") };
+  }
+
   /* Rough role priority from a headline (same ladder as MyOffers: P1 best … P8 risk) */
   function levelOf(h) {
     h = String(h || "").toLowerCase();
@@ -118,6 +164,17 @@ const NetEngine = (() => {
     const mac = ((inbox || {}).events || []).filter(e => !(e.digest && archUntil && e.at <= archUntil)).map(e => ({ ...e, source: e.source || "mac" }));
     const arch = Object.entries(others || {}).flatMap(([pid, o]) => people.has(pid) ? (o.msgs || []).map(m => ({ id: m.id, person: pid, type: m.type, at: m.at, channel: "linkedin", text: m.text, source: "linkedin" })) : []);
     [...(base.events || []), ...arch, ...mac, ...(ov.events || [])].forEach(e => { if (!seen.has(e.id) && !hidden.has(e.id)) { seen.add(e.id); events.push(e); } });
+    // A message the old Excel says was sent (no text), in a period the LinkedIn archive covers, with no real message
+    // within 3 days: it was never sent (the archive has every message). Without this, MyApp prepares a follow-up to
+    // someone who never got a first message.
+    if (archUntil) {
+      const real = events.filter(e => e.type === "message_sent" && e.text && e.source !== "excel");
+      for (let i = events.length - 1; i >= 0; i--) {
+        const e = events[i];
+        if (e.type !== "message_sent" || e.source !== "excel" || e.text || day(e.at) > day(archUntil)) continue;
+        if (!real.some(r => r.person === e.person && Math.abs(diff(day(r.at), day(e.at))) <= 3)) events.splice(i, 1);
+      }
+    }
     // "X accepted your invitation" e-mails that the Mac could not match (first name only): match them to the one
     // person with that first name whose request was pending at that time. Ambiguous names stay unmatched.
     ((inbox || {}).unmatched || []).filter(u => u.channel === "linkedin-accept" && u.who).forEach(u => {
@@ -276,10 +333,28 @@ const NetEngine = (() => {
   /* -------------------------------------------------------------- everything */
   /* Build, then apply on their own what the messages say (phone, e-mail, call time, people suggested): computed again on every
      build, never stored. Thomas undoes one with "Undo", which puts its id in ov.sugg_done. */
-  function build(base, ov, offersExp, today, inbox, threads, others) {
-    const m1 = buildOnce(base, ov, offersExp, today, inbox, threads, others);
+  /* Who referred whom: the people named in your call recaps (advice.referrals, written by the scheduled run) and your own
+     messages ("Mathis Le Piver m'a conseillé de te contacter"). Never stored: computed on every build. */
+  function referrals(m1, advice) {
+    const out = [], byName = new Map(m1.P.filter(p => !p.passive).map(p => [nameKey(p.name), p]));
+    ((advice || {}).referrals || []).forEach(r => {
+      const ref = m1.P.find(p => p.id === r.referrer);
+      if (!r.name || !ref) return;
+      out.push({ name: r.name, firm: r.firm || "", title: r.title || "", by: ref, at: r.at || "", why: r.why || "", recap: r.recap_id || "", known: byName.get(nameKey(r.name)) });
+    });
+    const RX = /([A-ZÀ-Ý][\p{L}'’-]+(?:\s+(?:de |du |le |la )?[A-ZÀ-Ý][\p{L}'’-]+){1,3})\s+(?:m'a|m’a|m'avait|m’avait)\s+(?:conseillé|recommandé|suggéré|parlé)|(?:de la part de|sur les conseils de|sur le conseil de|recommandé par)\s+([A-ZÀ-Ý][\p{L}'’-]+(?:\s+(?:de |du |le |la )?[A-ZÀ-Ý][\p{L}'’-]+){1,3})|([A-Z][\p{L}'’-]+(?:\s+[A-Z][\p{L}'’-]+){1,3})\s+(?:suggested|recommended|advised)/u;
+    m1.P.forEach(p => p.evs.filter(e => e.type === "message_sent" && e.text).forEach(e => {
+      const m = String(e.text).match(RX); if (!m) return;
+      const who = byName.get(nameKey(m[1] || m[2] || m[3]));
+      if (who && who.id !== p.id && !out.some(x => x.known && x.known.id === p.id)) out.push({ name: p.name, firm: p.firm, by: who, at: e.at, why: "You cited them in your message", known: p });
+    }));
+    return out;
+  }
+  function build(base, ov, offersExp, today, inbox, threads, others, advice) {
+    const m1 = buildOnce(base, ov, offersExp, today, inbox, threads, others, advice);
     const auto = suggestions(m1, today, ov.sugg_done || {});
-    if (!auto.length) { m1.auto = []; return m1; }
+    const refs = referrals(m1, advice);
+    if (!auto.length && !refs.length) { m1.auto = []; return m1; }
     const people = { ...(ov.people || {}) }, added = { ...(ov.people_new || {}) }, evs = [...(ov.events || [])];
     const patch = (id, f) => { if (added[id]) added[id] = { ...added[id], ...f(added[id]) }; else { const cur = m1.P.find(p => p.id === id) || {}; people[id] = { ...(people[id] || {}), ...f({ ...cur, ...(people[id] || {}) }) }; } };
     auto.forEach(x => {
@@ -295,11 +370,19 @@ const NetEngine = (() => {
           added[id] = { id, name: x.value, title: "", firm: src.firm || "", lang: src.lang || "FR", seniority: "", origin: "app", introduced_by: x.name, introduced_at: x.at, linkedin: "", notes: [note + " Firme à confirmer."], auto: true }; }
       }
     });
-    const m2 = buildOnce(base, { ...ov, people, people_new: added, events: evs }, offersExp, today, inbox, threads, others);
+    refs.forEach(r => {
+      const call = r.by.evs.filter(e => e.type === "call_done" || e.kind === "recap").map(e => day(e.at)).sort().pop();
+      const info = { introduced_by: r.by.name, introduced_by_id: r.by.id, introduced_firm: r.by.firm || "", introduced_at: r.at || call || "", introduced_why: r.why || "", introduced_call: call || "" };
+      if (r.known) { if (!r.known.introduced_by || r.known.introduced_by === r.by.name) patch(r.known.id, () => info); return; }
+      const id = "p-" + nameKey(r.name).replace(/\s+/g, "-");
+      if (!added[id] && !m1.P.some(p => p.id === id)) added[id] = { id, name: r.name, title: r.title, firm: r.firm || r.by.firm || "", lang: r.by.lang || "FR", seniority: "", origin: "app", linkedin: "", notes: [], auto: true, ...info };
+      else patch(id, c => c.introduced_by ? {} : info);
+    });
+    const m2 = buildOnce(base, { ...ov, people, people_new: added, events: evs }, offersExp, today, inbox, threads, others, advice);
     m2.auto = auto;
     return m2;
   }
-  function buildOnce(base, ov, offersExp, today, inbox, threads, others) {
+  function buildOnce(base, ov, offersExp, today, inbox, threads, others, advice) {
     const S = { ...DEFAULTS, ...(ov.settings || {}) };
     const { people, events, byPerson } = merge(base, ov, inbox, threads, others);
     const P = [];
@@ -332,22 +415,38 @@ const NetEngine = (() => {
     // Firms to contact today
     const tracked = P.filter(p => !p.passive);
     const peopleAt = firm => tracked.filter(p => p.firm && firmMatch(p.firm, firm));
-    const firms = (base.firms || []).filter(f => f.status !== "Skipped").map(f => {
-      const at = peopleAt(f.firm).filter(p => p.st.stage !== "closed");
+    // one firm per brand · section · city (registrations of the same firm are merged; the best-ranked one leads)
+    const groups = new Map();
+    (base.firms || []).filter(f => f.status !== "Skipped").forEach(f => {
+      const L = firmLabel(f), g = groups.get(L.key);
+      if (!g) groups.set(L.key, { ...f, ...L, ids: [f.firm_id || f.firm], aliases: [f.firm] });
+      else { g.ids.push(f.firm_id || f.firm); g.aliases.push(f.firm); if ((f.rank || 9999) < (g.rank || 9999)) Object.assign(g, { rank: f.rank, firm_id: f.firm_id, tier: f.tier }); if (f.notes) g.notes = [g.notes, f.notes].filter(Boolean).join(" | "); if (f.status !== "To research") g.status = f.status; }
+    });
+    const leads = ((advice || {}).firm_leads || []);
+    const firms = [...groups.values()].map(f => {
+      const match = x => f.aliases.some(a => firmMatch(x, a)) || norm(x) === norm(f.brand);
+      const at = tracked.filter(p => p.firm && match(p.firm)).filter(p => p.st.stage !== "closed");
       const active = at.filter(p => !["withdraw", "withdrawn", "third"].includes(p.st.stage));
-      const of = offerFor(f.firm);
+      const KNOWN = ["Paris", "Geneva", "Luxembourg", "Lausanne", "London", "Brussels", "Zurich"], oc = o => cityOf({ city: o.location || "" });
+      const of = offers.filter(o => o.active !== false && match(o.company) && !(KNOWN.includes(oc(o)) && KNOWN.includes(f.city) && oc(o) !== f.city));
       const toApply = of.filter(o => o.status === "apply" && (o.level || 6) <= 4);
       const applied = of.filter(o => o.status === "applied" && o.status_at && diff(o.status_at, today) <= 14);
+      const lead = leads.find(l => match(l.firm) || norm(l.firm) === norm(f.brand));
       let boost = 0, why = "";
-      if (/recommand|recommended|referr/i.test(f.notes || "")) { boost = 3; why = (f.notes.match(/Recommand[ée]+ par [^|(]+/i) || ["Recommended in a call"])[0].trim(); }
+      if (lead) { boost = 3; const by = P.find(p => p.id === lead.referrer); why = `Recommended by ${by ? by.name : "a contact"}${lead.why ? ": " + lead.why.replace(/^[^:]*:\s*/, "") : ""}`; }
+      else if (/recommand|recommended|referr/i.test(f.notes || "")) { boost = 3; why = (f.notes.match(/Recommand[ée]+ par [^|(]+/i) || ["Recommended in a call"])[0].trim(); }
       else if (toApply.length) { boost = 2; why = `Open offer: ${toApply[0].title.split(/ (?:Kepler|·)/)[0].slice(0, 60)} (network before applying)`; }
       else if (applied.length) { boost = 1; why = `Applied ${applied[0].status_at}`; }
-      return { ...f, at, active, boost, why, covered: active.length >= S.perFirm, newWave: at.length > 0 && active.length === 0 };
+      return { ...f, firm: f.label, at, active, boost, why, covered: active.length >= S.perFirm, newWave: at.length > 0 && active.length === 0 };
     });
-    // "Request sent ✓": the firm waits 14 days for acceptances (the people show up when you open Sent invitations), then comes back as a new wave
-    const fdone = ov.firm_done || {}, waitingFirm = f => { const d0 = fdone[f.firm_id || f.firm]; return d0 && diff(d0, today) < 14; };
+    // "Request sent ✓" (stored on any registration id): the firm waits 14 days for acceptances, then comes back as a new wave
+    const fdone = ov.firm_done || {}, sentOn = f => f.ids.map(id => fdone[id]).filter(Boolean).sort().pop(), waitingFirm = f => { const d0 = sentOn(f); return d0 && diff(d0, today) < 14; };
     const firmsToday = firms.filter(f => !f.covered && !waitingFirm(f) && (f.status === "To research" || f.newWave || f.boost))
       .sort((a, b) => b.boost - a.boost || (a.newWave - b.newWave) || (a.rank || 9999) - (b.rank || 9999));
+    // A fixed list per day: as many firms as your daily requests allow (2 people per firm). A firm you mark "Request sent ✓"
+    // uses a slot; no other firm takes its place. Quota reached = empty list until tomorrow.
+    const firmsPerDay = Math.ceil(S.requestsDayMax / S.perFirm), doneToday = firms.filter(f => sentOn(f) === today).length;
+    const firmSlots = Math.max(0, Math.min(firmsPerDay - doneToday, reqLeft > 0 ? firmsPerDay : 0));
 
     // Old connections to message today (by role priority)
     const known = new Set(P.filter(p => !p.passive).map(p => nameKey(p.name)));
@@ -375,7 +474,7 @@ const NetEngine = (() => {
       callLog: by(p => p.st.stage === "call_log"),
       reschedule: by(p => p.st.stage === "reschedule" && due(p.st)),
       copies: by(p => p.st.s.copied),
-      interviews: interviews.filter(x => !x.at || day(x.at) >= today),
+      interviews: interviews.filter(x => (!x.at || day(x.at) >= today) && !(ov.iv_removed || {})[x.offer.offer_id]),
       calls: by(p => p.st.stage === "call" && p.st.due && diff(today, p.st.due) <= 1 && p.st.due >= today),
       thanks: by(p => p.st.stage === "thanks" && due(p.st) && !p.st.paused),
       first: by(p => p.st.stage === "first" && due(p.st) && !p.st.paused),
@@ -385,8 +484,8 @@ const NetEngine = (() => {
       network: [],
       referred: by(p => p.st.stage === "to_contact" && p.introduced_by && !p.st.paused),
       cooling: by(p => p.st.stage === "withdrawn" && p.introduced_by && p.st.due > today, (a, b) => a.st.due.localeCompare(b.st.due)),
-      firms: firmsToday.slice(0, Math.max(3, Math.ceil(reqLeft / 2))),
-      firmsWaiting: firms.filter(waitingFirm).map(f => ({ ...f, sentOn: fdone[f.firm_id || f.firm] })),
+      firms: firmsToday.slice(0, firmSlots), firmsPerDay, firmsDoneToday: doneToday,
+      firmsWaiting: firms.filter(waitingFirm).map(f => ({ ...f, sentOn: sentOn(f) })),
       withdraw: by(p => p.st.stage === "withdraw").slice(0, 10),
       nudges: by(p => p.st.stage === "talking" && due(p.st) && !p.st.paused && p.st.info.startsWith("You wrote last")),
     };
@@ -802,6 +901,6 @@ const NetEngine = (() => {
 
   const DRAFT_KIND = { reply: "reply", talking: "reply", first: "first", dormant: "first", followup: "followup", thanks: "thanks", keep_warm: "keep_warm", reschedule: "keep_warm" };
   const draftKey = p => p.st.basis && DRAFT_KIND[p.st.stage] ? `${p.id}:${DRAFT_KIND[p.st.stage]}:${p.st.basis}` : null;
-  return { pastCalls, tzShift, DRAFT_KIND, draftKey, build, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
+  return { pastCalls, tzShift, DRAFT_KIND, draftKey, build, firmLabel, cityOf, funnel, templates, fill, form, unresolved, ics, vcard, levelOf, firmMatch, norm, nameKey,
            addDays, diff, day, isoDay, DEFAULTS, PERSONAL, parseSent, syncSent, syncConnections, parseThread, suggestions, proposals, findWhen, pkey, cleanProfile, parseProfile, guessSeniority, careerYears, hooksFor, isDates, contractOf };
 })();

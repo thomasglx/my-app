@@ -9,7 +9,7 @@ const today = process.argv[3] || new Date().toLocaleDateString("sv-SE", { timeZo
 eval(fs.readFileSync(path.join(__dirname, "../js/net-engine.js"), "utf8") + ";global.NetEngine = NetEngine;");
 const rd = (f, d = {}) => { try { return JSON.parse(fs.readFileSync(path.join(repo, f), "utf8")); } catch { return d; } };
 const base = rd("export/networking.json"), ov = rd("state/networking_overrides.json"), offers = rd("export/offers.json");
-const m = NetEngine.build(base, ov, offers, today, rd("state/networking_inbox_mac.json", null), rd("state/networking_threads.json"));
+const m = NetEngine.build(base, ov, offers, today, rd("state/networking_inbox_mac.json", null), rd("state/networking_threads.json"), null, rd("state/networking_advice.json", null));
 const calls = m.P.filter(p => p.st.stage === "call" && p.st.s.callBooked && /T\d\d:\d\d/.test(p.st.s.callBooked.call_at || ""))
   .map(p => ({ id: "call-" + p.id, name: p.name, firm: p.firm || "", at: p.st.s.callBooked.call_at, format: p.st.s.callBooked.format || "" }))
   .concat(NetEngine.proposals(m, today, (rd("state/networking_overrides.json").proposals_done) || {}).map(x => ({ id: "call-" + x.p.id, pid: x.p.id, name: x.p.name, firm: x.p.firm || "", at: x.at, tentative: true })));
