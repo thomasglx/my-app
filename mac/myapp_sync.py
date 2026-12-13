@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 67
+VERSION = 68
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2487,6 +2487,10 @@ def process_calendar(state):
         for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)
         purge = [mid - 125 * 86400, mid] if not purge else [min(purge[0], mid - 125 * 86400), purge[1]]
         state["cal_hist_v1"] = True
+    if not state.get("cal_purge_v2"):          # once (v67): the earlier clean-up failed, so old MyApp copies may be doubled: clear and rebuild
+        mid = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        cmap.clear(); purge = [mid - 125 * 86400, time.time() + 60 * 86400]
+        state["cal_purge_v2"] = True
     # the past is history: never deleted (what you had last week stays); only future events follow MyApp's changes
     dele = [(k, v) for k, v in cmap.items() if v.get("date", "") >= today and (k not in want or want[k]["sig"] != v["sig"])]
     make = [e for k, e in want.items() if k not in cmap or cmap[k]["sig"] != e["sig"]]
@@ -2551,7 +2555,7 @@ function run(argv) {
     if (store.saveCalendarCommitError(c, true, null)) { cals[x.title] = c; out.made.push(x.title); }
   }); });
   if (ops.purge) safe("purge", () => {
-    const pr = store.predicateForEventsWithStartDateEndDateCalendars($.NSDate.dateWithTimeIntervalSince1970(ops.purge[0]), $.NSDate.dateWithTimeIntervalSince1970(ops.purge[1]), null);
+    const pr = store.predicateForEventsWithStartDateEndDateCalendars($.NSDate.dateWithTimeIntervalSince1970(ops.purge[0]), $.NSDate.dateWithTimeIntervalSince1970(ops.purge[1]), store.calendarsForEntityType(0));
     const ex = store.eventsMatchingPredicate(pr);
     for (let i = 0; i < ex.count; i++) safe("purge item", () => { const o = ex.objectAtIndex(i);
       if (txt(o.notes).indexOf("[MyApp]") >= 0 && store.removeEventSpanCommitError(o, 0, false, null)) out.deleted++; });
