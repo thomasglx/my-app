@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 66
+VERSION = 67
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2514,7 +2514,7 @@ def process_calendar(state):
         if u: cmap[e["id"]] = {"uid": u, "cal": e["cal"], "sig": e["sig"], "date": e["date"]}
     opsn = len(ops["delete"]) + len(got)
     state["cal_sig"] = sig_all
-    state["cal_status"] = f"ok ({len(want)} events, {opsn} changes {datetime.now().strftime('%H:%M')})" + (f", missing calendars: {', '.join(res['missing'])}" if res.get("missing") else "")
+    state["cal_status"] = f"ok ({len(want)} events, {opsn} changes {datetime.now().strftime('%H:%M')})" + (f", missing calendars: {', '.join(res['missing'])}" if res.get("missing") else "") + (f", {len(res['errors'])} errors: {res['errors'][0]}" if res.get("errors") else "")
     save_state(state)
     return state["cal_status"]
 
@@ -2536,39 +2536,42 @@ function run(argv) {
   }
   if (st === 4) return JSON.stringify({error: "Calendars access is 'Add events only': System Settings > Privacy & Security > Calendars > set it to Full Access"});
   if (st !== 3) return JSON.stringify({error: "no access to Calendars (status " + st + "): System Settings > Privacy & Security > Calendars > allow it for osascript / Terminal"});
-  const cals = {}; const all = store.calendarsForEntityType(0);
-  for (let i = 0; i < all.count; i++) { const c = all.objectAtIndex(i); cals[c.title.js] = c; }
-  const out = {created: {}, missing: [], deleted: 0, made: []};
-  (ops.ensure || []).forEach(function (x) {   // a calendar MyApp needs (e.g. "Get a job"): created once, in the same account as "near"
+  const out = {created: {}, missing: [], deleted: 0, made: [], errors: []};
+  // every step is guarded: one bad event (or calendar) never stops the others, and the exact error is reported
+  const safe = (what, f) => { try { return f(); } catch (e) { if (out.errors.length < 8) out.errors.push(what + ": " + String(e).slice(0, 160)); } };
+  const txt = o => { try { return (!o || o.isNil()) ? "" : ObjC.unwrap(o) || ""; } catch (e) { return ""; } };
+  const cals = {};
+  safe("calendars", () => { const all = store.calendarsForEntityType(0);
+    for (let i = 0; i < all.count; i++) { const c = all.objectAtIndex(i); cals[txt(c.title)] = c; } });
+  (ops.ensure || []).forEach(function (x) { safe("new calendar " + x.title, () => {
     if (cals[x.title]) return;
     const near = cals[x.near] || store.defaultCalendarForNewEvents;
     const c = $.EKCalendar.calendarForEntityTypeEventStore(0, store);
     c.title = x.title; c.source = near.source; c.color = $.NSColor.colorWithSRGBRedGreenBlueAlpha(x.rgb[0], x.rgb[1], x.rgb[2], 1);
     if (store.saveCalendarCommitError(c, true, null)) { cals[x.title] = c; out.made.push(x.title); }
-  });
-  if (ops.purge) {   // remove every event MyApp made in this window (tag [MyApp] in the notes), in all calendars
+  }); });
+  if (ops.purge) safe("purge", () => {
     const pr = store.predicateForEventsWithStartDateEndDateCalendars($.NSDate.dateWithTimeIntervalSince1970(ops.purge[0]), $.NSDate.dateWithTimeIntervalSince1970(ops.purge[1]), null);
     const ex = store.eventsMatchingPredicate(pr);
-    for (let i = 0; i < ex.count; i++) { const o = ex.objectAtIndex(i); const n = o.notes.isNil() ? "" : o.notes.js;
-      if (n.indexOf("[MyApp]") >= 0 && store.removeEventSpanCommitError(o, 0, false, null)) out.deleted++; }
-  }
-  (ops.delete || []).forEach(function (u) { const e = store.eventWithIdentifier(u); if (e && !e.isNil()) { if (store.removeEventSpanCommitError(e, 0, false, null)) out.deleted++; } });
-  (ops.create || []).forEach(function (x) {
+    for (let i = 0; i < ex.count; i++) safe("purge item", () => { const o = ex.objectAtIndex(i);
+      if (txt(o.notes).indexOf("[MyApp]") >= 0 && store.removeEventSpanCommitError(o, 0, false, null)) out.deleted++; });
+  });
+  (ops.delete || []).forEach(function (u) { safe("delete", () => { const e = store.eventWithIdentifier(u); if (e && !e.isNil()) { if (store.removeEventSpanCommitError(e, 0, false, null)) out.deleted++; } }); });
+  (ops.create || []).forEach(function (x) { safe("create " + x.title, () => {
     const cal = cals[x.cal]; if (!cal) { if (out.missing.indexOf(x.cal) < 0) out.missing.push(x.cal); return; }
     const d0 = $.NSDate.dateWithTimeIntervalSince1970(x.t0), d1 = $.NSDate.dateWithTimeIntervalSince1970(x.t1);
     if (x.dupcheck) {   // your own SKEMA lessons calendar may already have it
-      const pred = store.predicateForEventsWithStartDateEndDateCalendars(d0, d1, $([cal]));
-      const ex = store.eventsMatchingPredicate(pred); let dup = false;
-      for (let i = 0; i < ex.count; i++) { const o = ex.objectAtIndex(i); const n = o.notes.isNil() ? "" : o.notes.js;
-        if (Math.abs(o.startDate.timeIntervalSince1970 - x.t0) < 60 && n.indexOf("[MyApp]") < 0) dup = true; }
+      const ex = store.eventsMatchingPredicate(store.predicateForEventsWithStartDateEndDateCalendars(d0, d1, $([cal]))); let dup = false;
+      for (let i = 0; i < ex.count; i++) { const o = ex.objectAtIndex(i);
+        if (Math.abs(Number(o.startDate.timeIntervalSince1970) - x.t0) < 60 && txt(o.notes).indexOf("[MyApp]") < 0) dup = true; }
       if (dup) { out.created[x.id] = "skip"; return; }
     }
     const ev = $.EKEvent.eventWithEventStore(store);
-    ev.title = x.title; ev.notes = x.notes; ev.startDate = d0; ev.endDate = d1; ev.allDay = x.allday; ev.calendar = cal;
+    ev.title = x.title; ev.notes = x.notes; ev.startDate = d0; ev.endDate = d1; ev.allDay = !!x.allday; ev.calendar = cal;
     (x.alarms || []).forEach(function (s) { ev.addAlarm($.EKAlarm.alarmWithRelativeOffset(s)); });
-    if (store.saveEventSpanCommitError(ev, 0, false, null)) out.created[x.id] = ev.eventIdentifier.js;
-  });
-  store.commitError(null);
+    if (store.saveEventSpanCommitError(ev, 0, false, null)) out.created[x.id] = txt(ev.eventIdentifier);
+  }); });
+  safe("commit", () => store.commitError(null));
   return JSON.stringify(out);
 }
 """
@@ -2579,7 +2582,7 @@ def eventkit(ops):
     f = os.path.join(DIR, "calendar_sync.js")
     open(f, "w").write(EK_JS)
     r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", f, json.dumps(ops)], capture_output=True, text=True, timeout=240)
-    if r.returncode != 0: return {"error": (r.stderr.strip() or "osascript failed")[:240]}
+    if r.returncode != 0: return {"error": (r.stderr.strip().replace(f, "calendar_sync.js") or "osascript failed")[:400]}
     try: return json.loads(r.stdout.strip() or "{}")
     except Exception: return {"error": "bad answer: " + r.stdout[:200]}
 
@@ -3016,7 +3019,7 @@ def main():
         try: sources["reader"] = process_reader(state)
         except Exception as e: sources["reader"] = "error: " + str(e)[:120]; log("reader failed:", repr(e))
         try: sources["calendar"] = process_calendar(state)
-        except Exception as e: sources["calendar"] = "error: " + str(e)[:120]; log("calendar failed:", repr(e))
+        except Exception as e: sources["calendar"] = "error: " + str(e)[:400]; log("calendar failed:", repr(e))
         try: sources["news_in"] = news_inputs(state)
         except Exception as e: sources["news_in"] = "error: " + str(e)[:120]; log("news inputs failed:", repr(e))
         try: sources["news_pdf"] = fetch_news_pdfs(state)
