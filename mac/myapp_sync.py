@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 79
+VERSION = 80
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1991,6 +1991,19 @@ def course_layout(state, courses):
                         for x in os.listdir(root): os.remove(os.path.join(root, x))
                         os.rmdir(root)
                 except OSError: pass
+        k2d = os.path.join(base, K2_SUB)             # Investment Banking track sections: not his, set aside
+        if os.path.isdir(k2d):
+            for sec in os.listdir(k2d):
+                if K2_SKIP_SECTION.search(sec) and os.path.isdir(os.path.join(k2d, sec)):
+                    dst = os.path.join(SKEMA_ROOT, "_A supprimer (doublons)", c["folder"], "K2 IB (Investment Banking)")
+                    os.makedirs(dst, exist_ok=True)
+                    for f in os.listdir(os.path.join(k2d, sec)):
+                        if not os.path.exists(os.path.join(dst, f)): os.replace(os.path.join(k2d, sec, f), os.path.join(dst, f))
+                    try:
+                        for f in os.listdir(os.path.join(k2d, sec)):
+                            if f.startswith("."): os.remove(os.path.join(k2d, sec, f))
+                        os.rmdir(os.path.join(k2d, sec))
+                    except OSError: pass
     if moved: json.dump(man, open(man_p, "w"))
 YEP_EVERY, K2_EVERY = 30 * 60, 6 * 3600
 # Thomas is in the Asset Management track: sections of the Investment Banking track are not taken (15/12)
