@@ -5,7 +5,7 @@ const Courses = (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const CFG = "state/courses.json", TT = "state/timetable.json";
-  const st = { cfg: null, tt: null, files: {}, trans: {}, sess: {}, rec: null, cur: null, blobs: {}, open: null };
+  const st = { cfg: null, tt: null, files: {}, trans: {}, sess: {}, rec: null, cur: null, blobs: {}, open: null, addPast: null };
   function toast(m, ok) { const t = $("toast"); t.textContent = m; t.className = "toast " + (ok ? "ok" : "bad"); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500); }
   const today = () => new Date().toLocaleDateString("sv-SE");
   const fmtD = d => new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
@@ -68,12 +68,15 @@ const Courses = (() => {
           : `<div class="empty">No notes yet. Add the Word/PDF made in your notes conversation.</div>`}
       </div>
       ${ask ? resPanel(c, ask) : ""}
-      <div class="cbox"><div class="card-h"><h3>Classes recorded</h3><span class="muted small">${sess.length}</span></div>
+      ${st.addPast ? pastForm(c) : ""}
+      <div class="cbox"><div class="card-h"><h3>Classes</h3><span class="muted small">${sess.length}</span><span class="grow"></span>
+        <button class="btn mini" data-cpast>+ Add a past class</button></div>
         ${sess.length ? sess.map(x => { const tr = trans.find(t => t.name.startsWith(x.id)); return `<div class="row cfile"><span class="cf-ico">🎙</span>
             <span class="cf-n">${esc(fmtD(x.date))} · ${esc(x.start)}${x.minutes ? ` · ${x.minutes} min` : ""}</span>
-            <span class="pill ${tr ? "ok" : ""}">${tr ? "✓ transcript" : "⏳ transcribing on your Mac"}</span>
+            <span class="pill ${tr ? "ok" : ""}">${tr ? "✓ transcript" : x.manual ? "no transcript" : "⏳ transcribing on your Mac"}</span>
             <span class="pill">${(x.files || []).length} resource${(x.files || []).length === 1 ? "" : "s"}</span>
             <span class="pill ${x.status === "done" ? "ok" : ""}">${SLBL[x.status] || x.status}</span><span class="grow"></span>
+            ${!tr && !["done", "building"].includes(x.status) ? `<button class="btn mini" data-ctrans="${esc(x.id)}">Add transcript</button>` : ""}
             ${!["done", "building"].includes(x.status) ? `<button class="btn mini" data-cres="${esc(x.id)}">Add resources</button>` : ""}
             ${tr ? `<button class="btn mini" data-ccopy="${esc(tr.path)}">Copy text</button><button class="btn mini" data-ctxt="${esc(tr.path)}">.txt</button>` : ""}</div>`; }).join("")
           : `<div class="empty">No class recorded yet. Press ● Record this class at the start of the class.</div>`}
@@ -95,7 +98,7 @@ const Courses = (() => {
   // what the notes skill needs besides the recording: the slides, your notes and schemes (photos), anything the teacher stressed
   function resPanel(c, x) {
     return `<div class="cbox res-panel"><div class="card-h"><h3>Add resources · class of ${esc(fmtD(x.date))} · ${esc(x.start)}</h3></div>
-      <div class="hint">Everything the notes must be built from: the slides, your handwritten notes and schemes (photos), any code or exercise. You can add more at any time, until you press Make the notes. The transcript is already saved on your Mac (Documents › SKEMA S3 › Class recordings › ${esc(c.name)}), whatever you choose.</div>
+      <div class="hint">Everything the notes must be built from: the slides, your handwritten notes and schemes (photos), any code or exercise. You can add more at any time, until you press Make the notes.${x.manual ? "" : ` The transcript is saved on your Mac (Documents › SKEMA S3 › Class recordings › ${esc(c.name)}), whatever you choose.`}</div>
       <div class="res-files">${(x.files || []).map(f => `<span class="pchip">${/\.(jpe?g|png|heic)$/i.test(f) ? "🖼" : "📄"} ${esc(f.split("/").pop())}</span>`).join("") || `<span class="muted small">No file yet</span>`}</div>
       <div class="comp-btns"><label class="btn mini">+ Slides / files<input type="file" data-resup="${esc(x.id)}" multiple accept=".pdf,.pptx,.ppt,.docx,.xlsx,.py,.ipynb,.md,.txt" hidden></label>
         <label class="btn mini">+ Photos of my notes / schemes<input type="file" data-resup="${esc(x.id)}" multiple accept="image/*" hidden></label></div>
@@ -115,6 +118,33 @@ const Courses = (() => {
       catch (e) { toast(`Couldn't upload ${f.name}: ${e.message}`, false); }
     }
     await saveSess(c, sid, { files: [...new Set(got)] }); toast("Saved ✓", true); render();
+  }
+
+
+  // a class that already happened (or one recorded elsewhere): its date, its transcript (pasted or a file), then its resources
+  function pastForm(c) {
+    const x = st.addPast && st.addPast !== true ? (st.sess[c.id] || []).find(s => s.id === st.addPast) : null;
+    return `<form class="cbox res-panel" id="past-form"><div class="card-h"><h3>${x ? `Transcript · class of ${esc(fmtD(x.date))}` : "Add a past class"}</h3></div>
+      ${x ? "" : `<div class="addp-row"><label class="small">Date <input type="date" name="date" value="${today()}" required></label>
+        <label class="small">Start <input type="time" name="start" value="09:00" required></label>
+        <label class="small">Length (min) <input type="number" name="min" min="0" max="300" placeholder="optional"></label></div>`}
+      <div class="hint">Paste the transcript (MacWhisper, Voice Memos, Teams…) or attach it as a .txt file. Leave it empty if you only have the slides and your notes: you add those just after.</div>
+      <textarea name="text" rows="6" placeholder="Paste the transcript here"></textarea>
+      <div class="comp-btns"><label class="btn mini">Attach a .txt<input type="file" id="past-txt" accept=".txt,.md,.srt,.vtt" hidden></label><span class="muted small" id="past-txt-n"></span>
+        <span class="grow"></span><button type="button" class="btn mini ghost" data-cpastx>Cancel</button><button class="btn mini primary">${x ? "Save the transcript" : "Next: add resources"}</button></div></form>`;
+  }
+  async function savePast(f) {
+    const c = st.cur, x = st.addPast && st.addPast !== true ? (st.sess[c.id] || []).find(s => s.id === st.addPast) : null;
+    const fd = new FormData(f); let text = String(fd.get("text") || "").trim();
+    const file = $("past-txt").files[0]; if (!text && file) text = (await file.text()).trim();
+    const date = x ? x.date : fd.get("date"), start = x ? x.start : fd.get("start"), sid = x ? x.id : `${date}T${String(start).replace(":", "h")}`;
+    if (!x) await saveSess(c, sid, { date, start, minutes: fd.get("min") ? +fd.get("min") : null, status: "needs_resources", files: [], manual: true, at: new Date().toISOString() });
+    if (text && !preview()) {
+      const doc = { course: c.id, course_name: c.name, start: `${date}T${start}:00`, duration_min: fd.get("min") ? +fd.get("min") : null, language: "", text, source: "pasted", at: new Date().toISOString() };
+      const b = new TextEncoder().encode(JSON.stringify(doc, null, 1));
+      await GH.putFile(`state/courses/${c.id}/transcripts/${sid}_manual.json`, b.buffer, `MyCourses: ${c.name} transcript ${sid}`);
+    }
+    st.addPast = null; st.open = sid; toast(text ? "Transcript saved ✓ Now add the resources." : "Class added ✓ Now add the resources.", true); await show(c.id);
   }
 
   // ---- recording (same as calls: Safari records, the file goes to Downloads, your Mac picks it up)
@@ -183,7 +213,7 @@ const Courses = (() => {
 
   document.addEventListener("click", async e => {
     if (!e.target.closest("#courses")) return;
-    const t = e.target.closest("[data-course]"); if (t) { st.cur = st.cfg.courses.find(c => c.id === t.dataset.course); history.replaceState(null, "", "#courses/" + st.cur.id); return render(); }
+    const t = e.target.closest("[data-course]"); if (t) { st.cur = st.cfg.courses.find(c => c.id === t.dataset.course); history.replaceState(null, "", "#courses/" + st.cur.id); st.addPast = null; st.open = null; return render(); }
     const r = e.target.closest("[data-crec]"); if (r) return st.rec ? stopRec(false) : startRec(r.dataset.crec);
     if (e.target.closest("[data-crecx]")) return stopRec(true);
     const v = e.target.closest("[data-cview]"); if (v) return openPdf(v.dataset.cview);
@@ -193,6 +223,9 @@ const Courses = (() => {
       await GH.removeFile(x.dataset.cdel, "MyCourses: remove " + x.dataset.cdel.split("/").pop()).catch(() => toast("Couldn't remove", false));
       return show(st.cur.id);
     }
+    if (e.target.closest("[data-cpast]")) { st.addPast = true; render(); return document.getElementById("past-form")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    if (e.target.closest("[data-cpastx]")) { st.addPast = null; return render(); }
+    const ct = e.target.closest("[data-ctrans]"); if (ct) { st.addPast = ct.dataset.ctrans; render(); return document.getElementById("past-form")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
     const rs = e.target.closest("[data-cres]"); if (rs) { st.open = rs.dataset.cres; render(); return document.querySelector(".res-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
     const rl = e.target.closest("[data-reslater]"); if (rl) { st.open = "__none__"; const c = st.cur; const x = (st.sess[c.id] || []).find(s => s.id === rl.dataset.reslater);
       if (x && x.status === "needs_resources") { x.status = "later"; } return render(); }
@@ -207,7 +240,9 @@ const Courses = (() => {
     const tx = e.target.closest("[data-ctxt]"); if (tx) { const j = await transcript(tx.dataset.ctxt);
       return download(null, `${(j.course_name || st.cur.name).replace(/\s+/g, "_")}_${(j.start || "").slice(0, 10)}.txt`, new Blob([j.text || ""], { type: "text/plain" })); }
   });
+  document.addEventListener("submit", e => { if (e.target.id === "past-form") { e.preventDefault(); savePast(e.target).catch(err => toast("Couldn't save: " + err.message, false)); } });
   document.addEventListener("change", e => {
+    if (e.target.id === "past-txt") { const n = $("past-txt-n"); if (n) n.textContent = e.target.files[0] ? e.target.files[0].name : ""; }
     if (e.target.id === "c-files") upload([...e.target.files]);
     if (e.target.dataset && e.target.dataset.resup) resUpload(e.target.dataset.resup, [...e.target.files]);
   });
