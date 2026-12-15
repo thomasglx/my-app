@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 77
+VERSION = 78
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -878,7 +878,9 @@ def read_class_recordings(state):
         if uid in vm: continue
         wav = os.path.join(DIR, "audio", uid + ".wav"); os.makedirs(os.path.join(DIR, "audio"), exist_ok=True)
         subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", f, wav], check=True, capture_output=True)
-        dest_dir = os.path.join(CLASS_DIR, cname.replace("-", " ")); os.makedirs(dest_dir, exist_ok=True)
+        folder = (state.get("course_folders") or {}).get(cid)
+        dest_dir = os.path.join(SKEMA_ROOT, folder, "4 Recordings") if folder else os.path.join(CLASS_DIR, cname.replace("-", " "))
+        os.makedirs(dest_dir, exist_ok=True)
         dest = os.path.join(dest_dir, os.path.basename(f).replace("MyApp-class__", "Class__")); os.replace(f, dest)
         import wave as _w
         with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
@@ -964,6 +966,7 @@ def transcription_queue(state, vm_status=""):
                    "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
             try:   # the transcript as a file on the Mac, next to the audio, whatever happens with the notes
                 txt = os.path.splitext(st.get("path") or os.path.join(CLASS_DIR, st["name"], "Class__" + key_))[0] + ".txt"
+                if os.sep + "4 Recordings" + os.sep in txt: txt = txt.replace(os.sep + "4 Recordings" + os.sep, os.sep + "3 Transcripts" + os.sep)
                 os.makedirs(os.path.dirname(txt), exist_ok=True)
                 head = f"{st['name']} · class of {st['start'][:10]} {st['start'][11:16]} · {round(st.get('duration', 0) / 60)} min · language: {res.get('language')}\n\n"
                 open(txt, "w", encoding="utf-8").write(head + res.get("text", "") + "\n"); st["txt"] = txt
@@ -1951,14 +1954,47 @@ def skema_probe(state):
 # Both use his own Safari session; if it expired, the bot signs in with the Keychain item myapp-skema (Microsoft
 # Authenticator approvals stay his: the bot sends a notification and waits).
 SKEMA_ROOT = os.path.expanduser("~/Documents/SKEMA S3")
+# every course folder has the same layout (Thomas, 15/12): what K2 gives goes into 2 Slides & resources/K2/<session>
+COURSE_SUBS = ("1 Notes", "2 Slides & resources", "3 Transcripts", "4 Recordings", "5 Exercises & Exams", "6 Flashcards")
+K2_SUB = os.path.join("2 Slides & resources", "K2")
+
+
+def course_layout(state, courses):
+    """Each course in MyApp = a folder on the Mac with the 6 sub-folders and a link to its flashcards. Also moves what the
+       first K2 run put in <course>/K2 into 2 Slides & resources/K2 (the layout came after it)."""
+    state["course_folders"] = {c["id"]: c["folder"] for c in courses if c.get("folder")}
+    man_p = os.path.join(DIR, "k2_manifest.json")
+    try: man = json.load(open(man_p))
+    except Exception: man = {}
+    moved = False
+    for c in courses:
+        if not c.get("folder"): continue
+        base = os.path.join(SKEMA_ROOT, c["folder"])
+        for d in COURSE_SUBS: os.makedirs(os.path.join(base, d), exist_ok=True)
+        wl = os.path.join(base, "6 Flashcards", "Open the flashcards in MyApp.webloc")
+        if not os.path.exists(wl):
+            open(wl, "w").write('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>URL</key><string>'
+                                f'https://thomasglx.github.io/my-app/#courses/{c["id"]}</string></dict></plist>\n')
+        old = os.path.join(base, "K2")
+        if os.path.isdir(old):
+            new = os.path.join(base, K2_SUB)
+            for root, dirs, files in os.walk(old):
+                for f in files:
+                    src = os.path.join(root, f); dst = os.path.join(new, os.path.relpath(src, old))
+                    if os.path.exists(dst): continue
+                    os.makedirs(os.path.dirname(dst), exist_ok=True); os.replace(src, dst); moved = True
+                    for v in man.values():
+                        if v.get("path") == src: v["path"] = dst
+            for root, dirs, files in sorted(os.walk(old), key=lambda x: -len(x[0])):   # now-empty folders
+                try:
+                    if not [x for x in os.listdir(root) if not x.startswith(".")]:
+                        for x in os.listdir(root): os.remove(os.path.join(root, x))
+                        os.rmdir(root)
+                except OSError: pass
+    if moved: json.dump(man, open(man_p, "w"))
 YEP_EVERY, K2_EVERY = 30 * 60, 6 * 3600
 K2_SKIP = re.compile(r"for CFA|CFA - Common|Career Toolkit|Coaching|CHINA|AI IN BUSINESS|AI in Business|BUSINESS NEGOTIATION|CORPORATE FINANCE|"
                      r"GLOBAL ECONOMIC|MANAGING HUMAN|MARKETING STUDIES|ETHICS FOR CFA", re.I)
-
-
-def notify(title, text):
-    subprocess.run(["/usr/bin/osascript", "-e", f"display notification {_as(text)} with title {_as(title)} sound name \"Glass\""],
-                   capture_output=True, timeout=10)
 
 
 def _sk_hide(wid):
@@ -2231,7 +2267,7 @@ def _file_index(folder):
     """size -> paths of every file already in the course folder (yours and the bot's), to never keep the same file twice."""
     idx = {}
     for root, dirs, files in os.walk(os.path.join(SKEMA_ROOT, folder)):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "_Old versions"]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "_Old versions" and not d.startswith("_A supprimer")]
         for f in files:
             if f.startswith("."): continue
             p = os.path.join(root, f)
@@ -2254,11 +2290,11 @@ def _k2_save(folder, sec, name, data, idx):
        K2/_Old versions (nothing is lost)."""
     same = _same_file(idx, data)
     if same: return same, False
-    d = os.path.join(SKEMA_ROOT, folder, "K2", _safe(sec) if sec else "")
+    d = os.path.join(SKEMA_ROOT, folder, K2_SUB, _safe(sec) if sec else "")
     os.makedirs(d, exist_ok=True)
     p = os.path.join(d, _safe(name))
     if os.path.exists(p):
-        old = os.path.join(SKEMA_ROOT, folder, "K2", "_Old versions")
+        old = os.path.join(SKEMA_ROOT, folder, K2_SUB, "_Old versions")
         os.makedirs(old, exist_ok=True)
         base, ext = os.path.splitext(os.path.basename(p))
         os.replace(p, os.path.join(old, f"{base} (until {datetime.now():%Y-%m-%d}){ext}"))
@@ -2277,7 +2313,7 @@ def _k2_dedupe(state, courses):
     removed = 0
     for c in courses:
         if not c.get("folder"): continue
-        k2 = os.path.join(SKEMA_ROOT, c["folder"], "K2") + os.sep
+        k2 = os.path.join(SKEMA_ROOT, c["folder"], K2_SUB) + os.sep
         mine = {v["path"] for v in man.values() if v.get("path", "").startswith(k2)}
         idx = _file_index(c["folder"])
         for p in sorted(mine):
@@ -2300,8 +2336,7 @@ def k2_sync(state):
     state["k2_at"] = time.time(); state.pop("k2_now", None)
     cfg, _ = gh_doc("state/courses.json")
     courses = (cfg or {}).get("courses") or []
-    for c in courses:                                   # a course in MyApp = a folder on the Mac
-        if c.get("folder"): os.makedirs(os.path.join(SKEMA_ROOT, c["folder"]), exist_ok=True)
+    course_layout(state, courses)                       # a course in MyApp = a folder on the Mac, same layout everywhere
     man_p = os.path.join(DIR, "k2_manifest.json")
     try: man = json.load(open(man_p))
     except Exception: man = {}
@@ -2349,7 +2384,7 @@ def k2_sync(state):
         for sec in dict.fromkeys(s for s, _, _ in ls):
             lines += [f"## {sec or 'General'}"] + [f"- [{n}]({u})" for s, n, u in ls if s == sec] + [""]
         try:
-            p = os.path.join(SKEMA_ROOT, folder, "K2"); os.makedirs(p, exist_ok=True)
+            p = os.path.join(SKEMA_ROOT, folder, K2_SUB); os.makedirs(p, exist_ok=True)
             open(os.path.join(p, "Links.md"), "w").write("\n".join(lines))
         except OSError: pass
     _k2_deadlines(deadlines, courses)
@@ -2388,6 +2423,11 @@ def _k2_deadlines(deadlines, courses):
 
 def skema_sync(state):
     out = []
+    if state.get("layout_v") != 1 or time.time() - state.get("layout_at", 0) > 3600:
+        try:
+            cfg, _ = gh_doc("state/courses.json")
+            course_layout(state, (cfg or {}).get("courses") or []); state["layout_v"] = 1; state["layout_at"] = time.time()
+        except Exception as e: log("course layout failed:", repr(e)[:200])
     for name, fn in (("YEP", yep_sync), ("K2", k2_sync)):
         try: out.append(f"{name} {fn(state)}")
         except Exception as e:
