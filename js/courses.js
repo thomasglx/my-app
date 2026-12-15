@@ -27,7 +27,7 @@ const Courses = (() => {
 
   const COLORS = ["#2F6FEB", "#C2410C", "#0E9F6E", "#9333EA", "#DB2777", "#0891B2", "#CA8A04", "#4F46E5", "#DC2626", "#059669", "#7C3AED", "#EA580C", "#0D9488", "#65A30D", "#BE185D"];
   const colOf = c => c.color || COLORS[Math.max(0, st.cfg.courses.indexOf(c)) % COLORS.length];
-  const active = () => st.cfg.courses.filter(c => c.status !== "to_redo");
+  const active = () => st.cfg.courses;
   const cheatName = c => String(c.notes_file || "").replace(/_Notes$/, "") + "_Cheat_Sheet";
   const fileOf = (c, name, ext) => (st.files[c.id] || []).find(f => f.name === name + "." + ext);
   const RECORD_BEFORE = 120;   // minutes: Record is on from 2 h before a class until its end (Thomas, 15/12)
@@ -52,9 +52,10 @@ const Courses = (() => {
     const box = $("nav-sub-c"); if (!box || !st.cfg) return;
     const sel = st.cur ? st.cur.id : "today";
     const line = c => `<a href="#courses/${esc(c.id)}" class="${sel === c.id ? "active" : ""}"><span class="cdot" style="background:${colOf(c)}"></span>${esc(c.name)}</a>`;
-    const old = st.cfg.courses.filter(c => c.status === "to_redo");
-    box.innerHTML = `<a href="#courses" class="${sel === "today" ? "active" : ""}">Today</a>${active().map(line).join("")}
-      ${old.length ? `<div class="nav-group">Finished · notes to redo</div>${old.map(line).join("")}` : ""}`;
+    const done = st.cfg.courses.filter(c => c.notes_status === "done"), todo = st.cfg.courses.filter(c => c.notes_status !== "done");
+    box.innerHTML = `<a href="#courses" class="${sel === "today" ? "active" : ""}">Today</a>
+      ${done.length ? `<div class="nav-group">Notes done</div>${done.map(line).join("")}` : ""}
+      ${todo.length ? `<div class="nav-group">Notes to make</div>${todo.map(line).join("")}` : ""}`;
   }
 
   function classes(c) {
@@ -78,7 +79,7 @@ const Courses = (() => {
     if (!st.cfg) return;
     if (!st.cur) return renderToday();
     const c = st.cur;
-    const head = `<div class="c-title"><span class="cdot big" style="background:${colOf(c)}"></span><h2>${esc(c.name)}</h2>${c.status === "to_redo" ? `<span class="pill">notes to redo with the new skill</span>` : ""}</div>`;
+    const head = `<div class="c-title"><span class="cdot big" style="background:${colOf(c)}"></span><h2>${esc(c.name)}</h2>${c.notes_status === "done" ? `<span class="pill ok">✓ notes made with your skill</span>` : `<span class="pill">notes to make with your skill</span>`}</div>`;
     if (st.mode === "cards") { $("courses-body").innerHTML = head + `<div class="c-back"><a href="#courses/${esc(c.id)}">← ${esc(c.name)}</a></div><div id="fc-area">${await Flashcards.view(c)}</div>`; return; }
     const T = today(), list = classes(c);
     const next = list.find(x => x.date > T || (x.date === T && mins(x.end) >= nowM()));
