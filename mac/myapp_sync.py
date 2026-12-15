@@ -10,13 +10,13 @@ and writes the matching events to state/networking_inbox_mac.json in the private
 Everything else (friends, other chats) is ignored and never leaves the Mac.
 Secrets live in the macOS Keychain (services "myapp-github" and "myapp-gmail"), never in a file.
 Standard library only. Usage: myapp_sync.py [--dry-run] [--days N]"""
-import base64, email, random, glob, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
+import base64, html as html_mod, email, random, glob, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 75
+VERSION = 76
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1943,6 +1943,398 @@ def skema_probe(state):
     return "error: " + out["error"][:120] if "error" in out else f"ok ({n} K2 courses read)"
 
 
+# ------------------------------------------------------------------ SKEMA bot (asked by Thomas on 15/12)
+# YEP (students.skema.edu) = the timetable, source of truth: every 30 min (7h-23h) the future classes are replaced by what YEP
+# shows now (changed time/room updated, removed class removed), with a notification for each change.
+# K2 (k2.skema.edu, Moodle) = resources and deadlines: every 6 h, every file of his courses is downloaded once into
+# SKEMA S3/<course>/K2/<section>/ (never overwritten, never deleted), links listed, deadlines added to MyToDo.
+# Both use his own Safari session; if it expired, the bot signs in with the Keychain item myapp-skema (Microsoft
+# Authenticator approvals stay his: the bot sends a notification and waits).
+SKEMA_ROOT = os.path.expanduser("~/Documents/SKEMA S3")
+YEP_EVERY, K2_EVERY = 30 * 60, 6 * 3600
+K2_SKIP = re.compile(r"for CFA|CFA - Common|Career Toolkit|Coaching|CHINA|AI IN BUSINESS|AI in Business|BUSINESS NEGOTIATION|CORPORATE FINANCE|"
+                     r"GLOBAL ECONOMIC|MANAGING HUMAN|MARKETING STUDIES|ETHICS FOR CFA", re.I)
+
+
+def notify(title, text):
+    subprocess.run(["/usr/bin/osascript", "-e", f"display notification {_as(text)} with title {_as(title)} sound name \"Glass\""],
+                   capture_output=True, timeout=10)
+
+
+def _sk_hide(wid):
+    subprocess.run(["/usr/bin/osascript", "-e", f'tell application "Safari" to try\nset miniaturized of window id {int(wid)} to true\nend try'],
+                   capture_output=True, timeout=10)
+
+
+def _sk_close(state):
+    if state.get("skema_win"):
+        subprocess.run(["/usr/bin/osascript", "-e", SKEMA_CLOSE, str(state["skema_win"])], capture_output=True, timeout=20)
+        state["skema_win"] = 0
+
+
+SIGNIN_JS = r"""(function(){
+ const v = e => e && e.offsetParent !== null;
+ const q = s => [...document.querySelectorAll(s)].find(v);
+ const h = location.host;
+ if (/microsoftonline|login\.live|adfs|sts\./i.test(h)) {
+   if (q('#idRichContext_DisplaySign, .displaySign, #idDiv_SAOTCAS_Title, [data-bind*=displaySign]') || /Approve sign in|Approuver la demande|Enter the number/i.test(document.body.innerText)) return 'mfa:' + ((q('#idRichContext_DisplaySign, .displaySign') || {}).innerText || '');
+   if (q('#KmsiCheckboxField, #idSIButton9') && /Stay signed in|Rester connect/i.test(document.body.innerText)) { const c = q('#KmsiCheckboxField'); if (c && !c.checked) c.click(); q('#idSIButton9').click(); return 'kmsi'; }
+   const u = q('input[name=loginfmt], input[type=email]'); if (u) return 'user';
+   const p = q('input[name=passwd], input[type=password]'); if (p) return 'pass';
+   const t = q('[data-test-id], .table[role=button], #tilesHolder .table'); if (t) { t.click(); return 'tile'; }
+   return 'ms:' + document.title;
+ }
+ if (q('input[type=password]')) return 'pass';
+ const sso = [...document.querySelectorAll('a, button')].find(a => v(a) && /microsoft|office 365|skema account|sso|log ?in|connexion|sign in/i.test(a.innerText + ' ' + (a.href || '')));
+ if (/login|wp-login|auth/i.test(location.pathname + location.search) && sso) { sso.click(); return 'sso'; }
+ return 'in';
+})()"""
+
+
+def _sk_fill(wid, sel, value, submit):
+    js = ("(function(){const e=[...document.querySelectorAll(" + json.dumps(sel) + ")].find(x=>x.offsetParent!==null);if(!e)return 'no';"
+          "const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(e," + json.dumps(value) + ");"
+          "e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));"
+          "setTimeout(()=>{const b=document.querySelector(" + json.dumps(submit) + ");if(b)b.click();else if(e.form)e.form.submit();},400);return 'ok'})()")
+    return _sk_js(wid, js)
+
+
+def _sk_signin(state, wid, target_host):
+    """Bring the bot's window to the signed-in page: Microsoft e-mail, password (Keychain), 'Stay signed in' yes.
+       An Authenticator approval: notification to Thomas, then up to 3 min of waiting. Returns 'in', 'mfa' or an error."""
+    user = subprocess.run(["security", "find-generic-password", "-s", "myapp-skema"], capture_output=True, text=True).stdout
+    acct = (re.search(r'"acct"<blob>="([^"]*)"', user) or [None, ""])[1]
+    told = False
+    for _ in range(60):
+        try:
+            href = _sk_js(wid, "location.href")
+            st = _sk_js(wid, SIGNIN_JS)
+        except RuntimeError:
+            time.sleep(3); continue
+        if st == "in" and not re.search(r"microsoftonline|login\.live|adfs", href): return "in"
+        if st == "user":
+            if not acct: return "error: no SKEMA e-mail in the Keychain"
+            _sk_fill(wid, "input[name=loginfmt], input[type=email]", acct, "#idSIButton9, input[type=submit]")
+        elif st == "pass":
+            pw = secret("myapp-skema")
+            if not pw: return "error: no SKEMA password in the Keychain"
+            _sk_fill(wid, "input[name=passwd], input[type=password]", pw, "#idSIButton9, input[type=submit], button[type=submit]")
+            pw = None
+        elif st.startswith("mfa"):
+            if not told:
+                num = st[4:].strip()
+                notify("SKEMA : valide la connexion", ("Tape " + num + " dans Authenticator" if num else "Approuve la demande sur Microsoft Authenticator") + " (MyApp)")
+                subprocess.run(["/usr/bin/osascript", "-e", f'tell application "Safari" to try\nset miniaturized of window id {int(wid)} to false\nend try'], capture_output=True, timeout=10)
+                told = True; state["skema_mfa_at"] = iso(datetime.now(timezone.utc))
+        time.sleep(4 if not told else 5)
+    return "mfa" if told else "error: could not sign in (" + st[:60] + ")"
+
+
+def _sk_page(state, url):
+    """Open url in the bot window (minimised), sign in if needed. Returns the window id, or raises."""
+    host = url.split("/")[2]
+    wid = _sk_open(state, url, settle=3)
+    _sk_hide(wid)
+    if host not in _sk_js(wid, "location.host") or _sk_js(wid, SIGNIN_JS) != "in":
+        r = _sk_signin(state, wid, host)
+        if r != "in": raise RuntimeError("sign-in: " + r)
+        if _sk_js(wid, "location.href").rstrip("/") != url.rstrip("/"):
+            wid = _sk_open(state, url, settle=3)
+    return wid
+
+
+# ---------- YEP → timetable
+def _yep_events(xml_text):
+    import xml.etree.ElementTree as ET
+    out = []
+    for e in ET.fromstring(xml_text).iter("event"):
+        g = lambda t: (e.findtext(t) or "").strip()
+        text = re.sub(r"<[^>]+>.*", "", g("text"), flags=re.S).strip()
+        title = text.split(" / ")[0].strip()
+        if not title or title.lower().startswith("event "): continue
+        s, en = g("start_date"), g("end_date")
+        if len(s) < 16: continue
+        prof = g("prof").strip(" ,.")
+        exam = bool(re.search(r"-CF\d", e.get("id", ""))) or prof.upper().startswith("EXM") or bool(re.search(r"exam|final|midterm|partiel", title, re.I))
+        out.append({"id": e.get("id"), "date": s[:10], "start": s[11:16], "end": en[11:16], "yep_title": title,
+                    "room": g("location"), "prof": "" if prof.upper().startswith("EXM") else prof, "code": g("code"), "exam": exam})
+    return out
+
+
+def _course_for(title, courses, key="yep"):
+    t = _norm(title)
+    for c in courses:
+        for a in c.get(key) or []:
+            if _norm(a) in t: return c
+    return None
+
+
+def yep_sync(state):
+    now = datetime.now()
+    if not (7 <= now.hour < 23) and state.get("yep_at"): return state.get("yep_status", "ok")
+    if time.time() - state.get("yep_at", 0) < YEP_EVERY: return state.get("yep_status", "ok")
+    state["yep_at"] = time.time()
+    try:
+        wid = _sk_page(state, "https://students.skema.edu/calendar/")
+        feed = _sk_js(wid, "(performance.getEntriesByType('resource').map(r=>r.name).find(n=>/YepCalendar_Feed/.test(n))||'')")
+        if not feed:
+            emp = state.get("yep_emp") or "0312847"
+            feed = f"https://students.skema.edu/wp-content/plugins/yepcalendar/classes/feeds/YepCalendar_Feed.xml.oracle.php?empid={emp}&timeshift=-60&from=x&to=y"
+        frm = (now - timedelta(days=21)).strftime("%Y-%m-%d"); to = (now + timedelta(days=400)).strftime("%Y-%m-%d")
+        feed = re.sub(r"from=[^&]*", "from=" + frm, re.sub(r"to=[^&]*", "to=" + to, feed))
+        res = _sk_async(wid, "const r = await fetch(" + json.dumps(feed) + ", {credentials:'include'}); return {s: r.status, t: await r.text()};", timeout=90)
+    finally:
+        _sk_close(state)
+    if res.get("error") or res.get("s") != 200 or "<data" not in (res.get("t") or ""):
+        state["yep_status"] = "error: feed " + str(res.get("error") or res.get("s"))[:80]; return state["yep_status"]
+    evs = _yep_events(res["t"])
+    if not evs and state.get("yep_n", 0) > 5:      # an empty answer never wipes the timetable
+        state["yep_status"] = "error: empty feed (kept the old timetable)"; return state["yep_status"]
+    cfg, _ = gh_doc("state/courses.json")
+    courses = (cfg or {}).get("courses") or []
+    for e in evs:
+        c = _course_for(e["yep_title"], courses)
+        e["course"] = c["id"] if c else ""
+        e["title"] = (c["name"] if c else e["yep_title"].title()) + (" · exam" if e["exam"] else "")
+    today = now.strftime("%Y-%m-%d")
+    old, sha = gh_doc("state/timetable.json")
+    old = old or {}
+    oldf = {(x.get("id") or f"{x['date']}-{x['start']}-{x.get('title')}"): x for x in old.get("classes", []) if x.get("date", "") >= today}
+    newf = {x["id"]: x for x in evs if x["date"] >= today}
+    changes = []
+    if old.get("source") == "yep":                    # the first YEP run replaces the screenshot timetable without alerts
+        for k, x in newf.items():
+            o = oldf.get(k)
+            if not o: changes.append(f"＋ {x['title']} {x['date'][8:]}/{x['date'][5:7]} {x['start']}–{x['end']}")
+            elif (o["date"], o["start"], o["end"], o.get("room", "")) != (x["date"], x["start"], x["end"], x["room"]):
+                changes.append(f"{x['title']} {x['date'][8:]}/{x['date'][5:7]} : {o['start']}–{o['end']} → {x['start']}–{x['end']}"
+                               + (f" ({o['date'][8:]}/{o['date'][5:7]} avant)" if o["date"] != x["date"] else "")
+                               + (f" · salle {x['room']}" if o.get("room", "") != x["room"] else ""))
+        for k, o in oldf.items():
+            if k not in newf: changes.append(f"✕ {o.get('title')} {o['date'][8:]}/{o['date'][5:7]} {o['start']} annulé")
+    cut = (now - timedelta(days=21)).strftime("%Y-%m-%d")
+    past = [x for x in old.get("classes", []) if x.get("date", "") < (today if old.get("source") == "yep" else cut)]
+    past_ids = {x.get("id") for x in past}
+    classes = sorted(past + [x for x in evs if x["date"] < today and x["id"] not in past_ids] + list(newf.values()),
+                     key=lambda x: (x["date"], x["start"]))
+    doc = {"source": "yep", "updated": iso(datetime.now(timezone.utc)), "classes": classes}
+    if json.dumps(old.get("classes"), sort_keys=True) != json.dumps(classes, sort_keys=True):
+        gh_put("state/timetable.json", doc, "Timetable from YEP" + (f": {len(changes)} change(s)" if changes else ""), sha)
+        _calendar_classes(classes, today)
+    if changes:
+        log("YEP changes:", changes)
+        notify("Emploi du temps modifié", " · ".join(changes)[:220])
+        gh_update("state/skema/changes.json", lambda d: {"changes": ([{"at": iso(datetime.now(timezone.utc)), "text": t} for t in changes]
+                                                                    + ((d or {}).get("changes") or []))[:100]}, "YEP changes")
+    state["yep_n"] = len(evs)
+    state["yep_status"] = f"ok ({len(newf)} classes to come" + (f", {len(changes)} changes" if changes else "") + ")"
+    return state["yep_status"]
+
+
+def _calendar_classes(classes, today):
+    """Apple Calendar follows at once: the class/exam events of calendar_out are replaced by the new timetable (same ids as MyApp)."""
+    def mut(d):
+        d = d or {}
+        keep = [e for e in d.get("events", []) if not (e.get("kind") in ("class", "exam") and e.get("date", "") >= today)]
+        end = (datetime.now() + timedelta(days=14)).strftime("%Y-%m-%d")
+        add = [{"id": f"cls-{x['date']}-{x['start']}", "date": x["date"], "start": x["start"], "end": x["end"], "title": x["title"],
+                "kind": "exam" if x.get("exam") else "class", "detail": x.get("room", "")} for x in classes if today <= x["date"] <= end]
+        return dict(d, events=keep + add, generated_at=iso(datetime.now(timezone.utc)), by=d.get("by", "mac") )
+    gh_update("state/calendar_out.json", mut, "Calendar: classes from YEP")
+
+
+# ---------- K2 → files in SKEMA S3, links, deadlines
+K2_LIST = r"""
+const sk = M.cfg.sesskey;
+const call = async (m, a) => { const r = await fetch('/lib/ajax/service.php?sesskey=' + sk + '&info=' + m, {method:'POST', credentials:'include',
+  headers:{'Content-Type':'application/json'}, body: JSON.stringify([{index:0, methodname:m, args:a}])}); return (await r.json())[0]; };
+const cr = await call('core_course_get_enrolled_courses_by_timeline_classification', {offset:0, limit:0, classification:'all', sort:'fullname'});
+const courses = (cr.data && cr.data.courses || []).map(c => ({id:c.id, name:c.fullname}));
+const now = Math.floor(Date.now()/1000);
+const ev = await call('core_calendar_get_action_events_by_timesort', {timesortfrom: now - 3*86400, timesortto: now + 180*86400, limitnum: 50});
+const deadlines = (ev.data && ev.data.events || []).map(e => ({id:e.id, name:e.name, course:e.course && e.course.fullname, course_id:e.course && e.course.id, at:e.timesort, url:e.url}));
+return {courses, deadlines};
+"""
+
+K2_COURSE = r"""
+const sk = M.cfg.sesskey, cid = __CID__;
+const r = await fetch('/lib/ajax/service.php?sesskey=' + sk + '&info=core_courseformat_get_state', {method:'POST', credentials:'include',
+  headers:{'Content-Type':'application/json'}, body: JSON.stringify([{index:0, methodname:'core_courseformat_get_state', args:{courseid: cid}}])});
+const j = (await r.json())[0];
+if (j.error) return {error: (j.exception||{}).message || 'state'};
+const s = JSON.parse(j.data);
+const secs = {}; (s.section || []).forEach(x => secs[x.id] = {title: x.title || x.name || ('Section ' + x.number), number: x.number});
+const cms = (s.cm || []).filter(c => c.uservisible !== false).map(c => ({id: c.id, name: c.name, mod: c.module, url: c.url || '', sec: (secs[c.sectionid] || {}).title || '', secn: (secs[c.sectionid] || {}).number}));
+// folders: list their files; url activities: their target
+for (const c of cms) {
+  try {
+    if (c.mod === 'folder') {
+      const d = new DOMParser().parseFromString(await (await fetch('/mod/folder/view.php?id=' + c.id, {credentials:'include'})).text(), 'text/html');
+      c.files = [...d.querySelectorAll('a[href*="pluginfile.php"]')].map(a => ({name: a.innerText.trim(), href: a.href})).filter(f => f.name);
+    } else if (c.mod === 'url') {
+      const x = await fetch('/mod/url/view.php?id=' + c.id + '&redirect=1', {credentials:'include', redirect:'manual'});
+      c.target = x.headers.get('location') || '';
+      if (!c.target) { const d = new DOMParser().parseFromString(await (await fetch('/mod/url/view.php?id=' + c.id, {credentials:'include'})).text(), 'text/html');
+        const a = d.querySelector('.urlworkaround a, .box a[href^="http"]'); c.target = a ? a.href : ''; }
+    }
+  } catch (e) { c.err = String(e); }
+}
+return {cms};
+"""
+
+K2_FILE = r"""
+const r = await fetch(__URL__, {credentials:'include'});
+if (!r.ok) return {error: 'HTTP ' + r.status};
+const ct = r.headers.get('content-type') || '';
+if (/text\/html/.test(ct)) {   // a resource page that shows the file instead of redirecting
+  const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+  const a = d.querySelector('a[href*="pluginfile.php"], object[data*="pluginfile.php"], iframe[src*="pluginfile.php"]');
+  return {page: a ? (a.href || a.data || a.src) : ''};
+}
+const b = await r.blob();
+if (b.size > 80*1024*1024) return {error: 'too big', size: b.size};
+const name = decodeURIComponent((r.url.split('?')[0].split('/').pop()) || 'file');
+const buf = new Uint8Array(await b.arrayBuffer()); let s = '';
+for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+window.__k2b64 = btoa(s);
+return {name, size: b.size, url: r.url, len: window.__k2b64.length};
+"""
+
+
+def _safe(name):
+    name = re.sub(r'[/:\\\x00-\x1f]', "-", str(name or "")).strip(" .")
+    return name[:120] or "untitled"
+
+
+def _k2_download(wid, url):
+    res = _sk_async(wid, K2_FILE.replace("__URL__", json.dumps(url)), timeout=300)
+    if res.get("page"):
+        res = _sk_async(wid, K2_FILE.replace("__URL__", json.dumps(res["page"])), timeout=300)
+    if res.get("error") or not res.get("len"): return None, res
+    parts, n, step = [], res["len"], 900000
+    for i in range(0, n, step):
+        parts.append(_sk_js(wid, f"window.__k2b64.substr({i},{step})", timeout=60))
+    _sk_js(wid, "window.__k2b64=null")
+    data = base64.b64decode("".join(parts))
+    if len(data) != res["size"]: return None, {"error": "incomplete"}
+    return data, res
+
+
+def _k2_save(folder, sec, name, data):
+    """Save without ever replacing: same name + same content = nothing to do; same name, other content = dated copy."""
+    d = os.path.join(SKEMA_ROOT, folder, "K2", _safe(sec) if sec else "")
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, _safe(name))
+    if os.path.exists(p):
+        if open(p, "rb").read() == data: return p, False
+        base, ext = os.path.splitext(p)
+        p = f"{base} (K2 {datetime.now():%Y-%m-%d}){ext}"
+        if os.path.exists(p): return p, False
+    with open(p, "wb") as f: f.write(data)
+    return p, True
+
+
+def k2_sync(state):
+    if time.time() - state.get("k2_at", 0) < K2_EVERY and not state.get("k2_now"): return state.get("k2_status", "ok")
+    if not os.path.isdir(SKEMA_ROOT): return "error: no SKEMA S3 folder in Documents"
+    state["k2_at"] = time.time(); state.pop("k2_now", None)
+    cfg, _ = gh_doc("state/courses.json")
+    courses = (cfg or {}).get("courses") or []
+    for c in courses:                                   # a course in MyApp = a folder on the Mac
+        if c.get("folder"): os.makedirs(os.path.join(SKEMA_ROOT, c["folder"]), exist_ok=True)
+    man_p = os.path.join(DIR, "k2_manifest.json")
+    try: man = json.load(open(man_p))
+    except Exception: man = {}
+    new_files, links, errors = [], {}, []
+    t0 = time.time()
+    try:
+        wid = _sk_page(state, "https://k2.skema.edu/my/")
+        lst = _sk_async(wid, K2_LIST, timeout=90)
+        if lst.get("error"): raise RuntimeError("K2 list: " + lst["error"])
+        for kc in lst.get("courses", []):
+            name = html_mod.unescape(kc["name"])
+            if K2_SKIP.search(name): continue
+            c = _course_for(name, courses, "k2")
+            if not c or not c.get("folder"): continue
+            st = _sk_async(wid, K2_COURSE.replace("__CID__", str(int(kc["id"]))), timeout=240)
+            if st.get("error"): errors.append(f"{name}: {st['error']}"); continue
+            for cm in st.get("cms", []):
+                sec = html_mod.unescape(cm.get("sec") or "")
+                if cm["mod"] == "url" and cm.get("target"):
+                    links.setdefault(c["folder"], []).append((sec, html_mod.unescape(cm["name"]), cm["target"]))
+                    continue
+                files = []
+                if cm["mod"] == "resource": files = [(html_mod.unescape(cm["name"]), f"https://k2.skema.edu/mod/resource/view.php?id={cm['id']}&redirect=1")]
+                elif cm["mod"] == "folder": files = [(f["name"], f["href"]) for f in cm.get("files") or []]
+                for fname, url in files:
+                    key = f"{kc['id']}:{cm['id']}:{fname}"
+                    if key in man: continue
+                    if time.time() - t0 > 25 * 60: break          # long first run: the rest comes at the next pass
+                    data, info = _k2_download(wid, url)
+                    if data is None: errors.append(f"{fname}: {info.get('error')}"); continue
+                    real = info.get("name") or fname
+                    if "." not in os.path.basename(fname) and "." in real: fname = fname + os.path.splitext(real)[1]
+                    p, created = _k2_save(c["folder"], sec, fname, data)
+                    man[key] = {"path": p, "at": iso(datetime.now(timezone.utc)), "size": len(data)}
+                    if created: new_files.append({"course": c["id"], "folder": c["folder"], "section": sec, "name": os.path.basename(p)})
+                    json.dump(man, open(man_p, "w"))
+        deadlines = [d for d in lst.get("deadlines", [])]
+    finally:
+        _sk_close(state)
+    for folder, ls in links.items():                    # the course's links (videos, readings), one file per course, rewritten each time
+        lines = [f"# Links from K2 — {folder}", ""]
+        for sec in dict.fromkeys(s for s, _, _ in ls):
+            lines += [f"## {sec or 'General'}"] + [f"- [{n}]({u})" for s, n, u in ls if s == sec] + [""]
+        try:
+            p = os.path.join(SKEMA_ROOT, folder, "K2"); os.makedirs(p, exist_ok=True)
+            open(os.path.join(p, "Links.md"), "w").write("\n".join(lines))
+        except OSError: pass
+    _k2_deadlines(deadlines, courses)
+    if new_files:
+        notify("K2 : nouveaux fichiers", ", ".join(sorted({f["folder"] for f in new_files})) + f" ({len(new_files)})")
+        gh_update("state/skema/k2_files.json", lambda d: {"files": (new_files + ((d or {}).get("files") or []))[:500],
+                                                          "updated": iso(datetime.now(timezone.utc))}, f"K2: {len(new_files)} new file(s)")
+    if errors: log("K2 errors:", errors[:10])
+    state["k2_status"] = f"ok ({len(new_files)} new files, {len(man)} known" + (f", {len(errors)} errors" if errors else "") + ")"
+    return state["k2_status"]
+
+
+def _k2_deadlines(deadlines, courses):
+    """K2 deadlines → MyToDo missions (school). A changed due date is updated; a mission you finished or removed stays so."""
+    if not deadlines: return
+    def mut(d):
+        d = d or {}
+        ms = d.get("missions") or []
+        byid = {m["id"]: m for m in ms}
+        for e in deadlines:
+            c = _course_for(html_mod.unescape(e.get("course") or ""), courses, "k2")
+            due = datetime.fromtimestamp(e["at"]).strftime("%Y-%m-%d")
+            hhmm = datetime.fromtimestamp(e["at"]).strftime("%H:%M")
+            title = re.sub(r"\s+is due$", "", html_mod.unescape(e["name"])).strip()
+            title = f"{c['name'] if c else html_mod.unescape(e.get('course') or 'K2')} — {title}"
+            mid = f"m-k2-{e['id']}"
+            if mid in byid:
+                byid[mid]["deadline"] = due; byid[mid]["steps"] = f"Due {due[8:]}/{due[5:7]} {hhmm} on K2 · {e.get('url', '')}"
+            else:
+                ms.append({"id": mid, "deadline": due, "title": title, "steps": f"Due {due[8:]}/{due[5:7]} {hhmm} on K2 · {e.get('url', '')}",
+                           "prio": 1, "hours": 2, "cat": "school", "source": "k2"})
+        d["missions"] = ms
+        return d
+    gh_update("state/todo.json", mut, "MyToDo: K2 deadlines")
+
+
+def skema_sync(state):
+    out = []
+    for name, fn in (("YEP", yep_sync), ("K2", k2_sync)):
+        try: out.append(f"{name} {fn(state)}")
+        except Exception as e:
+            _sk_close(state)
+            msg = str(e)[:140]
+            log(name, "failed:", repr(e)[:300]); out.append(f"{name} error: {msg}")
+            if "sign-in: mfa" in msg: break
+    return " · ".join(out)
+
+
 def process_tour(state):
     """Assisted tour, run by your Mac (MyApp itself can't steer a Safari window): every 1-3 minutes, the next profile opens
        in one Safari window kept for the tour, so your Safari script saves it. MyApp starts and stops it (state/tour.json)."""
@@ -3180,7 +3572,7 @@ def main():
     except Exception as e:
         sources["tour"] = "error: " + str(e)[:120]; log("tour failed:", repr(e))
     try:
-        sources["skema"] = skema_probe(state)
+        sources["skema"] = skema_sync(state)
     except Exception as e:
         sources["skema"] = "error: " + str(e)[:120]; log("skema failed:", repr(e))
     try:

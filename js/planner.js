@@ -77,6 +77,10 @@ const Planner = (() => {
     });
     // things you added yourself (+ in the calendar)
     (st.added || []).filter(a => a.date === d && !cancelled[a.id] && !(moved[a.id] && moved[a.id].date !== d)).forEach(a => { if (!blocks.some(b => b.id === a.id)) blocks = blocks.concat(a); });
+    // YEP is the source of truth for classes and exams (15/12: an old time in the plan made Thomas late): with the YEP
+    // timetable, the plan's own class/exam blocks of that day give way to it
+    if ((tt || {}).source === "yep" && ((tt || {}).classes || []).some(c => c.date === d))
+      blocks = blocks.filter(b => !["class", "exam"].includes(b.kind) || /^cls-/.test(b.id || ""));
     // classes not already in the plan (a class overlapping a fixed block of the plan, e.g. the midterm, is the same thing)
     const fixedPlan = blocks.filter(isFixed);
     ((tt || {}).classes || []).filter(c => c.date === d).forEach(c => {
