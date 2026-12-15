@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 73
+VERSION = 74
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1785,6 +1785,145 @@ end run
 """
 
 
+# ------------------------------------------------------------------ SKEMA (YEP + K2), step 1: read the pages only
+SKEMA_WIN = """
+on run argv
+  set wid to (item 1 of argv) as integer
+  set u to item 2 of argv
+  tell application "Safari"
+    set w to missing value
+    try
+      if wid > 0 then set w to window id wid
+    end try
+    if w is missing value then
+      make new document with properties {URL:u}
+      return "new " & (id of front window)
+    end if
+    set URL of current tab of w to u
+    return "same " & wid
+  end tell
+end run
+"""
+SKEMA_JS = """
+on run argv
+  tell application "Safari" to return do JavaScript (item 2 of argv) in current tab of window id ((item 1 of argv) as integer)
+end run
+"""
+SKEMA_CLOSE = """
+on run argv
+  tell application "Safari"
+    try
+      close window id ((item 1 of argv) as integer)
+    end try
+  end tell
+end run
+"""
+PROBE_V = 1
+
+
+def _sk_js(wid, js, timeout=30):
+    r = subprocess.run(["/usr/bin/osascript", "-e", SKEMA_JS, str(wid), js], capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0: raise RuntimeError("Safari JS: " + r.stderr.strip()[:200])
+    return r.stdout.strip()
+
+
+def _sk_open(state, url, settle=4):
+    r = subprocess.run(["/usr/bin/osascript", "-e", SKEMA_WIN, str(state.get("skema_win") or 0), url], capture_output=True, text=True, timeout=30)
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 or not out: raise RuntimeError("Safari: " + (r.stderr or "").strip()[:200])
+    state["skema_win"] = wid = int(out.split()[-1])
+    for _ in range(40):
+        time.sleep(1)
+        try:
+            if _sk_js(wid, "document.readyState") == "complete": break
+        except RuntimeError: pass
+    time.sleep(settle)
+    return wid
+
+
+def _sk_async(wid, body, timeout=120):
+    """Run an async JS body in the page (fetch with the page's own session) and wait for its JSON result."""
+    _sk_js(wid, "window.__mr=null;(async()=>{" + body + "})().then(r=>window.__mr=JSON.stringify(r)).catch(e=>window.__mr=JSON.stringify({error:String(e)}));void 0")
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        time.sleep(2)
+        v = _sk_js(wid, "window.__mr||''")
+        if v and v != "missing value": return json.loads(v)
+    return {"error": "timeout"}
+
+
+PAGE_INFO = """JSON.stringify({url:location.href,title:document.title,
+ login:!!document.querySelector('input[type=password]')||/login|microsoftonline|adfs|cas/i.test(location.host+location.pathname),
+ forms:[...document.querySelectorAll('input,button')].slice(0,30).map(e=>({t:e.type||e.tagName,n:e.name||e.id||'',v:e.type=='submit'||e.tagName=='BUTTON'?(e.value||e.innerText||'').slice(0,40):''}))})"""
+
+K2_PROBE = r"""
+const sk = (window.M && M.cfg && M.cfg.sesskey) || '';
+const call = async (m, a) => { const r = await fetch('/lib/ajax/service.php?sesskey=' + sk + '&info=' + m, {method:'POST', credentials:'include',
+  headers:{'Content-Type':'application/json'}, body: JSON.stringify([{index:0, methodname:m, args:a}])}); return (await r.json())[0]; };
+const out = {sesskey: !!sk};
+const cr = await call('core_course_get_enrolled_courses_by_timeline_classification', {offset:0, limit:0, classification:'all', sort:'fullname'});
+out.courses = cr.error ? {error: cr.exception && cr.exception.message} : (cr.data.courses || []).map(c => ({id:c.id, name:c.fullname, short:c.shortname,
+  progress:c.progress, start:c.startdate, end:c.enddate, hidden:c.hidden}));
+const now = Math.floor(Date.now()/1000);
+const ev = await call('core_calendar_get_action_events_by_timesort', {timesortfrom: now - 7*86400, timesortto: now + 120*86400, limitnum: 50});
+out.deadlines = ev.error ? {error: ev.exception && ev.exception.message} : (ev.data.events || []).map(e => ({name:e.name, course:e.course && e.course.fullname,
+  type:e.modulename, at:e.timesort, url:e.url, action:e.action && e.action.name}));
+out.course_pages = [];
+const list = Array.isArray(out.courses) ? out.courses.filter(c => !/CFA \(Common\)|Career Toolkit/i.test(c.name)) : [];
+for (const c of list) {
+  try {
+    const html = await (await fetch('/course/view.php?id=' + c.id, {credentials:'include'})).text();
+    const d = new DOMParser().parseFromString(html, 'text/html');
+    const secs = [...d.querySelectorAll('li.section, [data-for=section]')].map(s => ({
+      title: ((s.querySelector('.sectionname, h3') || {}).innerText || '').trim().slice(0, 120),
+      items: [...s.querySelectorAll('li.activity, [data-for=cmitem]')].map(a => { const l = a.querySelector('a[href*="/mod/"]');
+        return {type: ((a.className.match(/modtype_(\w+)/) || [])[1]) || '', name: ((a.querySelector('.instancename, .activityname') || a).innerText || '').trim().split('\n')[0].slice(0, 120),
+                href: l ? l.getAttribute('href') : ''}; })}));
+    out.course_pages.push({id:c.id, name:c.name, sections: secs, html_len: html.length, lazy: /data-sectionreturn|loadsection|courseindex/.test(html)});
+  } catch (e) { out.course_pages.push({id:c.id, error:String(e)}); }
+}
+return out;
+"""
+
+YEP_PROBE = r"""
+const rows = [...document.querySelectorAll('tr, .row, li, [class*=event], [class*=class]')].map(e => e.innerText.trim().replace(/\s+/g,' '))
+  .filter(t => /\d{1,2} \w{3} 20\d\d \d{2}:\d{2}/.test(t) && t.length < 300);
+const res = performance.getEntriesByType('resource').map(r => r.name).filter(n => !/\.(png|jpg|svg|css|woff2?|gif)(\?|$)/.test(n)).slice(-40);
+return {url: location.href, rows: [...new Set(rows)].slice(0, 80), requests: res,
+  buttons: [...document.querySelectorAll('button, a')].map(b => b.innerText.trim()).filter(t => /NEXT|WEEK|MONTH|TODAY|refresh/i.test(t)).slice(0, 10)};
+"""
+
+
+def skema_probe(state):
+    """Step 1 of the SKEMA bot (asked by Thomas on 15/12): with his own Safari session, read YEP (timetable) and K2 (all courses,
+       sections, files, deadlines) and save what the pages look like, without downloading anything. Runs once per probe version."""
+    if state.get("skema_probe") == PROBE_V: return "ok (probe done)"
+    if state.get("skema_probe_try", 0) > time.time() - 1800: return "ok (waiting)"
+    state["skema_probe_try"] = time.time()
+    out = {"at": iso(datetime.now(timezone.utc)), "version": VERSION}
+    try:
+        wid = _sk_open(state, "https://k2.skema.edu/my/")
+        out["k2_page"] = json.loads(_sk_js(wid, PAGE_INFO))
+        if not out["k2_page"].get("login"): out["k2"] = _sk_async(wid, K2_PROBE, timeout=240)
+        wid = _sk_open(state, "https://students.skema.edu/calendar/", settle=8)
+        out["yep_page"] = json.loads(_sk_js(wid, PAGE_INFO))
+        if not out["yep_page"].get("login"): out["yep"] = _sk_async(wid, YEP_PROBE, timeout=60)
+    except Exception as e:
+        out["error"] = repr(e)[:300]
+    finally:
+        if state.get("skema_win"):
+            subprocess.run(["/usr/bin/osascript", "-e", SKEMA_CLOSE, str(state["skema_win"])], capture_output=True, timeout=20)
+            state["skema_win"] = 0
+    try:
+        doc, sha = gh_doc("state/skema/probe.json")
+        gh_put("state/skema/probe.json", out, "SKEMA probe", sha)
+    except Exception as e:
+        log("skema probe upload failed:", repr(e)); return "error: upload"
+    if "error" not in out: state["skema_probe"] = PROBE_V
+    n = len((out.get("k2") or {}).get("courses") or []) if isinstance((out.get("k2") or {}).get("courses"), list) else 0
+    return "error: " + out["error"][:120] if "error" in out else f"ok ({n} K2 courses read)"
+
+
 def process_tour(state):
     """Assisted tour, run by your Mac (MyApp itself can't steer a Safari window): every 1-3 minutes, the next profile opens
        in one Safari window kept for the tour, so your Safari script saves it. MyApp starts and stops it (state/tour.json)."""
@@ -3021,6 +3160,10 @@ def main():
         sources["tour"] = process_tour(state)
     except Exception as e:
         sources["tour"] = "error: " + str(e)[:120]; log("tour failed:", repr(e))
+    try:
+        sources["skema"] = skema_probe(state)
+    except Exception as e:
+        sources["skema"] = "error: " + str(e)[:120]; log("skema failed:", repr(e))
     try:
         sources["recaps"] = fetch_recaps(state)
     except Exception as e:
