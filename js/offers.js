@@ -491,8 +491,8 @@ const Offers = (() => {
           <div class="action-btns">
             ${a.email_url ? `<a class="btn ghost" href="${esc(a.email_url)}" target="_blank" rel="noopener">Open e-mail ↗</a>` : ""}
             <button class="btn primary" data-done="${esc(a.action_id)}">Done ✓</button>
-            <button class="btn ghost action-x" data-wrong="${esc(a.action_id)}" title="Wrong: this e-mail doesn't ask you to do anything (e.g. a simple application confirmation). Removes it here and in Networking → Interviews.">✕</button>
           </div>
+          <button class="card-x" data-wrong="${esc(a.action_id)}" title="Wrong: this e-mail doesn't ask you to do anything (e.g. a simple application confirmation). Removes it here and in Networking → Interviews.">✕</button>
         </article>`;
       }).join("") + `</div>`;
   }
