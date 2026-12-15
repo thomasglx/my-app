@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 76
+VERSION = 77
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2096,6 +2096,13 @@ def yep_sync(state):
         c = _course_for(e["yep_title"], courses)
         e["course"] = c["id"] if c else ""
         e["title"] = (c["name"] if c else e["yep_title"].title()) + (" · exam" if e["exam"] else "")
+    ov, _ = gh_doc("state/timetable_overrides.json")     # what YEP doesn't say (e.g. the Derivatives exam, told by Thomas)
+    for o in (ov or {}).get("overrides") or []:
+        for e in evs:
+            if e["date"] == o.get("date") and (not o.get("start") or e["start"] == o["start"]) and (not o.get("course") or e["course"] == o["course"]):
+                if "exam" in o: e["exam"] = bool(o["exam"])
+                if o.get("note"): e["note"] = o["note"]
+                e["title"] = re.sub(r" · exam$", "", e["title"]) + (" · exam" if e["exam"] else "")
     today = now.strftime("%Y-%m-%d")
     old, sha = gh_doc("state/timetable.json")
     old = old or {}
@@ -2220,18 +2227,71 @@ def _k2_download(wid, url):
     return data, res
 
 
-def _k2_save(folder, sec, name, data):
-    """Save without ever replacing: same name + same content = nothing to do; same name, other content = dated copy."""
+def _file_index(folder):
+    """size -> paths of every file already in the course folder (yours and the bot's), to never keep the same file twice."""
+    idx = {}
+    for root, dirs, files in os.walk(os.path.join(SKEMA_ROOT, folder)):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "_Old versions"]
+        for f in files:
+            if f.startswith("."): continue
+            p = os.path.join(root, f)
+            try: idx.setdefault(os.path.getsize(p), []).append(p)
+            except OSError: pass
+    return idx
+
+
+def _same_file(idx, data):
+    for p in idx.get(len(data), []):
+        try:
+            if open(p, "rb").read() == data: return p
+        except OSError: pass
+    return None
+
+
+def _k2_save(folder, sec, name, data, idx):
+    """One copy of each file: if the same content is already anywhere in the course folder (a slide you saved yourself,
+       a file from another K2 section), nothing is added. A new version of a file replaces the old one, which goes to
+       K2/_Old versions (nothing is lost)."""
+    same = _same_file(idx, data)
+    if same: return same, False
     d = os.path.join(SKEMA_ROOT, folder, "K2", _safe(sec) if sec else "")
     os.makedirs(d, exist_ok=True)
     p = os.path.join(d, _safe(name))
     if os.path.exists(p):
-        if open(p, "rb").read() == data: return p, False
-        base, ext = os.path.splitext(p)
-        p = f"{base} (K2 {datetime.now():%Y-%m-%d}){ext}"
-        if os.path.exists(p): return p, False
+        old = os.path.join(SKEMA_ROOT, folder, "K2", "_Old versions")
+        os.makedirs(old, exist_ok=True)
+        base, ext = os.path.splitext(os.path.basename(p))
+        os.replace(p, os.path.join(old, f"{base} (until {datetime.now():%Y-%m-%d}){ext}"))
     with open(p, "wb") as f: f.write(data)
+    idx.setdefault(len(data), []).append(p)
     return p, True
+
+
+def _k2_dedupe(state, courses):
+    """Once (v77): the first run (v76) could copy into K2/ a file you already had elsewhere in the course folder, or the same
+       file twice. Those K2 copies made by the bot are removed; your own files are never touched."""
+    if state.get("k2_dedupe_v1"): return
+    man_p = os.path.join(DIR, "k2_manifest.json")
+    try: man = json.load(open(man_p))
+    except Exception: return
+    removed = 0
+    for c in courses:
+        if not c.get("folder"): continue
+        k2 = os.path.join(SKEMA_ROOT, c["folder"], "K2") + os.sep
+        mine = {v["path"] for v in man.values() if v.get("path", "").startswith(k2)}
+        idx = _file_index(c["folder"])
+        for p in sorted(mine):
+            if not os.path.exists(p): continue
+            data = open(p, "rb").read()
+            twin = [q for q in idx.get(len(data), []) if q != p and os.path.exists(q) and (not q.startswith(k2) or q < p) and open(q, "rb").read() == data]
+            if twin:
+                os.remove(p); removed += 1
+                idx[len(data)] = [q for q in idx[len(data)] if q != p]
+                for v in man.values():
+                    if v.get("path") == p: v["path"] = twin[0]
+    json.dump(man, open(man_p, "w"))
+    state["k2_dedupe_v1"] = True
+    if removed: log(f"K2: {removed} duplicate copies removed")
 
 
 def k2_sync(state):
@@ -2251,6 +2311,8 @@ def k2_sync(state):
         wid = _sk_page(state, "https://k2.skema.edu/my/")
         lst = _sk_async(wid, K2_LIST, timeout=90)
         if lst.get("error"): raise RuntimeError("K2 list: " + lst["error"])
+        _k2_dedupe(state, courses)
+        idxs = {}
         for kc in lst.get("courses", []):
             name = html_mod.unescape(kc["name"])
             if K2_SKIP.search(name): continue
@@ -2274,7 +2336,8 @@ def k2_sync(state):
                     if data is None: errors.append(f"{fname}: {info.get('error')}"); continue
                     real = info.get("name") or fname
                     if "." not in os.path.basename(fname) and "." in real: fname = fname + os.path.splitext(real)[1]
-                    p, created = _k2_save(c["folder"], sec, fname, data)
+                    if c["folder"] not in idxs: idxs[c["folder"]] = _file_index(c["folder"])
+                    p, created = _k2_save(c["folder"], sec, fname, data, idxs[c["folder"]])
                     man[key] = {"path": p, "at": iso(datetime.now(timezone.utc)), "size": len(data)}
                     if created: new_files.append({"course": c["id"], "folder": c["folder"], "section": sec, "name": os.path.basename(p)})
                     json.dump(man, open(man_p, "w"))
