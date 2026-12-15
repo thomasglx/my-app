@@ -8,6 +8,18 @@ const Todo = (() => {
         NOTES = "state/todo_notes.json", TT = "state/timetable.json", OUT = "state/calendar_out.json";
   const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const tip = text => `<span class="qtip" tabindex="0" data-tip-text="${esc(text)}">?</span>`;
+  // a SKEMA instruction for a class (from the WhatsApp groups): a small ⚠ on the class, the text on hover
+  const warn = text => `<span class="qtip qwarn" tabindex="0" data-tip-text="${esc(text)}">!</span>`;
+  const nrm = x => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  function noticesFor(b, d) {
+    if (!["class", "exam"].includes(b.kind)) return [];
+    const t = nrm(b.title);
+    return ((st.notices || {}).notices || []).filter(n => {
+      const c = nrm(n.course); if (!c || !(t.includes(c) || c.split(" ").filter(w => w.length > 3).slice(0, 2).every(w => t.includes(w)))) return false;
+      if (n.date) return n.date === d;
+      const at = (n.at || "").slice(0, 10); return at && d >= at && d <= addD(at, 7);
+    }).map(n => n.text);
+  }
   const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
   const addD = (s, n) => iso(new Date(new Date(s + "T12:00").getTime() + n * 864e5));
   const today = () => iso(new Date());
@@ -26,8 +38,8 @@ const Todo = (() => {
   const st = { plan: {}, mis: {}, state: {}, rules: {}, notes: {}, tt: {}, open: null, page: "todo", week: null, pop: null, ask: null };
 
   async function load() {
-    const r = await Promise.all([PLAN, MIS, ST, RULES, NOTES, TT].map(p => GH.readJson(p).catch(() => null)));
-    [st.plan, st.mis, st.state, st.rules, st.notes, st.tt] = r.map(x => x || {});
+    const r = await Promise.all([PLAN, MIS, ST, RULES, NOTES, TT, "state/skema/notices.json"].map(p => GH.readJson(p).catch(() => null)));
+    [st.plan, st.mis, st.state, st.rules, st.notes, st.tt, st.notices] = r.map(x => x || {});
     try { await Networking.load(); } catch (e) { /* calls just won't show */ }
   }
   function toast(m, ok) { const t = $("toast"); t.textContent = m; t.className = "toast " + (ok ? "ok" : "bad"); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500); }
@@ -66,7 +78,7 @@ const Todo = (() => {
       `<button class="btn mini ghost" data-td="pop" data-d="${d}" data-id="${id}" title="Move, cancel, tell Claude">⋯</button>`;
   }
   const row = (b, d, cur) => `<div class="tl-row ${b.done && !b.passed ? "done" : ""} ${b.passed ? "passed" : ""} ${cur ? "cur" : ""}"><span class="tl-dot" style="background:${col(b.kind)}"></span>
-    <span class="tl-time">${esc(b.start)}–${esc(b.end)}</span><span class="tl-title">${esc(b.title)}${b.moved && !b.done ? ' <span class="tag">moved</span>' : ""}${b.postponed ? ' <span class="tag">postponed</span>' : ""}${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}${b.detail ? tip(b.detail) : ""}</span>
+    <span class="tl-time">${esc(b.start)}–${esc(b.end)}</span><span class="tl-title">${esc(b.title)}${b.moved && !b.done ? ' <span class="tag">moved</span>' : ""}${b.postponed ? ' <span class="tag">postponed</span>' : ""}${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}${b.detail ? tip(b.detail) : ""}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</span>
     <span class="tl-act">${actions(b, d)}</span></div>`;
 
   /* ---------- MyToDo: today's checklist + missions in 4 blocks ----------
@@ -138,7 +150,7 @@ const Todo = (() => {
     const answered = (st.notes.notes || []).filter(n => n.status === "done" && n.answer && Date.now() - new Date(n.done_at || n.at) < 2 * 864e5).slice(-5).reverse();
     return `<div class="td-grid">
       <div class="net-card td-today"><h3>Today · ${esc(fmtDay(d))} <span class="count">${open.length} to do</span>${tip("Tick a task when it's done. You manage your time: only classes, exams, calls and appointments have a time. A task not ticked stays here the next days until it's done or you remove it (✕).")}</h3>
-        ${fixed.length ? `<div class="td-fixed">${fixed.map(b => `<div class="td-fx"><span class="td-time">${esc(b.start)}</span><span class="tl-dot" style="background:${col(b.kind)}"></span><span>${esc(b.title)}</span>${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}</div>`).join("")}</div>` : ""}
+        ${fixed.length ? `<div class="td-fixed">${fixed.map(b => `<div class="td-fx"><span class="td-time">${esc(b.start)}</span><span class="tl-dot" style="background:${col(b.kind)}"></span><span>${esc(b.title)}</span>${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}</div>`).join("")}</div>` : ""}
         ${clashes.length ? `<div class="clash-box">${clashes.join("")}</div>` : ""}
         <div class="td-list">${open.map(tdItem).join("") || '<div class="empty">Nothing left for today.</div>'}</div>
         ${done.length ? `<details class="td-donebox"><summary>${done.length} done today</summary>${done.map(tdItem).join("")}</details>` : ""}
@@ -177,7 +189,7 @@ const Todo = (() => {
         // ✗ / ✓ on every block of today and earlier: tell MyApp if you did it (not ticked = not done, planned again)
         const tk = false && d <= today() && b.kind !== "busy" ? `<span class="cal-tk">${no ? `<span class="tk-st no">✗</span>` : yes ? `<span class="tk-st yes">✓</span>` : `<button class="tkb" data-td="notdone" data-d="${d}" data-id="${esc(bid)}" title="Not done">✕</button><button class="tkb" data-td="tick" data-d="${d}" data-id="${esc(bid)}" title="Done">✓</button>`}</span>` : "";
         return `<div class="cal-b ${yes ? "done" : ""} ${no ? "notdone" : ""} ${b.passed && !no ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(bid)}">
-          ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}</div>`; }).join("");
+          ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</div>`; }).join("");
       const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("")
         + dayCalls(d).map(c => `<div class="cal-dl call" title="${esc(c.name + (c.firm ? " · " + c.firm : ""))}">📞 ${esc(c.name)}</div>`).join("");
       return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all" style="height:${allH}px">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
@@ -317,7 +329,7 @@ const Todo = (() => {
 
   /* something changed in another tab (a call booked in MyNetworking…): rebuild the calendar and send it to Apple Calendar */
   async function touch() {
-    if (!st.plan.days) { const r = await Promise.all([PLAN, MIS, ST, TT].map(p => GH.readJson(p).catch(() => null))); [st.plan, st.mis, st.state, st.tt] = r.map(x => x || {}); }
+    if (!st.plan.days) { const r = await Promise.all([PLAN, MIS, ST, TT, "state/skema/notices.json"].map(p => GH.readJson(p).catch(() => null))); [st.plan, st.mis, st.state, st.tt, st.notices] = r.map(x => x || {}); }
     exportCal();
     if (($("todo") && !$("todo").hidden) || ($("calendar") && !$("calendar").hidden)) render();
   }
