@@ -8,7 +8,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      24
+// @version      25
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -155,7 +155,7 @@
     const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v24: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v25: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -410,8 +410,10 @@
     if (!/^\/company\/[^/]+/.test(location.pathname)) return;
     const slugC = location.pathname.split("/")[2];
     if (learned["c:" + slugC]) return;
-    const name = ((document.querySelector("main h1") || document.querySelector("h1") || {}).innerText || "").trim();
-    if (!name) return;
+    // the tab title is "Lazard: Posts | LinkedIn" or "Lazard | LinkedIn" on every tab of a company page
+    const name = (((document.querySelector("main h1") || document.querySelector("h1") || {}).innerText || "").trim()
+      || document.title.replace(/\s*\|\s*LinkedIn\s*$/i, "").replace(/:\s*[^:]*$/, "").replace(/^\(\d+\)\s*/, "")).trim();
+    if (!name || /^linkedin$/i.test(name)) return;
     // 1) a link that carries the id (employees, jobs); 2) else the company id the page itself is built on (urn:li:…company:N)
     const hrefs = [...document.querySelectorAll("a[href]")].map(a => decodeURIComponent(a.getAttribute("href") || ""));
     const fromLink = hrefs.map(h => (h.match(/currentCompany=\[?"?(\d+)/) || h.match(/f_C=(\d+)/) || [])[1]).filter(Boolean);
@@ -422,8 +424,8 @@
     learned["c:" + slugC] = 1;
     if (id && name.length <= 90) saveFilter(id, name, "", "");
     // once per version: what the page offered, so a LinkedIn change can be fixed quickly (ids and counts only)
-    if (await GM.getValue("cdebug", "") === "24") return;
-    await GM.setValue("cdebug", "24");
+    if (await GM.getValue("cdebug", "") === "25") return;
+    await GM.setValue("cdebug", "25");
     const t = await token(); if (!t) return;
     const url = `https://api.github.com/repos/${REPO}/contents/state/debug/li_company_page.json`;
     const body = JSON.stringify({ at: new Date().toISOString(), path: location.pathname, name, chosen: id, from_links: fromLink.slice(0, 10), urns: Object.entries(urns).sort((a, b) => b[1] - a[1]).slice(0, 10),
