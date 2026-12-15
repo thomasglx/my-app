@@ -8,7 +8,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      22
+// @version      23
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -388,6 +388,34 @@
      "Current: … at <Company>", and the location lines). Next time, "People · analyst" opens the search already filtered.
      Nothing is clicked; only the ids and names are saved (state/networking_li_filters.json). */
   const learned = {};
+  async function saveFilter(compId, company, geoId, place) {
+    const t = await token(); if (!t) return;
+    const url = `https://api.github.com/repos/${REPO}/contents/state/networking_li_filters.json`;
+    GM.xmlHttpRequest({ method: "GET", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, onload: r => {
+      let doc = { companies: {}, geos: {} }, sha;
+      if (r.status === 200) { const j = JSON.parse(r.responseText); sha = j.sha; try { doc = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g, ""))))); } catch {} }
+      doc.companies = doc.companies || {}; doc.geos = doc.geos || {};
+      if (compId && company && (doc.companies[compId] || {}).label === company) { if (!geoId) return; }
+      if (compId && company) doc.companies[compId] = { label: company, at: new Date().toISOString() };
+      if (geoId && place) doc.geos[geoId] = { label: place, at: new Date().toISOString() };
+      gmPut({ method: "PUT", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "LinkedIn search filter: " + (company || place), content: b64(JSON.stringify(doc, null, 1)), ...(sha ? { sha } : {}), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+        onload: r2 => console.log("[MyApp] search filter learned", company, place, r2.status) });
+    } });
+  }
+  /* v23 (15/12): a company page you open (linkedin.com/company/…) shows "See all N employees", a link that carries the
+     company's id (currentCompany=…). MyApp keeps that id with the page's name, so the Current company filter works for
+     every firm you have looked at. Read only: nothing is clicked, no page is opened. */
+  setInterval(() => {
+    if (!/^\/company\/[^/]+/.test(location.pathname)) return;
+    const a = [...document.querySelectorAll('a[href*="currentCompany"], a[href*="f_C="]')][0]; if (!a) return;
+    const h = decodeURIComponent(a.getAttribute("href") || "");
+    const id = (h.match(/currentCompany=\["?(\d+)/) || h.match(/f_C=(\d+)/) || [])[1];
+    const name = ((document.querySelector("main h1") || {}).innerText || "").trim();
+    if (!id || !name || name.length > 90 || learned["c" + id]) return;
+    learned["c" + id] = 1;
+    saveFilter(id, name, "", "");
+  }, 3000);
   setInterval(async () => {
     if (!location.pathname.startsWith("/search/results/people")) return;
     const q = new URLSearchParams(location.search);
@@ -401,18 +429,7 @@
     const key = comp.join() + "|" + geo.join() + "|" + company + "|" + place;
     if ((!company && comp.length === 1) || (!place && geo.length === 1) || learned[key]) return;
     learned[key] = 1;
-    const t = await token(); if (!t) return;
-    const url = `https://api.github.com/repos/${REPO}/contents/state/networking_li_filters.json`;
-    GM.xmlHttpRequest({ method: "GET", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, onload: r => {
-      let doc = { companies: {}, geos: {} }, sha;
-      if (r.status === 200) { const j = JSON.parse(r.responseText); sha = j.sha; try { doc = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g, ""))))); } catch {} }
-      doc.companies = doc.companies || {}; doc.geos = doc.geos || {};
-      if (company) doc.companies[comp[0]] = { label: company, at: new Date().toISOString() };
-      if (place) doc.geos[geo[0]] = { label: place, at: new Date().toISOString() };
-      gmPut({ method: "PUT", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-        data: JSON.stringify({ message: "LinkedIn search filter: " + (company || place), content: b64(JSON.stringify(doc, null, 1)), ...(sha ? { sha } : {}), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
-        onload: r2 => console.log("[MyApp] search filter learned", company, place, r2.status) });
-    } });
+    saveFilter(company ? comp[0] : "", company, place ? geo[0] : "", place);
   }, 3000);
 
   let pending = "";
