@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 80
+VERSION = 81
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2153,7 +2153,13 @@ def yep_sync(state):
             if e["date"] == o.get("date") and (not o.get("start") or e["start"] == o["start"]) and (not o.get("course") or e["course"] == o["course"]):
                 if "exam" in o: e["exam"] = bool(o["exam"])
                 if o.get("note"): e["note"] = o["note"]
+                if o.get("cancelled"): e["cancelled"] = True
+                if o.get("new_date"): e["date"] = o["new_date"]
+                if o.get("new_start"): e["start"] = o["new_start"]
+                if o.get("new_end"): e["end"] = o["new_end"]
+                if o.get("room"): e["room"] = o["room"]
                 e["title"] = re.sub(r" · exam$", "", e["title"]) + (" · exam" if e["exam"] else "")
+    evs = [e for e in evs if not e.get("cancelled")]
     today = now.strftime("%Y-%m-%d")
     old, sha = gh_doc("state/timetable.json")
     old = old or {}
@@ -2439,6 +2445,8 @@ def skema_sync(state):
             cfg, _ = gh_doc("state/courses.json")
             course_layout(state, (cfg or {}).get("courses") or []); state["layout_v"] = 1; state["layout_at"] = time.time()
         except Exception as e: log("course layout failed:", repr(e)[:200])
+    try: out.append("WhatsApp " + wa_school(state))
+    except Exception as e: log("whatsapp school failed:", repr(e)[:300]); out.append("WhatsApp error: " + str(e)[:100])
     for name, fn in (("YEP", yep_sync), ("K2", k2_sync)):
         try: out.append(f"{name} {fn(state)}")
         except Exception as e:
@@ -2447,6 +2455,112 @@ def skema_sync(state):
             log(name, "failed:", repr(e)[:300]); out.append(f"{name} error: {msg}")
             if "sign-in: mfa" in msg: break
     return " · ".join(out)
+
+
+# ------------------------------------------------------------------ SKEMA WhatsApp groups (asked by Thomas on 15/12)
+# A few times a day, the new messages of his SKEMA groups (AM, MSc FMI Community, FMI Paris, FMI Paris 26-27, job offers &
+# events) are read; Claude keeps only what matters: a class moved/cancelled/new room (→ timetable + notification), an exam,
+# a deadline or an event to attend (→ MyToDo), an instruction for a class (→ notices shown with the class). Nothing else.
+# "SKEMA Finance Application" (off-cycle internships) is left for MyOffers (to be done).
+WA_SCHOOL = re.compile(r"skema|fmi|^\s*AM\b|asset management", re.I)
+WA_SCHOOL_SKIP = re.compile(r"finance application", re.I)
+WA_HOURS = (8, 13, 19)
+
+WA_TOOL = {"name": "school_updates", "description": "What matters for Thomas in these SKEMA group messages",
+  "input_schema": {"type": "object", "properties": {
+    "class_changes": {"type": "array", "description": "A class or exam of HIS programme (MSc FMI Paris, Asset Management track) moved, cancelled, new room or a new session. Only when the message clearly says so.",
+      "items": {"type": "object", "properties": {"course": {"type": "string"}, "date": {"type": "string", "description": "YYYY-MM-DD of the class as it is in the timetable"},
+        "start": {"type": "string", "description": "HH:MM as in the timetable (old time)"}, "new_date": {"type": "string"}, "new_start": {"type": "string"}, "new_end": {"type": "string"},
+        "room": {"type": "string"}, "cancelled": {"type": "boolean"}, "exam": {"type": "boolean"}, "source_quote": {"type": "string"}}, "required": ["course", "date", "source_quote"]}},
+    "todo": {"type": "array", "description": "An exam, a deadline, a submission, a quiz, a form to fill, or an event he must or should attend (with its date). Not general news, not optional promotions.",
+      "items": {"type": "object", "properties": {"title": {"type": "string", "description": "short, in English, starts with the course or event"}, "date": {"type": "string"},
+        "time": {"type": "string"}, "course": {"type": "string"}, "kind": {"type": "string", "enum": ["exam", "deadline", "event", "admin"]}, "source_quote": {"type": "string"}}, "required": ["title", "date", "kind", "source_quote"]}},
+    "notices": {"type": "array", "description": "A practical instruction for a specific coming class (bring a calculator, read chapter 3, the quiz covers…, Teams link change).",
+      "items": {"type": "object", "properties": {"course": {"type": "string"}, "date": {"type": "string"}, "text": {"type": "string"}}, "required": ["text"]}}},
+    "required": ["class_changes", "todo", "notices"]}}
+
+WA_SYSTEM = """You read messages from Thomas Galoux's SKEMA WhatsApp groups (MSc Financial Markets & Investments, Paris, Asset Management track).
+Return only what changes what he must do: class changes, exams, deadlines, events to attend, instructions for a class. Ignore chit-chat,
+questions without an answer, other campuses or tracks (Investment Banking, other programmes), job ads, and anything already past.
+When unsure, leave it out: a wrong change in his timetable is worse than a missed message. Dates as YYYY-MM-DD, times HH:MM (Paris).
+Use the course names of his timetable below."""
+
+
+def wa_school(state):
+    now = datetime.now()
+    slot = next((h for h in reversed(WA_HOURS) if now.hour >= h), None)
+    key = f"{now:%Y-%m-%d}-{slot}"
+    if slot is None or state.get("wa_school_slot") == key: return state.get("wa_school_status", "ok")
+    state["wa_school_slot"] = key
+    c = ro(PATHS["whatsapp"])
+    last = state.get("wa_school_pk") or 0
+    since = ((now - timedelta(days=7)).astimezone(timezone.utc) - APPLE_EPOCH).total_seconds()
+    rows = c.execute("""SELECT w.Z_PK, w.ZTEXT, w.ZMESSAGEDATE, s.ZPARTNERNAME, w.ZISFROMME
+                        FROM ZWAMESSAGE w JOIN ZWACHATSESSION s ON w.ZCHATSESSION = s.Z_PK
+                        WHERE s.ZCONTACTJID LIKE '%@g.us' AND w.Z_PK > ? AND w.ZMESSAGEDATE > ? AND w.ZTEXT IS NOT NULL
+                        ORDER BY w.Z_PK""", (last, since)).fetchall()
+    c.close()
+    groups = {}
+    top = last
+    for pk, text, date, gname, mine in rows:
+        top = max(top, pk)
+        g = gname or ""
+        if not WA_SCHOOL.search(g) or WA_SCHOOL_SKIP.search(g) or len((text or "").strip()) < 8: continue
+        groups.setdefault(g, []).append(f"[{apple_time(date).astimezone():%a %d/%m %H:%M}] {'(Thomas) ' if mine else ''}{text.strip()[:700]}")
+    state["wa_school_pk"] = top
+    n = sum(len(v) for v in groups.values())
+    if not n:
+        state["wa_school_status"] = "ok (nothing new)"; return state["wa_school_status"]
+    key_api = secret("myapp-anthropic")
+    if not key_api: return "error: no Anthropic key"
+    tt, _ = gh_doc("state/timetable.json")
+    today = now.strftime("%Y-%m-%d"); end = (now + timedelta(days=60)).strftime("%Y-%m-%d")
+    cls = [f"{x['date']} {x['start']}-{x['end']} {x['title']} ({x.get('room', '')})" for x in (tt or {}).get("classes", []) if today <= x["date"] <= end]
+    user = (f"Today: {now:%A %Y-%m-%d %H:%M}.\n\nHis timetable (next 60 days):\n" + ("\n".join(cls) or "(nothing published yet)") + "\n\n"
+            + "\n\n".join(f"## Group: {g}\n" + "\n".join(v[-150:]) for g, v in groups.items()))
+    out, usage, _ = anthropic_msg(key_api, WA_SYSTEM, [{"role": "user", "content": user[:60000]}], max_tokens=2500,
+                                  tools=[WA_TOOL], tool_choice={"type": "tool", "name": "school_updates"}, model=DRAFT_MODEL)
+    try: res = json.loads(out)
+    except Exception: return "error: unreadable answer"
+    msgs = []
+    ch = [x for x in res.get("class_changes") or [] if re.match(r"\d{4}-\d\d-\d\d$", x.get("date", "")) and x["date"] >= today]
+    if ch:
+        cfg, _ = gh_doc("state/courses.json"); courses = (cfg or {}).get("courses") or []
+        def mut(d):
+            d = d or {}; ov = d.get("overrides") or []
+            for x in ch:
+                cc = _course_for(x["course"], courses) or next((c for c in courses if _norm(c["name"]) in _norm(x["course"])), None)
+                o = {"date": x["date"], "source": "whatsapp", "note": "WhatsApp: " + x.get("source_quote", "")[:200], "at": iso(datetime.now(timezone.utc))}
+                if cc: o["course"] = cc["id"]
+                for k in ("start", "new_date", "new_start", "new_end", "room", "cancelled", "exam"):
+                    if x.get(k) not in (None, ""): o[k] = x[k]
+                ov.append(o)
+                msgs.append(f"{x['course']} {x['date'][8:]}/{x['date'][5:7]}" + (" annulé" if x.get("cancelled") else
+                            f" → {x.get('new_date', x['date'])[8:]}/{x.get('new_date', x['date'])[5:7]} {x.get('new_start', '')}" if x.get("new_start") or x.get("new_date") else "")
+                            + (f" salle {x['room']}" if x.get("room") else "") + (" (examen)" if x.get("exam") else ""))
+            d["overrides"] = ov; return d
+        gh_update("state/timetable_overrides.json", mut, "Timetable: changes from WhatsApp")
+        state["yep_at"] = 0                                  # rebuild the timetable at the next pass
+    todo = [x for x in res.get("todo") or [] if re.match(r"\d{4}-\d\d-\d\d$", x.get("date", "")) and x["date"] >= today]
+    if todo:
+        def mut2(d):
+            d = d or {}; ms = d.get("missions") or []; ids = {m["id"] for m in ms}
+            for x in todo:
+                mid = "m-wa-" + hashlib.sha1((x["title"].lower() + x["date"]).encode()).hexdigest()[:10]
+                if mid in ids: continue
+                ms.append({"id": mid, "deadline": x["date"], "title": x["title"], "steps": (f"{x['time']} · " if x.get("time") else "") + "From WhatsApp: " + x.get("source_quote", "")[:220],
+                           "prio": 1 if x["kind"] in ("exam", "deadline") else 2, "hours": 1, "cat": "school", "source": "whatsapp"})
+                ids.add(mid); msgs.append(f"{x['title']} ({x['date'][8:]}/{x['date'][5:7]})")
+            d["missions"] = ms; return d
+        gh_update("state/todo.json", mut2, "MyToDo: from SKEMA WhatsApp")
+    notes = [x for x in res.get("notices") or [] if x.get("text")]
+    if notes:
+        gh_update("state/skema/notices.json", lambda d: {"notices": ([dict(x, at=iso(datetime.now(timezone.utc))) for x in notes] + ((d or {}).get("notices") or []))[:100]},
+                  "SKEMA notices from WhatsApp")
+        msgs += [x["text"][:80] for x in notes]
+    if msgs: notify("SKEMA (WhatsApp)", " · ".join(msgs)[:220])
+    state["wa_school_status"] = f"ok ({n} messages read, {len(ch)} class changes, {len(todo)} to-dos, {len(notes)} notices)"
+    return state["wa_school_status"]
 
 
 def process_tour(state):
