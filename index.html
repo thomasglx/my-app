@@ -22,6 +22,7 @@
       <nav>
         <a class="nav-item" data-section="news" href="#news"><span class="nav-ico">✦</span><span>MyNews</span><span class="nav-badge gold" id="nav-news"></span></a>
         <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>MyToDo</span></a>
+        <a class="nav-item" data-section="courses" href="#courses"><span class="nav-ico">✎</span><span>MyCourses</span></a>
         <a class="nav-item" data-section="calendar" href="#calendar"><span class="nav-ico">▦</span><span>MyCalendar</span></a>
         <a class="nav-item" data-section="offers" href="#offers">
           <span class="nav-ico">◇</span><span>MyOffers</span><span class="nav-badge gold" id="nav-actions" title="Actions needed"></span><span class="nav-badge" id="nav-count" title="Offers to apply to"></span>
@@ -80,6 +81,13 @@
         <header class="page-head"><div><h1>MyToDo<span class="qtip" tabindex="0" data-tip-text="Do what is in Now. Tick it when done: the rest of the day rebuilds itself.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-todo-refresh">↻ Refresh</button></header>
         <div id="todo-body"></div>
+      </section>
+
+      <!-- MyCourses -->
+      <section id="courses" hidden>
+        <header class="page-head"><div><h1>MyCourses<span class="qtip" tabindex="0" data-tip-text="One tab per course: record the class, add the slides and your notes, and Claude writes that lecture into the course notes with your notes skill.">?</span></h1></div>
+          <button class="btn ghost refresh" id="btn-courses-refresh">↻ Refresh</button></header>
+        <div id="courses-body"></div>
       </section>
 
       <!-- Calendar -->
@@ -150,6 +158,7 @@
   <script src="js/networking.js?v=202612061622"></script>
   <script src="js/planner.js?v=202612061622"></script>
   <script src="js/todo.js?v=202612061622"></script>
+  <script src="js/courses.js?v=202612150900"></script>
   <script src="js/news.js?v=202612061622"></script>
   <script src="js/app.js?v=202612061622"></script>
 </body>

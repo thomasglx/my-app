@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 70
+VERSION = 71
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -829,6 +829,7 @@ def read_app_recordings(state, people):
     # recordings already moved to Calls Audio but forgotten (a run stopped half-way): pick them up again
     found = [(f, False) for f in sorted(glob.glob(os.path.join(DOWNLOADS, "MyApp-call__*")))]
     found += [(f, True) for f in sorted(glob.glob(os.path.join(audio_dir, "Call__*"))) if app_uid(os.path.basename(f)) not in vm]
+    n += read_class_recordings(state)
     for f, moved in found:
         m = re.match(r"(?:MyApp-call|Call)__(.+?)__(.*?)__(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})\.(m4a|mp4|webm)$", os.path.basename(f))
         if not m or time.time() - os.path.getmtime(f) < 20: continue          # still being written
@@ -856,6 +857,38 @@ def read_app_recordings(state, people):
                    "duration": dur, "path": dest, "source": "app"}
         save_state(state)                                                     # never lose a recording that has left Downloads
         notify("Call recording received", f"{vm[uid]['name']} · {dur // 60} min. Transcribing on your Mac, then the recap comes at the next Claude run.")
+        n += 1
+    return n
+
+
+CLASS_DIR = os.environ.get("MYAPP_CLASSDIR", os.path.join(HOME, "Documents/SKEMA S3/Class recordings"))
+
+
+def read_class_recordings(state):
+    """Classes recorded with ● Record this class in MyApp → MyCourses (Downloads/MyApp-class__<course id>__<Course>__<date>_<HHhMM>.m4a).
+       The audio moves to Documents/SKEMA S3/Class recordings/<Course>/, Whisper transcribes it on the Mac, and the transcript
+       goes to MyApp (state/courses/<id>/transcripts/), ready for the notes skill. Not used for call recaps."""
+    vm = state.setdefault("vm", {}); n = 0
+    for f in sorted(glob.glob(os.path.join(DOWNLOADS, "MyApp-class__*"))):
+        m = re.match(r"MyApp-class__(.+?)__(.*?)__(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})\.(m4a|mp4|webm)$", os.path.basename(f))
+        if not m or time.time() - os.path.getmtime(f) < 20: continue
+        cid, cname, d, hh, mi, ext = m.groups()
+        if ext == "webm": log("webm recording not supported (use Safari):", f); continue
+        uid = "cls-" + hashlib.sha1(os.path.basename(f).encode()).hexdigest()[:10]
+        if uid in vm: continue
+        wav = os.path.join(DIR, "audio", uid + ".wav"); os.makedirs(os.path.join(DIR, "audio"), exist_ok=True)
+        subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", f, wav], check=True, capture_output=True)
+        dest_dir = os.path.join(CLASS_DIR, cname.replace("-", " ")); os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, os.path.basename(f).replace("MyApp-class__", "Class__")); os.replace(f, dest)
+        import wave as _w
+        with _w.open(wav) as w: dur = int(w.getnframes() / w.getframerate())
+        if dur < 60:
+            vm[uid] = {"status": "skipped", "why": "test (< 1 min)", "path": dest}; os.remove(wav); save_state(state); continue
+        start = datetime.fromisoformat(f"{d}T{hh}:{mi}:00").astimezone()
+        vm[uid] = {"status": "converted", "kind": "class", "course": cid, "name": cname.replace("-", " "), "person": "", "start": iso(start),
+                   "duration": dur, "path": dest, "source": "app"}
+        save_state(state)
+        notify("Class recording received", f"{vm[uid]['name']} · {dur // 60} min. Transcribing on your Mac.")
         n += 1
     return n
 
@@ -920,7 +953,21 @@ def transcription_queue(state, vm_status=""):
     for uid, st in vm.items():
         if st.get("status") not in ("converted", "transcribing"): continue
         wav = os.path.join(DIR, "audio", uid + ".wav"); out = os.path.join(DIR, "audio", uid + ".json")
-        if os.path.exists(out):
+        if os.path.exists(out) and st.get("kind") == "class":
+            res = json.load(open(out))
+            key_ = f"{st['start'][:16].replace(':', 'h')}_{uid[-6:]}"
+            doc = {"course": st["course"], "course_name": st["name"], "start": st["start"], "duration_min": round(st.get("duration", 0) / 60),
+                   "language": res.get("language"), "text": res.get("text", ""), "audio": os.path.basename(st.get("path", "")), "at": iso(datetime.now(timezone.utc))}
+            if not DRY:
+                gh(f"state/courses/{st['course']}/transcripts/{key_}.json", "PUT", {"message": f"Class transcript: {st['name']}",
+                   "content": base64.b64encode(json.dumps(doc, ensure_ascii=False, indent=1).encode()).decode(),
+                   "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            st.update({"status": "done", "transcript": key_}); save_state(state)
+            for f in (wav, out):
+                try: os.remove(f)
+                except OSError: pass
+            notify("Class transcribed", f"{st['name']}: the transcript is in MyApp → MyCourses.")
+        elif os.path.exists(out):
             res = json.load(open(out))
             key_ = f"{st['start'][:10]}_{st['person']}_{uid[-6:]}"
             doc = {"person": st["person"], "name": st["name"], "firm": st.get("firm", ""), "call_at": st["start"],

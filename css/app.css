@@ -986,3 +986,26 @@ mark.nw-cm.answered { background: #DDF1E4; border-bottom-color: #2E7D4F; } mark.
 .act-sys.note { align-self: stretch; border-radius: 8px; text-align: left; color: #555; }
 .psec .grow { flex: 1; }
 .action-btns .btn.action-x { min-width: 0; padding-left: 12px; padding-right: 12px; margin-left: auto; }
+
+/* MyCourses */
+.course-tabs { margin: 4px 0 14px; display: flex; gap: 6px; flex-wrap: wrap; }
+.cbox { background: var(--panel, #fff); border: 1px solid var(--line, #e6e1d6); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+.cbox .card-h { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.cbox .card-h h3 { margin: 0; font-size: 15px; }
+.cbox .grow, .cfile .grow { flex: 1; }
+.course-head { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.ch-info { flex: 1; min-width: 240px; }
+.ch-row { display: flex; gap: 10px; font-size: 14px; padding: 3px 0; }
+.ch-row .kf-k { width: 82px; color: #888; font-size: 12px; padding-top: 2px; }
+.ch-rec { text-align: right; }
+.ch-rec .hint { max-width: 300px; margin-left: auto; }
+.btn.rec-on { background: #C0392B; color: #fff; border-color: #C0392B; }
+.cfile { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line, #eee); font-size: 13.5px; flex-wrap: wrap; }
+.cfile:first-of-type { border-top: 0; }
+.cf-ico { width: 20px; text-align: center; }
+.cf-n { font-weight: 500; }
+.cfile .pill { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #f1eee7; color: #666; }
+.cfile .pill.ok { background: #e6f0e4; color: #2f5a2b; }
+.res-panel { border-color: #C0392B66; background: #fffaf8; }
+.res-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.res-panel textarea { width: 100%; margin-top: 8px; box-sizing: border-box; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line, #ddd); }

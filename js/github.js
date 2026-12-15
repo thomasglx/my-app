@@ -97,7 +97,20 @@ const GH = (() => {
     if (!res.ok) throw new GhError(`GitHub error ${res.status} reading ${path}`, res.status);
     return res.blob();
   }
+  // Any file (PDF, Word…) from an ArrayBuffer; replaces it if it exists
+  async function putFile(path, buf, message) {
+    const bytes = new Uint8Array(buf); let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    let sha; try { const r = await call(path); if (r.ok) sha = (await r.json()).sha; } catch {}
+    const body = { message, content: btoa(bin), committer: { name: "MyApp", email: "myapp@users.noreply.github.com" }, ...(sha ? { sha } : {}) };
+    const res = await call(path, { method: "PUT", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+    if (!res.ok) throw new GhError(`GitHub error ${res.status} saving ${path}`, res.status);
+  }
+  async function removeFile(path, message) {
+    const r = await call(path); if (!r.ok) return; const sha = (await r.json()).sha;
+    await call(path, { method: "DELETE", body: JSON.stringify({ message, sha, committer: { name: "MyApp", email: "myapp@users.noreply.github.com" } }), headers: { "Content-Type": "application/json" } });
+  }
   // Folder listing ([{name, path, sha}]); null if the folder doesn't exist
   async function list(path) { return cached(path, "application/vnd.github+json", r => r.json()); }
-  return { getToken, setToken, readJson, readBlob, updateJson, list, GhError };
+  return { getToken, setToken, readJson, readBlob, updateJson, list, putFile, removeFile, GhError };
 })();
