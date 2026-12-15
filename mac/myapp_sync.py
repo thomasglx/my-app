@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 83
+VERSION = 84
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -94,7 +94,7 @@ def gh(path, method="GET", body=None, raw=False, text=False):
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     req.add_header("Accept", "application/vnd.github.raw+json" if raw else "application/vnd.github+json")
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=180 if method == "PUT" else 30) as r:
             data = r.read()
             if text: return data.decode("utf-8")
             return json.loads(data) if data else {}
@@ -2569,6 +2569,122 @@ def wa_school(state):
     return state["wa_school_status"]
 
 
+# ------------------------------------------------------------------ Course notes in Word (Thomas, 15/12)
+# MyApp → "Open in Word" is a myapp:// link: a tiny app made here (MyApp Opener, in ~/Applications) receives it and opens
+# SKEMA S3/<course>/1 Notes/<file>.docx in Word at once. That file and the one in MyApp are kept the same: you save in Word →
+# it goes to MyApp (and GitHub remakes the PDF from it, so Print = your Word); new notes built by Claude → they come down here
+# (your previous file is kept in 1 Notes/_Previous versions). Nothing is ever deleted.
+OPENER = os.path.join(HOME, "Applications", "MyApp Opener.app")
+LSREG = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+def ensure_opener(state):
+    if state.get("opener_v") == 1 and os.path.isdir(OPENER): return "ok"
+    import plistlib
+    me = os.path.abspath(__file__)
+    src = ('on open location u\n  do shell script quoted form of "' + sys.executable + '" & " " & quoted form of "' + me
+           + '" & " --open " & quoted form of u & " > /dev/null 2>&1 &"\nend open location\n')
+    os.makedirs(os.path.dirname(OPENER), exist_ok=True)
+    r = subprocess.run(["/usr/bin/osacompile", "-o", OPENER, "-e", src], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0: return "error: osacompile " + r.stderr[:120]
+    pl = os.path.join(OPENER, "Contents", "Info.plist")
+    with open(pl, "rb") as f: info = plistlib.load(f)
+    info.update({"CFBundleIdentifier": "com.myapp.opener", "CFBundleName": "MyApp Opener", "LSUIElement": True,
+                 "CFBundleURLTypes": [{"CFBundleURLName": "MyApp links", "CFBundleURLSchemes": ["myapp"]}]})
+    with open(pl, "wb") as f: plistlib.dump(info, f)
+    subprocess.run(["/usr/bin/codesign", "--force", "--deep", "-s", "-", OPENER], capture_output=True, timeout=60)
+    subprocess.run([LSREG, "-f", OPENER], capture_output=True, timeout=60)
+    state["opener_v"] = 1
+    log("MyApp Opener installed (myapp:// links open your notes in Word)")
+    return "ok (installed)"
+
+
+def handle_open(url):
+    """myapp://open?course=fe&what=notes|cheat|folder → open the file in Word (or the folder in Finder)."""
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    cid, what = (q.get("course") or [""])[0], (q.get("what") or ["notes"])[0]
+    try: state = json.load(open(os.path.join(DIR, "state.json")))
+    except Exception: state = {}
+    c = (state.get("course_notes") or {}).get(cid) or {}
+    if not c.get("folder"):
+        notify("MyApp", "This course isn't on your Mac yet: wait a minute and try again."); return
+    base = os.path.join(SKEMA_ROOT, c["folder"])
+    if what == "folder": subprocess.run(["/usr/bin/open", base]); return
+    name = c.get("notes_file", "") if what == "notes" else c.get("cheat_file", "")
+    p = os.path.join(base, "1 Notes", name + ".docx")
+    if not os.path.exists(p):
+        notify("MyApp", "The Word file isn't on your Mac yet (it comes within a few minutes)."); subprocess.run(["/usr/bin/open", os.path.join(base, "1 Notes")]); return
+    r = subprocess.run(["/usr/bin/open", "-a", "Microsoft Word", p], capture_output=True)
+    if r.returncode != 0: subprocess.run(["/usr/bin/open", p])
+
+
+def _blob_sha(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def notes_sync(state):
+    """Both ways for <course>/1 Notes/<Course>_Notes.docx and _Cheat_Sheet.docx; the PDFs come down only."""
+    if time.time() - state.get("ns_at", 0) < 120: return state.get("ns_status", "ok")
+    state["ns_at"] = time.time()
+    cfg, _ = gh_doc("state/courses.json")
+    rec = state.setdefault("ns", {}); n_up = n_down = 0; msgs = []
+    meta_up = {}
+    cn = state.setdefault("course_notes", {})
+    for c in (cfg or {}).get("courses") or []:
+        if not c.get("folder") or not c.get("notes_file"): continue
+        cheat = re.sub(r"_Notes$", "", c["notes_file"]) + "_Cheat_Sheet"
+        cn[c["id"]] = {"folder": c["folder"], "notes_file": c["notes_file"], "cheat_file": cheat}
+        listing = gh(f"state/courses/{c['id']}") or []
+        if not isinstance(listing, list): continue
+        remote = {x["name"]: x for x in listing if x.get("type") == "file"}
+        ndir = os.path.join(SKEMA_ROOT, c["folder"], "1 Notes")
+        for what, base in (("notes", c["notes_file"]), ("cheat", cheat)):
+            for ext in ("docx", "pdf"):
+                name = f"{base}.{ext}"; key = f"{c['id']}/{name}"; r = rec.get(key) or {}
+                lp = os.path.join(ndir, name); rm = remote.get(name)
+                if not rm and not os.path.exists(lp): continue
+                os.makedirs(ndir, exist_ok=True)
+                l_exists = os.path.exists(lp)
+                l_mtime = os.path.getmtime(lp) if l_exists else 0
+                l_changed = l_exists and abs(l_mtime - r.get("mtime", 0)) > 1
+                r_changed = bool(rm) and rm["sha"] != r.get("sha")
+                if l_changed and time.time() - l_mtime < 20: continue          # Word is still writing
+                if not l_exists and rm:                                         # first time: bring it down
+                    data = gh_bytes(rm["path"]); open(lp, "wb").write(data)
+                    rec[key] = {"sha": rm["sha"], "mtime": os.path.getmtime(lp)}; n_down += 1; continue
+                lsha = _blob_sha(open(lp, "rb").read()) if (l_changed or not r) else r.get("sha")
+                if rm and lsha == rm["sha"]:
+                    rec[key] = {"sha": rm["sha"], "mtime": l_mtime}; continue
+                if ext == "pdf":                                                 # PDFs only come down
+                    if r_changed:
+                        data = gh_bytes(rm["path"]); open(lp, "wb").write(data)
+                        rec[key] = {"sha": rm["sha"], "mtime": os.path.getmtime(lp)}; n_down += 1
+                    continue
+                if l_changed and not r_changed and r:                           # you saved in Word → MyApp
+                    data = open(lp, "rb").read()
+                    res = gh_put(f"state/courses/{c['id']}/{name}", None, f"Notes edited in Word: {c['name']} ({what})",
+                                 sha=rm["sha"] if rm else None, raw_bytes=data)
+                    sha = ((res or {}).get("content") or {}).get("sha") or _blob_sha(data)
+                    rec[key] = {"sha": sha, "mtime": l_mtime}; n_up += 1
+                    meta_up.setdefault(c["id"], {})[f"{what}_docx_at"] = iso(datetime.now(timezone.utc))
+                    meta_up[c["id"]]["edited_in_word"] = True
+                elif r_changed and (not l_changed or not r):                    # new version from MyApp → here
+                    old = os.path.join(ndir, "_Previous versions"); os.makedirs(old, exist_ok=True)
+                    if l_exists: os.replace(lp, os.path.join(old, f"{base} (until {datetime.now():%Y-%m-%d %Hh%M}).{ext}"))
+                    data = gh_bytes(rm["path"]); open(lp, "wb").write(data)
+                    rec[key] = {"sha": rm["sha"], "mtime": os.path.getmtime(lp)}; n_down += 1
+                elif l_changed and r_changed:                                   # both changed: keep yours, put the new one beside it
+                    alt = os.path.join(ndir, f"{base} (new version from MyApp {datetime.now():%Y-%m-%d}).{ext}")
+                    open(alt, "wb").write(gh_bytes(rm["path"]))
+                    rec[key] = {"sha": rm["sha"], "mtime": l_mtime}
+                    msgs.append(f"{c['name']}: you edited the notes while new ones were made; both are in 1 Notes")
+    for cid, m in meta_up.items():
+        gh_update(f"state/courses/{cid}/notes_meta.json", lambda d, m=m: {**(d or {}), **m}, "Notes edited in Word (dates)")
+    for t in msgs: notify("MyApp notes", t)
+    state["ns_status"] = f"ok ({n_up} up, {n_down} down)" if n_up or n_down else "ok"
+    return state["ns_status"]
+
+
 def process_tour(state):
     """Assisted tour, run by your Mac (MyApp itself can't steer a Safari window): every 1-3 minutes, the next profile opens
        in one Safari window kept for the tour, so your Safari script saves it. MyApp starts and stops it (state/tour.json)."""
@@ -3806,6 +3922,11 @@ def main():
     except Exception as e:
         sources["tour"] = "error: " + str(e)[:120]; log("tour failed:", repr(e))
     try:
+        ensure_opener(state)
+        sources["notes_word"] = notes_sync(state)
+    except Exception as e:
+        sources["notes_word"] = "error: " + str(e)[:120]; log("notes sync failed:", repr(e)[:300])
+    try:
         sources["skema"] = skema_sync(state)
     except Exception as e:
         sources["skema"] = "error: " + str(e)[:120]; log("skema failed:", repr(e))
@@ -3951,6 +4072,8 @@ def self_update():
 
 
 if __name__ == "__main__":
+    if "--open" in sys.argv:                 # a myapp:// link (MyApp Opener): open the file and stop
+        handle_open(sys.argv[sys.argv.index("--open") + 1]); sys.exit(0)
     self_update()
     try:
         main()
