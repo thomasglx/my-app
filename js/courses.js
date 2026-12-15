@@ -56,7 +56,7 @@ const Courses = (() => {
         <div class="ch-rec">
           ${recOn ? `<button class="btn rec-on" data-crec="${esc(c.id)}">■ Stop · <span id="crec-t">0:00</span></button><button class="btn ghost mini" data-crecx title="Discard this recording">✕</button>`
                   : `<button class="btn primary" data-crec="${esc(c.id)}" ${st.rec ? "disabled" : ""}>● Record this class</button>`}
-          <div class="hint">${recOn ? "Keep this window open. Saved to Downloads when you press Stop; your Mac transcribes it." : "Put the Mac near the teacher. Your Mac transcribes it after the class."}</div>
+          <div class="hint">${recOn ? "Keep this window open until you press Stop." : "Put the Mac near the teacher. The audio and its transcript go to Documents › SKEMA S3 › Class recordings."}</div>
         </div>
       </div>
       <div class="cbox"><div class="card-h"><h3>Notes</h3><span class="grow"></span>
@@ -74,7 +74,7 @@ const Courses = (() => {
             <span class="pill ${tr ? "ok" : ""}">${tr ? "✓ transcript" : "⏳ transcribing on your Mac"}</span>
             <span class="pill">${(x.files || []).length} resource${(x.files || []).length === 1 ? "" : "s"}</span>
             <span class="pill ${x.status === "done" ? "ok" : ""}">${SLBL[x.status] || x.status}</span><span class="grow"></span>
-            ${x.status !== "done" ? `<button class="btn mini" data-cres="${esc(x.id)}">Resources</button>` : ""}
+            ${!["done", "building"].includes(x.status) ? `<button class="btn mini" data-cres="${esc(x.id)}">Add resources</button>` : ""}
             ${tr ? `<button class="btn mini" data-ccopy="${esc(tr.path)}">Copy text</button><button class="btn mini" data-ctxt="${esc(tr.path)}">.txt</button>` : ""}</div>`; }).join("")
           : `<div class="empty">No class recorded yet. Press ● Record this class at the start of the class.</div>`}
       </div>
@@ -94,13 +94,13 @@ const Courses = (() => {
   }
   // what the notes skill needs besides the recording: the slides, your notes and schemes (photos), anything the teacher stressed
   function resPanel(c, x) {
-    return `<div class="cbox res-panel"><div class="card-h"><h3>Class of ${esc(fmtD(x.date))} · ${esc(x.start)}: what did you use?</h3></div>
-      <div class="hint">Add everything the notes should be built from: the slides, your handwritten notes and schemes (photos), any code or exercise. Then press Make the notes: Claude writes this lecture with your notes skill at the next run and adds it to the course file.</div>
+    return `<div class="cbox res-panel"><div class="card-h"><h3>Add resources · class of ${esc(fmtD(x.date))} · ${esc(x.start)}</h3></div>
+      <div class="hint">Everything the notes must be built from: the slides, your handwritten notes and schemes (photos), any code or exercise. You can add more at any time, until you press Make the notes. The transcript is already saved on your Mac (Documents › SKEMA S3 › Class recordings › ${esc(c.name)}), whatever you choose.</div>
       <div class="res-files">${(x.files || []).map(f => `<span class="pchip">${/\.(jpe?g|png|heic)$/i.test(f) ? "🖼" : "📄"} ${esc(f.split("/").pop())}</span>`).join("") || `<span class="muted small">No file yet</span>`}</div>
       <div class="comp-btns"><label class="btn mini">+ Slides / files<input type="file" data-resup="${esc(x.id)}" multiple accept=".pdf,.pptx,.ppt,.docx,.xlsx,.py,.ipynb,.md,.txt" hidden></label>
         <label class="btn mini">+ Photos of my notes / schemes<input type="file" data-resup="${esc(x.id)}" multiple accept="image/*" hidden></label></div>
       <textarea id="res-note" rows="2" placeholder="Anything else? (what the teacher stressed, exam hints, what to skip…)">${esc(x.note || "")}</textarea>
-      <div class="comp-btns"><button class="btn mini ghost" data-resskip="${esc(x.id)}">No notes for this class</button><span class="grow"></span>
+      <div class="comp-btns"><button class="btn mini ghost" data-resskip="${esc(x.id)}">No notes for this class</button><span class="muted small">${x.status === "ready" ? "Notes queued: you can still add resources before the run." : ""}</span><span class="grow"></span>
         <button class="btn mini ghost" data-reslater="${esc(x.id)}">Later</button>
         <button class="btn mini primary" data-resgo="${esc(x.id)}">Make the notes</button></div></div>`;
   }
@@ -144,7 +144,7 @@ const Courses = (() => {
       const c = st.cfg.courses.find(x => x.id === r.course), sid = stamp.replace("_", "T");
       saveSess(c, sid, { date: stamp.slice(0, 10), start: stamp.slice(11).replace("h", ":"), minutes: Math.round((Date.now() - r.start) / 60000), status: "needs_resources", files: [], at: new Date().toISOString() })
         .then(() => { st.open = sid; render(); }).catch(() => {});
-      toast(`Saved to Downloads (${Math.round((Date.now() - r.start) / 60000)} min). Now add the slides and your notes for this class.`, true);
+      toast(`Saved (${Math.round((Date.now() - r.start) / 60000)} min). Your Mac transcribes it into your Class recordings folder. Add the resources when you have them.`, true);
     };
     try { r.mr.stop(); } catch {}
     r.stream.getTracks().forEach(t => t.stop()); try { r.lock?.release(); } catch {}

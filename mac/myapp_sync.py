@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 71
+VERSION = 72
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -962,11 +962,17 @@ def transcription_queue(state, vm_status=""):
                 gh(f"state/courses/{st['course']}/transcripts/{key_}.json", "PUT", {"message": f"Class transcript: {st['name']}",
                    "content": base64.b64encode(json.dumps(doc, ensure_ascii=False, indent=1).encode()).decode(),
                    "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}})
+            try:   # the transcript as a file on the Mac, next to the audio, whatever happens with the notes
+                txt = os.path.splitext(st.get("path") or os.path.join(CLASS_DIR, st["name"], "Class__" + key_))[0] + ".txt"
+                os.makedirs(os.path.dirname(txt), exist_ok=True)
+                head = f"{st['name']} · class of {st['start'][:10]} {st['start'][11:16]} · {round(st.get('duration', 0) / 60)} min · language: {res.get('language')}\n\n"
+                open(txt, "w", encoding="utf-8").write(head + res.get("text", "") + "\n"); st["txt"] = txt
+            except Exception as e: log("class transcript file failed:", repr(e))
             st.update({"status": "done", "transcript": key_}); save_state(state)
             for f in (wav, out):
                 try: os.remove(f)
                 except OSError: pass
-            notify("Class transcribed", f"{st['name']}: the transcript is in MyApp → MyCourses.")
+            notify("Class transcribed", f"{st['name']}: transcript saved in Documents › SKEMA S3 › Class recordings, and in MyApp → MyCourses.")
         elif os.path.exists(out):
             res = json.load(open(out))
             key_ = f"{st['start'][:10]}_{st['person']}_{uid[-6:]}"
