@@ -80,7 +80,7 @@ const Courses = (() => {
     if (!st.cur) return renderToday();
     const c = st.cur;
     const head = `<div class="c-title"><span class="cdot big" style="background:${colOf(c)}"></span><h2>${esc(c.name)}</h2>${c.notes_status === "done" ? `<span class="pill ok">✓ notes made with your skill</span>` : `<span class="pill">notes to make with your skill</span>`}</div>`;
-    if (st.mode === "cards") { $("courses-body").innerHTML = head + `<div class="c-back"><a href="#courses/${esc(c.id)}">← ${esc(c.name)}</a></div><div id="fc-area">${await Flashcards.view(c)}</div>`; return; }
+    if (st.mode === "cards") { $("courses-body").innerHTML = head + `<div class="c-back"><a href="#courses/${esc(c.id)}">← ${esc(c.name)}</a></div><div id="fc-area">${await Flashcards.view(c)}</div>`; Flashcards.paintBrowse(); return; }
     const T = today(), list = classes(c);
     const next = list.find(x => x.date > T || (x.date === T && mins(x.end) >= nowM()));
     const exam = list.find(x => x.exam || /exam/i.test(x.title)) && list.filter(x => (x.exam || /exam/i.test(x.title)) && x.date >= T)[0];

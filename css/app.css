@@ -1115,3 +1115,12 @@ h1 { letter-spacing: -0.03em; }
 .ct-n { font-size: 12.5px; color: var(--muted); white-space: nowrap; } .ct-n.hot { color: #C0392B; font-weight: 600; }
 .pill.bad { background: #F7E1DC; color: #9A3B2B; }
 .btn[disabled] { opacity: .5; cursor: default; }
+
+/* Flashcards browser */
+.fc-browse-h { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 3; }
+.fc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pchip.on { background: #101418; color: #fff; border-color: #101418; }
+button.pchip { cursor: pointer; }
+.fc-bcard .fc-front { font-size: 17px; margin: 4px 0 8px; }
+.fc-bback { border-top: 1px solid var(--line); padding-top: 10px; }
+.fc-fb { margin-top: 8px; background: #FFF6E0; border-radius: 8px; padding: 6px 10px; font-size: 13px; }

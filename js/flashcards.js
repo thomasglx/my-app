@@ -5,7 +5,7 @@ const Flashcards = (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const NEW_PER_DAY = 15, DAY = 864e5;
-  const st = { deck: {}, prog: {}, imgs: {}, sess: null, dirty: 0, course: null };
+  const st = { deck: {}, prog: {}, imgs: {}, sess: null, dirty: 0, course: null, browse: null, fb: {} };
   const preview = () => !!window.__MYAPP_PREVIEW__;
   const today = () => new Date().toLocaleDateString("sv-SE");
   const addDays = (d, n) => { const x = new Date(d + "T12:00"); x.setDate(x.getDate() + Math.round(n)); return x.toLocaleDateString("sv-SE"); };
@@ -36,6 +36,7 @@ const Flashcards = (() => {
     const deck = st.deck[c.id];
     if (!deck || !deck.cards.length) return `<div class="cbox"><div class="empty">No flashcards yet for ${esc(c.name)}. They are built from the notes: once a lecture is in the notes, its cards appear here.</div></div>`;
     if (st.sess && st.sess.cid === c.id) return studyView(c);
+    if (st.browse && st.browse.cid === c.id) return browseView(c);
     const by = n => deck.cards.filter(x => x.lecture === n), T = today();
     const rows = deck.lectures.map(l => { const cs = by(l.n); if (!cs.length) return "";
       const due = cs.filter(x => isDue(c.id, x)).length, nw = cs.filter(x => isNew(c.id, x)).length, known = cs.length - nw;
@@ -46,7 +47,7 @@ const Flashcards = (() => {
     const due = deck.cards.filter(x => isDue(c.id, x)).length, nw = Math.min(newLeft(c.id), deck.cards.filter(x => isNew(c.id, x)).length);
     const done = ((st.prog[c.id].days || {})[T] || {}).reviews || 0;
     return `<div class="cbox fc-top"><div><div class="fc-big">${due + nw}</div><div class="muted small">cards for today · ${due} to review, ${nw} new (max ${NEW_PER_DAY} new a day)${done ? ` · ${done} done today` : ""}</div></div>
-        <span class="grow"></span><button class="btn primary" data-fcstudy="all" ${due + nw ? "" : "disabled"}>${due + nw ? "Study today's cards" : "Done for today ✓"}</button></div>
+        <span class="grow"></span><button class="btn" data-fcbrowse>Browse all cards</button><button class="btn primary" data-fcstudy="all" ${due + nw ? "" : "disabled"}>${due + nw ? "Study today's cards" : "Done for today ✓"}</button></div>
       <div class="cbox"><div class="card-h"><h3>Decks</h3><span class="muted small">${deck.cards.length} cards · one per block of your notes</span></div>${rows}</div>
       <div class="hint">A card asks for a whole block of your notes (its definitions, formulas, tables and schemes). Say or write the block, then show the answer and grade yourself honestly: Again (forgot), Hard, Good, Easy.</div>`;
   }
@@ -80,6 +81,28 @@ const Flashcards = (() => {
       try { st.imgs[k] = URL.createObjectURL(await GH.readBlob(`state/flashcards/${k}`)); } catch { st.imgs[k] = ""; } }));
     return card.back.replace(/src="([^"]+)"/g, (m, s) => `src="${preview() ? `../../myoffers/state/flashcards/${st.course}/${s}` : st.imgs[`${st.course}/${s}`] || ""}"`);
   }
+
+  /* Browse (like Anki's browser): every card of the course, front and back, to check how they were made and leave a
+     comment on a card. Comments go to state/flashcards/<id>_feedback.json, read when the flashcards skill is improved. */
+  function browseView(c) {
+    const deck = st.deck[c.id], L = st.browse.lecture, fb = (st.fb[c.id] || {}).items || [];
+    const list = deck.cards.filter(x => L === "all" || x.lecture === +L);
+    return `<div class="cbox fc-browse-h"><div class="fc-chips"><button class="pchip ${L === "all" ? "on" : ""}" data-fcbl="all">All · ${deck.cards.length}</button>
+        ${deck.lectures.map(l => `<button class="pchip ${String(L) === String(l.n) ? "on" : ""}" data-fcbl="${l.n}">L${l.n} · ${deck.cards.filter(x => x.lecture === l.n).length}</button>`).join("")}</div>
+        <span class="grow"></span><button class="btn mini ghost" data-fcbrowsex>✕ Close</button></div>
+      ${list.map(x => { const i = deck.cards.indexOf(x) + 1, mine = fb.filter(f => f.card === x.id);
+        return `<div class="cbox fc-bcard"><div class="fc-meta"><span>#${i} · Lecture ${x.lecture}${x.topic ? " · " + esc(x.topic) : ""}</span><span class="grow"></span>
+            <button class="btn mini ghost" data-fccom="${esc(x.id)}">✎ Comment</button></div>
+          <div class="fc-front">${esc(x.front)}</div><div class="fc-back fc-bback" data-fcid="${esc(x.id)}">Loading…</div>
+          ${mine.map(f => `<div class="fc-fb">✎ ${esc(f.text)} <span class="muted small">${esc((f.at || "").slice(0, 10))}</span></div>`).join("")}
+          ${st.browse.com === x.id ? `<form class="idea-form" data-fccomf="${esc(x.id)}"><input name="t" placeholder="What's wrong or missing on this card?" required autocomplete="off"><button class="btn mini primary">Save</button></form>` : ""}</div>`; }).join("")}`;
+  }
+  async function paintBrowse() {
+    const els = [...document.querySelectorAll(".fc-bback[data-fcid]")]; if (!els.length || !st.browse) return;
+    const deck = st.deck[st.browse.cid];
+    for (const el of els) { const card = deck.cards.find(x => x.id === el.dataset.fcid); if (card) el.innerHTML = await imgsOf(card); }
+  }
+  async function loadFb(cid) { if (st.fb[cid] || preview()) { st.fb[cid] = st.fb[cid] || {}; return; } st.fb[cid] = await GH.readJson(`state/flashcards/${cid}_feedback.json`).catch(() => ({})) || {}; }
 
   function studyView(c) {
     const s = st.sess, card = s.cur;
@@ -150,15 +173,30 @@ const Flashcards = (() => {
   }
   // events: Courses forwards clicks inside the Flashcards view
   async function click(e, c, rerender) {
-    const s = e.target.closest("[data-fcstudy]"); if (s) { await load(c.id); start(c, s.dataset.fcstudy); return rerender(); }
+    st.rerender = rerender;
+    const s = e.target.closest("[data-fcstudy]"); if (s) { await load(c.id); st.browse = null; start(c, s.dataset.fcstudy); return rerender(); }
+    if (e.target.closest("[data-fcbrowse]")) { await Promise.all([load(c.id), loadFb(c.id)]); st.browse = { cid: c.id, lecture: "all" }; await rerender(); return paintBrowse(); }
+    if (e.target.closest("[data-fcbrowsex]")) { st.browse = null; return rerender(); }
+    const bl = e.target.closest("[data-fcbl]"); if (bl) { st.browse.lecture = bl.dataset.fcbl; await rerender(); return paintBrowse(); }
+    const cm = e.target.closest("[data-fccom]"); if (cm) { st.browse.com = st.browse.com === cm.dataset.fccom ? null : cm.dataset.fccom; await rerender(); paintBrowse();
+      const f = document.querySelector(`[data-fccomf="${cm.dataset.fccom}"] input`); if (f) f.focus(); return; }
     if (e.target.closest("[data-fcback]")) { save(c.id, true); st.sess = null; return rerender(); }
     if (e.target.closest("[data-fcshow]")) { st.sess.shown = true; await rerender(); return paintBack(); }
     const g = e.target.closest("[data-fcg]"); if (g) { grade(c, +g.dataset.fcg); return rerender(); }
   }
+  document.addEventListener("submit", async e => {
+    const f = e.target.closest && e.target.closest("[data-fccomf]"); if (!f || !st.browse) return; e.preventDefault();
+    const cid = st.browse.cid, card = st.deck[cid].cards.find(x => x.id === f.dataset.fccomf), text = new FormData(f).get("t").trim(); if (!text) return;
+    const item = { card: card.id, lecture: card.lecture, front: card.front, text, at: new Date().toISOString() };
+    st.fb[cid] = st.fb[cid] || {}; st.fb[cid].items = [...(st.fb[cid].items || []), item]; st.browse.com = null;
+    const y = window.scrollY; if (st.rerender) Promise.resolve(st.rerender()).then(() => { window.scrollTo(0, y); paintBrowse(); });
+    if (!preview()) GH.updateJson(`state/flashcards/${cid}_feedback.json`, d => ({ ...(d || {}), items: [...((d || {}).items || []), item] }), "MyFlashcards: comment on a card")
+      .then(() => toast("Comment saved ✓", true)).catch(() => toast("Couldn't save the comment", false));
+  });
   document.addEventListener("keydown", e => {
     if (!st.sess || !document.querySelector(".fc-card") || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
     if (e.key === " " && !st.sess.shown) { e.preventDefault(); document.querySelector("[data-fcshow]")?.click(); }
     else if (st.sess.shown && /^[1-4]$/.test(e.key)) document.querySelector(`[data-fcg="${+e.key - 1}"]`)?.click();
   });
-  return { view, click, paintBack, summary, summaryOf };
+  return { view, click, paintBack, paintBrowse, summary, summaryOf };
 })();

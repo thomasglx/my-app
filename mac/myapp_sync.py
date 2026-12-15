@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 85
+VERSION = 86
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2687,32 +2687,34 @@ def notes_sync(state):
 
 
 def skill_sync(state):
-    """Thomas improves his notes skill in his course conversations and keeps the latest at SKEMA S3/PROMPTS/
-       thomas-course-notes.skill. When that file changes, its files go to the repo (tools/skills/thomas-course-notes/), so
-       MyApp's automations always use his latest skill. Only changed files are sent; nothing is deleted."""
-    import zipfile, io
+    """Thomas improves his skills in his course conversations and keeps the latest in SKEMA S3/PROMPTS/:
+       thomas-course-notes.skill (notes) and thomas-flashcards.skill (flashcards). When one changes, its files go to the repo
+       (tools/skills/<name>/), so MyApp's automations always use his latest skills. Only changed files are sent."""
+    import zipfile
     if time.time() - state.get("skill_at", 0) < 600: return state.get("skill_status", "ok")
     state["skill_at"] = time.time()
-    cands = sorted(glob.glob(os.path.join(SKEMA_ROOT, "PROMPTS", "*course-notes*.skill")), key=os.path.getmtime)
-    if not cands: return "ok (no skill file)"
-    f = cands[-1]; mt = os.path.getmtime(f)
-    if state.get("skill_mtime") == mt: return state.get("skill_status", "ok")
-    sent = 0; hashes = state.setdefault("skill_hashes", {})
-    with zipfile.ZipFile(f) as z:
-        names = [n for n in z.namelist() if not n.endswith("/") and "__pycache__" not in n and not os.path.basename(n).startswith(".")]
-        root = os.path.commonprefix([n.split("/")[0] + "/" for n in names]) if all("/" in n for n in names) else ""
-        for n in names:
-            rel = n[len(root):] if root and n.startswith(root) else n
-            data = z.read(n); h = hashlib.sha1(data).hexdigest()
-            if hashes.get(rel) == h: continue
-            path = "tools/skills/thomas-course-notes/" + rel
-            cur = gh(urllib.parse.quote(path)) or {}
-            if isinstance(cur, dict) and cur.get("sha") == _blob_sha(data): hashes[rel] = h; continue
-            gh_put(urllib.parse.quote(path), None, f"Notes skill from your Mac: {rel}", sha=(cur or {}).get("sha") if isinstance(cur, dict) else None, raw_bytes=data)
-            hashes[rel] = h; sent += 1
-    state["skill_mtime"] = mt
-    state["skill_status"] = f"ok ({sent} files updated from {os.path.basename(f)})" if sent else "ok"
-    if sent: log("notes skill synced:", sent, "files")
+    out = []
+    for pat, dest in (("*course-notes*.skill", "thomas-course-notes"), ("*flashcards*.skill", "thomas-flashcards")):
+        cands = sorted(glob.glob(os.path.join(SKEMA_ROOT, "PROMPTS", pat)), key=os.path.getmtime)
+        if not cands: continue
+        f = cands[-1]; mt = os.path.getmtime(f); mk = "skill_mtime:" + dest
+        if state.get(mk) == mt: continue
+        sent = 0; hashes = state.setdefault("skill_hashes:" + dest, {})
+        with zipfile.ZipFile(f) as z:
+            names = [n for n in z.namelist() if not n.endswith("/") and "__pycache__" not in n and not os.path.basename(n).startswith(".")]
+            root = (names[0].split("/")[0] + "/") if names and all(n.startswith(names[0].split("/")[0] + "/") for n in names) else ""
+            for n in names:
+                rel = n[len(root):]; data = z.read(n); h = hashlib.sha1(data).hexdigest()
+                if hashes.get(rel) == h: continue
+                path = urllib.parse.quote(f"tools/skills/{dest}/{rel}")
+                cur = gh(path)
+                cur = cur if isinstance(cur, dict) else {}
+                if cur.get("sha") != _blob_sha(data):
+                    gh_put(path, None, f"Skill {dest} from your Mac: {rel}", sha=cur.get("sha"), raw_bytes=data); sent += 1
+                hashes[rel] = h
+        state[mk] = mt
+        if sent: out.append(f"{dest}: {sent} files"); log("skill synced:", dest, sent, "files")
+    state["skill_status"] = "ok (" + ", ".join(out) + ")" if out else "ok"
     return state["skill_status"]
 
 
