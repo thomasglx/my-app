@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 69
+VERSION = 70
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2470,7 +2470,7 @@ def process_calendar(state):
     doc, _ = gh_doc("state/calendar_out.json")
     if not doc: return "ok (no calendar yet)"
     sig_all = hashlib.sha1((json.dumps(doc.get("events", []), sort_keys=True) + json.dumps(CAL_OF, sort_keys=True) + PERSONAL_CAL).encode()).hexdigest()
-    if sig_all == state.get("cal_sig") and state.get("cal_status", "").startswith("ok") and state.get("cal_purge_v2"): return state["cal_status"]
+    if sig_all == state.get("cal_sig") and state.get("cal_status", "").startswith("ok") and state.get("cal_purge_v3"): return state["cal_status"]
     today = datetime.now().strftime("%Y-%m-%d")
     cmap = state.setdefault("cal_map", {})                 # id -> {"uid", "cal", "sig", "date"}
     want = {}
@@ -2487,10 +2487,10 @@ def process_calendar(state):
         for k in [k for k, v in cmap.items() if v.get("date", "") < today]: cmap.pop(k)
         purge = [mid - 125 * 86400, mid] if not purge else [min(purge[0], mid - 125 * 86400), purge[1]]
         state["cal_hist_v1"] = True
-    if not state.get("cal_purge_v2"):          # once (v67): the earlier clean-up failed, so old MyApp copies may be doubled: clear and rebuild
+    if not state.get("cal_purge_v3"):          # once (v67): the earlier clean-up failed, so old MyApp copies may be doubled: clear and rebuild
         mid = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         cmap.clear(); purge = [mid - 125 * 86400, time.time() + 60 * 86400]
-        state["cal_purge_v2"] = True
+        state["cal_purge_v3"] = True
     # the past is history: never deleted (what you had last week stays); only future events follow MyApp's changes
     dele = [(k, v) for k, v in cmap.items() if v.get("date", "") >= today and (k not in want or want[k]["sig"] != v["sig"])]
     make = [e for k, e in want.items() if k not in cmap or cmap[k]["sig"] != e["sig"]]
@@ -2558,9 +2558,9 @@ function run(argv) {
     const pr = store.predicateForEventsWithStartDateEndDateCalendars($.NSDate.dateWithTimeIntervalSince1970(ops.purge[0]), $.NSDate.dateWithTimeIntervalSince1970(ops.purge[1]), store.calendarsForEntityType(0));
     const ex = store.eventsMatchingPredicate(pr);
     for (let i = 0; i < ex.count; i++) safe("purge item", () => { const o = ex.objectAtIndex(i);
-      if (txt(o.notes).indexOf("[MyApp]") >= 0 && store.removeEventSpanCommitError(o, 0, false, null)) out.deleted++; });
+      if (txt(o.notes).indexOf("[MyApp]") >= 0 && store.removeEventSpanCommitError(o, 0, true, null)) out.deleted++; });
   });
-  (ops.delete || []).forEach(function (u) { safe("delete", () => { const e = store.eventWithIdentifier(u); if (e && !e.isNil()) { if (store.removeEventSpanCommitError(e, 0, false, null)) out.deleted++; } }); });
+  (ops.delete || []).forEach(function (u) { safe("delete", () => { const e = store.eventWithIdentifier(u); if (e && !e.isNil()) { if (store.removeEventSpanCommitError(e, 0, true, null)) out.deleted++; } }); });
   (ops.create || []).forEach(function (x) { safe("create " + x.title, () => {
     const cal = cals[x.cal]; if (!cal) { if (out.missing.indexOf(x.cal) < 0) out.missing.push(x.cal); return; }
     const d0 = $.NSDate.dateWithTimeIntervalSince1970(x.t0), d1 = $.NSDate.dateWithTimeIntervalSince1970(x.t1);
@@ -2573,9 +2573,9 @@ function run(argv) {
     const ev = $.EKEvent.eventWithEventStore(store);
     ev.title = x.title; ev.notes = x.notes; ev.startDate = d0; ev.endDate = d1; ev.allDay = !!x.allday; ev.calendar = cal;
     (x.alarms || []).forEach(function (s) { ev.addAlarm($.EKAlarm.alarmWithRelativeOffset(s)); });
-    if (store.saveEventSpanCommitError(ev, 0, false, null)) out.created[x.id] = txt(ev.eventIdentifier);
+    if (store.saveEventSpanCommitError(ev, 0, true, null)) out.created[x.id] = txt(ev.eventIdentifier);
   }); });
-  safe("commit", () => store.commitError(null));
+  // each change above is saved at once (commit: true): EventKit's batch "commit" is not reachable from JXA
   return JSON.stringify(out);
 }
 """
