@@ -6,30 +6,30 @@
   <title>MyApp</title>
   <meta name="robots" content="noindex, nofollow">
   <meta name="apple-mobile-web-app-title" content="MyApp">
-  <meta name="theme-color" content="#263F48">
+  <meta name="theme-color" content="#101418">
   <meta name="color-scheme" content="light">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=202612152120">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css?v=202612152125">
 </head>
 <body>
   <div id="app">
     <aside class="sidebar">
-      <div class="brand"><img src="icon.svg" alt=""><span>MyApp</span></div>
+      <div class="brand"><span class="brand-mark">M</span><span>MyApp</span></div>
       <nav>
-        <a class="nav-item" data-section="news" href="#news"><span class="nav-ico">✦</span><span>MyNews</span><span class="nav-badge gold" id="nav-news"></span></a>
-        <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>MyToDo</span></a>
-        <a class="nav-item" data-section="courses" href="#courses"><span class="nav-ico">✎</span><span>MyCourses</span></a>
-        <a class="nav-item" data-section="calendar" href="#calendar"><span class="nav-ico">▦</span><span>MyCalendar</span></a>
+        <a class="nav-item" data-section="news" href="#news"><span class="nav-ico">✦</span><span>News</span><span class="nav-badge gold" id="nav-news"></span></a>
+        <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>To do</span></a>
+        <a class="nav-item" data-section="courses" href="#courses"><span class="nav-ico">✎</span><span>Courses</span></a>
+        <a class="nav-item" data-section="calendar" href="#calendar"><span class="nav-ico">▦</span><span>Calendar</span></a>
         <a class="nav-item" data-section="offers" href="#offers">
-          <span class="nav-ico">◇</span><span>MyOffers</span><span class="nav-badge gold" id="nav-actions" title="Actions needed"></span><span class="nav-badge" id="nav-count" title="Offers to apply to"></span>
+          <span class="nav-ico">◇</span><span>Offers</span><span class="nav-badge gold" id="nav-actions" title="Actions needed"></span><span class="nav-badge" id="nav-count" title="Offers to apply to"></span>
         </a>
         <a class="nav-item nav-folder" data-section="networking" href="#networking/today">
-          <span class="nav-ico">◎</span><span>MyNetworking</span><span class="nav-caret">▾</span>
+          <span class="nav-ico">◎</span><span>Networking</span><span class="nav-caret">▾</span>
         </a>
         <div class="nav-sub" id="nav-sub">
           <a href="#networking/today" data-page="today">Today<span class="nav-badge gold" id="nb-today"></span></a>
@@ -71,7 +71,7 @@
 
       <!-- MyNews -->
       <section id="news" hidden>
-        <header class="page-head"><div><h1>MyNews<span class="qtip" tabindex="0" data-tip-text="Your morning brief, its 20-question quiz, and every past brief. Search finds a word in all of them.">?</span></h1></div>
+        <header class="page-head"><div><h1>News<span class="qtip" tabindex="0" data-tip-text="Your morning brief, its 20-question quiz, and every past brief. Search finds a word in all of them.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-news-refresh">↻ Refresh</button></header>
         <div class="searchbar"><span class="sb-ico">🔍</span><input id="news-search" type="search" placeholder="Search every brief" autocomplete="off"></div>
         <div id="news-body"></div>
@@ -79,21 +79,21 @@
 
       <!-- To Do -->
       <section id="todo" hidden>
-        <header class="page-head"><div><h1>MyToDo<span class="qtip" tabindex="0" data-tip-text="Do what is in Now. Tick it when done: the rest of the day rebuilds itself.">?</span></h1></div>
+        <header class="page-head"><div><h1>To do<span class="qtip" tabindex="0" data-tip-text="Do what is in Now. Tick it when done: the rest of the day rebuilds itself.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-todo-refresh">↻ Refresh</button></header>
         <div id="todo-body"></div>
       </section>
 
       <!-- MyCourses -->
       <section id="courses" hidden>
-        <header class="page-head"><div><h1>MyCourses<span class="qtip" tabindex="0" data-tip-text="One tab per course: record the class, add the slides and your notes, and Claude writes that lecture into the course notes with your notes skill.">?</span></h1></div>
+        <header class="page-head"><div><h1>Courses<span class="qtip" tabindex="0" data-tip-text="One tab per course: record the class, add the slides and your notes, and Claude writes that lecture into the course notes with your notes skill.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-courses-refresh">↻ Refresh</button></header>
         <div id="courses-body"></div>
       </section>
 
       <!-- Calendar -->
       <section id="calendar" hidden>
-        <header class="page-head"><div><h1>MyCalendar<span class="qtip" tabindex="0" data-tip-text="Your weeks, Monday to Sunday, in the colours of your Apple calendars. Click a block to validate, move or cancel it. Your Mac copies everything into Apple Calendar, with alerts.">?</span></h1></div>
+        <header class="page-head"><div><h1>Calendar<span class="qtip" tabindex="0" data-tip-text="Your weeks, Monday to Sunday, in the colours of your Apple calendars. Click a block to validate, move or cancel it. Your Mac copies everything into Apple Calendar, with alerts.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-cal-refresh">↻ Refresh</button></header>
         <div id="cal-body"></div>
       </section>
@@ -112,7 +112,7 @@
       <section id="offers" hidden>
         <header class="page-head">
           <div>
-            <h1>MyOffers</h1>
+            <h1>Offers</h1>
             <div class="freshness" id="freshness"></div>
           </div>
           <button class="btn ghost refresh" id="btn-refresh" title="Reload the data">↻ Refresh</button>

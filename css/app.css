@@ -5,7 +5,7 @@
   --ivory: #F6F3EC; --limestone: #EAE5DB; --stone: #D4CABC; --greige: #A9A69B;
   --ocean: #526D75; --deep: #263F48; --gold: #B99C70;
   --bg: var(--ivory); --panel: #FFFDF9; --line: #E2DCD0; --fg: var(--deep); --muted: #7E8580;
-  --side: var(--deep); --side-fg: #C9D2D0; --side-hi: #F6F3EC;
+  --side: #101418; --side-fg: #B9C1C8; --side-hi: #FFFFFF;
   --shadow: 0 1px 2px rgba(38,63,72,.05), 0 4px 14px rgba(38,63,72,.05);
   /* text ink by priority: the higher the priority, the darker */
   --ink-1: #14262D; --ink-2: #1E343C; --ink-3: #2C4650; --ink-4: #3A535C;
@@ -17,8 +17,8 @@
   --s-rej: #9A5B4B; --s-rej-bg: #F1E3DD;
   --s-off: #F6F3EC; --s-off-bg: var(--gold);
   --radius: 14px;
-  --serif: "DM Serif Display", "Cormorant Garamond", Georgia, serif;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --serif: "Geist", "Inter", -apple-system, sans-serif;
+  font-family: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-feature-settings: "tnum" 1;
 }
 /* light only for now (15/12: the old dark mode made text unreadable); a real dark theme will use :root[data-theme=dark] */
@@ -1076,3 +1076,14 @@ mark.nw-cm.answered { background: #DDF1E4; border-bottom-color: #2E7D4F; } mark.
 .sc-row.past { opacity: .45; }
 .sc-row.cur { background: #fffaf0; margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 8px; }
 .td-top > .net-card { grid-column: auto; margin: 0; }
+
+/* Direction 1 (15/12): Geist, dark sidebar, square monogram, no "My" in the tabs */
+h1, h2, h3, .brand { font-weight: 600; letter-spacing: -0.025em; }
+h1 { letter-spacing: -0.03em; }
+.brand { font-size: 18px; gap: 10px; }
+.brand-mark { width: 28px; height: 28px; border-radius: 8px; background: #fff; color: #101418; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; letter-spacing: 0; }
+.nav-item { font-weight: 500; letter-spacing: -0.01em; }
+.nav-item.active { background: #232A31; color: #fff; box-shadow: none; }
+.nav-sub a.active { background: #1B2127; box-shadow: none; }
+.nav-ico { color: #7E8891; }
+.nav-item.active .nav-ico { color: #fff; }
