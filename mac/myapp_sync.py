@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 68
+VERSION = 69
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2470,7 +2470,7 @@ def process_calendar(state):
     doc, _ = gh_doc("state/calendar_out.json")
     if not doc: return "ok (no calendar yet)"
     sig_all = hashlib.sha1((json.dumps(doc.get("events", []), sort_keys=True) + json.dumps(CAL_OF, sort_keys=True) + PERSONAL_CAL).encode()).hexdigest()
-    if sig_all == state.get("cal_sig") and state.get("cal_status", "").startswith("ok"): return state["cal_status"]
+    if sig_all == state.get("cal_sig") and state.get("cal_status", "").startswith("ok") and state.get("cal_purge_v2"): return state["cal_status"]
     today = datetime.now().strftime("%Y-%m-%d")
     cmap = state.setdefault("cal_map", {})                 # id -> {"uid", "cal", "sig", "date"}
     want = {}
