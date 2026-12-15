@@ -8,7 +8,7 @@
 // @grant        GM.setValue
 // @run-at       document-idle
 // @noframes
-// @version      23
+// @version      24
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -155,7 +155,7 @@
     const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v18: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v24: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -406,15 +406,33 @@
   /* v23 (15/12): a company page you open (linkedin.com/company/…) shows "See all N employees", a link that carries the
      company's id (currentCompany=…). MyApp keeps that id with the page's name, so the Current company filter works for
      every firm you have looked at. Read only: nothing is clicked, no page is opened. */
-  setInterval(() => {
+  setInterval(async () => {
     if (!/^\/company\/[^/]+/.test(location.pathname)) return;
-    const a = [...document.querySelectorAll('a[href*="currentCompany"], a[href*="f_C="]')][0]; if (!a) return;
-    const h = decodeURIComponent(a.getAttribute("href") || "");
-    const id = (h.match(/currentCompany=\["?(\d+)/) || h.match(/f_C=(\d+)/) || [])[1];
-    const name = ((document.querySelector("main h1") || {}).innerText || "").trim();
-    if (!id || !name || name.length > 90 || learned["c" + id]) return;
-    learned["c" + id] = 1;
-    saveFilter(id, name, "", "");
+    const slugC = location.pathname.split("/")[2];
+    if (learned["c:" + slugC]) return;
+    const name = ((document.querySelector("main h1") || document.querySelector("h1") || {}).innerText || "").trim();
+    if (!name) return;
+    // 1) a link that carries the id (employees, jobs); 2) else the company id the page itself is built on (urn:li:…company:N)
+    const hrefs = [...document.querySelectorAll("a[href]")].map(a => decodeURIComponent(a.getAttribute("href") || ""));
+    const fromLink = hrefs.map(h => (h.match(/currentCompany=\[?"?(\d+)/) || h.match(/f_C=(\d+)/) || [])[1]).filter(Boolean);
+    const html = document.documentElement.innerHTML;
+    const urns = {}; (html.match(/urn:li:(?:fsd_|fs_normalized_)?company:(\d+)/g) || []).forEach(u => { const n = u.split(":").pop(); urns[n] = (urns[n] || 0) + 1; });
+    const topUrn = Object.entries(urns).sort((a, b) => b[1] - a[1])[0];
+    const id = fromLink[0] || (topUrn && topUrn[1] >= 3 ? topUrn[0] : "");
+    learned["c:" + slugC] = 1;
+    if (id && name.length <= 90) saveFilter(id, name, "", "");
+    // once per version: what the page offered, so a LinkedIn change can be fixed quickly (ids and counts only)
+    if (await GM.getValue("cdebug", "") === "24") return;
+    await GM.setValue("cdebug", "24");
+    const t = await token(); if (!t) return;
+    const url = `https://api.github.com/repos/${REPO}/contents/state/debug/li_company_page.json`;
+    const body = JSON.stringify({ at: new Date().toISOString(), path: location.pathname, name, chosen: id, from_links: fromLink.slice(0, 10), urns: Object.entries(urns).sort((a, b) => b[1] - a[1]).slice(0, 10),
+      sample_links: hrefs.filter(h => /search|jobs|company/.test(h)).slice(0, 25) }, null, 1);
+    GM.xmlHttpRequest({ method: "GET", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, onload: r => {
+      const sha = r.status === 200 ? JSON.parse(r.responseText).sha : undefined;
+      gmPut({ method: "PUT", url, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "LinkedIn company page check", content: b64(body), ...(sha ? { sha } : {}), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }) });
+    } });
   }, 3000);
   setInterval(async () => {
     if (!location.pathname.startsWith("/search/results/people")) return;
