@@ -1009,3 +1009,30 @@ mark.nw-cm.answered { background: #DDF1E4; border-bottom-color: #2E7D4F; } mark.
 .res-panel { border-color: #C0392B66; background: #fffaf8; }
 .res-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .res-panel textarea { width: 100%; margin-top: 8px; box-sizing: border-box; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line, #ddd); }
+
+/* MyFlashcards */
+.course-mode { margin: -4px 0 14px; }
+.seg-b.on { background: var(--deep, #22404a); color: #fff; border-color: var(--deep, #22404a); }
+.fc-top { display: flex; align-items: center; gap: 16px; }
+.fc-big { font: 600 34px/1 Georgia, serif; color: var(--deep, #22404a); }
+.fc-card { max-width: 920px; margin-left: auto; margin-right: auto; }
+.fc-meta { display: flex; gap: 10px; align-items: center; font-size: 12px; color: #888; }
+.fc-meta .grow { flex: 1; }
+.fc-topic { margin-top: 18px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8A6A3B; }
+.fc-front { font: 600 24px/1.3 Georgia, serif; margin: 6px 0 4px; color: var(--deep, #22404a); }
+.fc-back { border-top: 1px solid var(--line, #e6e1d6); margin-top: 14px; padding-top: 14px; font-size: 14px; line-height: 1.5; }
+.fc-back ul { padding-left: 18px; margin: 6px 0; list-style: none; }
+.fc-back li { margin: 2px 0; }
+.fc-back img { max-width: 100%; height: auto; }
+.fc-back table { border-collapse: collapse; margin: 8px auto; font-size: 13px; }
+.fc-back th, .fc-back td { border: 1px solid #bbb; padding: 4px 8px; }
+.fc-back th { background: #DCE6F2; }
+.fc-eq { text-align: center; margin: 14px 0 2px; }
+.fc-eq img { max-width: 100%; height: auto; zoom: .5; }
+.fc-read { text-align: center; font-size: 12.5px; color: #404040; margin-bottom: 12px; }
+.fc-box { border: 1px solid #222; padding: 6px 10px; margin: 8px 0; }
+.fc-box p { margin: 0; }
+.fc-grade { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 16px; }
+.fc-grade .btn { display: flex; flex-direction: column; align-items: center; padding: 8px; }
+.fc-grade small { font-size: 11px; opacity: .7; font-weight: 400; }
+.fc-again { border-color: #C0392B; color: #C0392B; }

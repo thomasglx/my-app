@@ -37,9 +37,12 @@ const Courses = (() => {
     return ((st.tt || {}).classes || []).filter(x => rx.test(x.title || "")).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
   }
 
-  function render() {
+  async function render() {
     const c = st.cur, cs = st.cfg.courses;
     if (!c) { $("courses-body").innerHTML = `<div class="empty">No course yet.</div>`; return; }
+    const tabs = `<div class="tabs course-tabs">${cs.map(x => `<button class="tab${x.id === c.id ? " active" : ""}" data-course="${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div>
+      <div class="seg course-mode"><button class="seg-b${st.mode !== "cards" ? " on" : ""}" data-cmode="course">Course</button><button class="seg-b${st.mode === "cards" ? " on" : ""}" data-cmode="cards">Flashcards</button></div>`;
+    if (st.mode === "cards") { $("courses-body").innerHTML = tabs + `<div id="fc-area">${await Flashcards.view(c)}</div>`; return; }
     const T = today(), list = classes(c);
     const next = list.find(x => x.date >= T && !/exam/i.test(x.title)), exam = list.find(x => /exam/i.test(x.title) && x.date >= T);
     const files = (st.files[c.id] || []).filter(f => !/\.json$/.test(f.name));
@@ -47,7 +50,7 @@ const Courses = (() => {
     const trans = st.trans[c.id] || [];
     const recOn = st.rec && st.rec.course === c.id;
     $("courses-body").innerHTML = `
-      <div class="tabs course-tabs">${cs.map(x => `<button class="tab${x.id === c.id ? " active" : ""}" data-course="${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div>
+      ${tabs}
       <div class="cbox course-head">
         <div class="ch-info">
           <div class="ch-row"><span class="kf-k">Next class</span><span>${next ? `${esc(fmtD(next.date))} · ${esc(next.start)}–${esc(next.end)}${next.room ? " · " + esc(next.room) : ""}` : `<span class="muted">none in your timetable</span>`}</span></div>
@@ -214,6 +217,8 @@ const Courses = (() => {
   document.addEventListener("click", async e => {
     if (!e.target.closest("#courses")) return;
     const t = e.target.closest("[data-course]"); if (t) { st.cur = st.cfg.courses.find(c => c.id === t.dataset.course); history.replaceState(null, "", "#courses/" + st.cur.id); st.addPast = null; st.open = null; return render(); }
+    const m = e.target.closest("[data-cmode]"); if (m) { st.mode = m.dataset.cmode; return render(); }
+    if (e.target.closest("#fc-area")) return Flashcards.click(e, st.cur, render);
     const r = e.target.closest("[data-crec]"); if (r) return st.rec ? stopRec(false) : startRec(r.dataset.crec);
     if (e.target.closest("[data-crecx]")) return stopRec(true);
     const v = e.target.closest("[data-cview]"); if (v) return openPdf(v.dataset.cview);
