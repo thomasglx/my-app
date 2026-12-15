@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 72
+VERSION = 73
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -3136,7 +3136,34 @@ def main():
     save_state(state)
 
 
+def self_update():
+    """Every 3 h: if GitHub has a newer version of this script, it installs it (only if the version number is higher and the
+       file compiles). launchd starts the new one a minute later. Thomas asked for it on 15/12: no more Terminal updates."""
+    sp = os.path.join(DIR, "update_check.json")
+    try: last = json.load(open(sp)).get("at", 0)
+    except Exception: last = 0
+    if DRY or time.time() - last < 3 * 3600: return
+    try: json.dump({"at": time.time()}, open(sp, "w"))
+    except Exception: return
+    try:
+        req = urllib.request.Request("https://api.github.com/repos/thomasglx/my-app/contents/mac/myapp_sync.py",
+                                     headers={"Accept": "application/vnd.github.raw", "User-Agent": "MyAppSync"})
+        new = urllib.request.urlopen(req, timeout=20).read().decode("utf-8")
+        m = re.search(r"^VERSION = (\d+)", new, re.M)
+        if not m or int(m.group(1)) <= VERSION: return
+        compile(new, "myapp_sync.py", "exec")
+        me = os.path.abspath(__file__)
+        with open(me + ".new", "w", encoding="utf-8") as f: f.write(new)
+        os.replace(me + ".new", me)
+        log(f"updated itself: version {VERSION} -> {m.group(1)}")
+        sys.exit(0)
+    except SystemExit: raise
+    except Exception as e:
+        log("self-update skipped:", repr(e)[:150])
+
+
 if __name__ == "__main__":
+    self_update()
     try:
         main()
     except Exception as e:
