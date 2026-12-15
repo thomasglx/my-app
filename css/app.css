@@ -1087,3 +1087,31 @@ h1 { letter-spacing: -0.03em; }
 .nav-sub a.active { background: #1B2127; box-shadow: none; }
 .nav-ico { color: #7E8891; }
 .nav-item.active .nav-ico { color: #fff; }
+
+/* Courses (15/12): sidebar list with a colour per course, Today, course page */
+.cdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; margin-right: 8px; vertical-align: 1px; }
+.cdot.big { width: 14px; height: 14px; margin-right: 10px; }
+#nav-sub-c a { justify-content: flex-start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+#nav-sub-c a.active { color: #fff; }
+.c-title { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; } .c-title h2 { margin: 0; font-size: 24px; }
+.c-title .pill { margin-left: 10px; }
+.c-back { margin: -4px 0 10px; font-size: 13px; } .c-back a { color: var(--muted); text-decoration: none; }
+.c-docs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+@media (max-width: 1000px) { .c-docs { grid-template-columns: 1fr; } }
+.c-doc { margin: 0 !important; display: flex; flex-direction: column; gap: 10px; }
+.c-doc-h { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.c-doc-b { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.c-doc-b a.btn { text-decoration: none; }
+.c-sess summary { cursor: pointer; padding: 2px 0 8px; }
+.c-others { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+.ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 1300px; }
+.ct-grid .cbox { margin: 0; }
+.ct-classes { grid-column: 1 / -1; }
+@media (max-width: 1000px) { .ct-grid { grid-template-columns: 1fr; } }
+.ct-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.ct-row:last-child { border-bottom: 0; }
+.ct-when { width: 150px; flex: none; font-size: 13.5px; } .ct-when span { color: var(--muted); font-size: 12px; }
+.ct-what { flex: 1; min-width: 0; font-size: 14px; } .ct-what a { color: inherit; text-decoration: none; font-weight: 600; }
+.ct-n { font-size: 12.5px; color: var(--muted); white-space: nowrap; } .ct-n.hot { color: #C0392B; font-weight: 600; }
+.pill.bad { background: #F7E1DC; color: #9A3B2B; }
+.btn[disabled] { opacity: .5; cursor: default; }

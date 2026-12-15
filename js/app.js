@@ -29,6 +29,7 @@
     Object.keys(SECTIONS).forEach(k => { $(k).hidden = k !== sec; });
     document.querySelectorAll(".nav-item").forEach(a => a.classList.toggle("active", a.dataset.section === sec));
     $("nav-sub").classList.toggle("open", sec === "networking");
+    $("nav-sub-c").classList.toggle("open", sec === "courses");
     try { await SECTIONS[sec](); lastOk = Date.now(); if (sec === "offers") Networking.load().catch(() => {}); }
     catch (e) {
       if (e.status === 401 || e.status === 403) { GH.setToken(null); return showSetup(e.message); }

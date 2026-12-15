@@ -24,6 +24,12 @@ const Flashcards = (() => {
     return p.type === "review" ? (p.due || "") <= today() : true; };
   function newLeft(cid) { const d = st.prog[cid].days || {}; return Math.max(0, NEW_PER_DAY - ((d[today()] || {}).new || 0)); }
 
+  // counts for Today and the course page (no rendering)
+  async function summary(c) { await load(c.id); return summaryOf(c); }
+  function summaryOf(c) {
+    const deck = st.deck[c.id]; if (!deck || !deck.cards || !st.prog[c.id]) return null;
+    return { total: deck.cards.length, due: deck.cards.filter(x => isDue(c.id, x)).length, nw: Math.min(newLeft(c.id), deck.cards.filter(x => isNew(c.id, x)).length) };
+  }
   // ---- overview of a course's deck
   async function view(c) {
     st.course = c.id; await load(c.id);
@@ -33,7 +39,8 @@ const Flashcards = (() => {
     const by = n => deck.cards.filter(x => x.lecture === n), T = today();
     const rows = deck.lectures.map(l => { const cs = by(l.n); if (!cs.length) return "";
       const due = cs.filter(x => isDue(c.id, x)).length, nw = cs.filter(x => isNew(c.id, x)).length, known = cs.length - nw;
-      return `<div class="row cfile"><span class="cf-n">Lecture ${l.n} · ${esc(l.title)}</span><span class="grow"></span>
+      const cov = (deck.coverage || {})[l.n], ok = cov && cov.blocks === cs.length;
+      return `<div class="row cfile"><span class="cf-n">Lecture ${l.n} · ${esc(l.title)}</span>${cov ? `<span class="pill ${ok ? "ok" : "bad"}" title="${ok ? "Every block of this lecture has its card" : esc("Missing: " + (cov.missing || []).join(" · "))}">${cov.blocks} blocks → ${cs.length} cards ${ok ? "✓" : "⚠"}</span>` : ""}<span class="grow"></span>
         <span class="pill ${due ? "" : "ok"}">${due} due</span><span class="pill">${nw} new</span><span class="muted small">${known}/${cs.length} seen</span>
         <button class="btn mini" data-fcstudy="${l.n}">Study</button></div>`; }).join("");
     const due = deck.cards.filter(x => isDue(c.id, x)).length, nw = Math.min(newLeft(c.id), deck.cards.filter(x => isNew(c.id, x)).length);
@@ -153,5 +160,5 @@ const Flashcards = (() => {
     if (e.key === " " && !st.sess.shown) { e.preventDefault(); document.querySelector("[data-fcshow]")?.click(); }
     else if (st.sess.shown && /^[1-4]$/.test(e.key)) document.querySelector(`[data-fcg="${+e.key - 1}"]`)?.click();
   });
-  return { view, click, paintBack };
+  return { view, click, paintBack, summary, summaryOf };
 })();
