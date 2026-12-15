@@ -765,7 +765,7 @@ dialog.cl-dialog { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
 .arch-line .bad { color: #9A5B4B; }
 
 /* ---------- To Do ---------- */
-.td-grid { display: grid; gap: 0; max-width: 980px; }
+.td-grid { display: grid; gap: 0; max-width: 1400px; }
 .kicker { font-size: 11px; font-weight: 700; letter-spacing: .07em; color: var(--gold); margin-bottom: 4px; }
 .now-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .now-t { border-left: 4px solid var(--gold); padding: 6px 10px; background: var(--bg); border-radius: 8px; }
@@ -1058,3 +1058,20 @@ mark.nw-cm.answered { background: #DDF1E4; border-bottom-color: #2E7D4F; } mark.
 .lists-card .card-x { top: -9px; right: -9px; }
 /* MyOffers: the ✕ of an action is the round detached one of the offer cards */
 .action { position: relative; }
+
+/* MyToDo: Today on the left, today's schedule on the right */
+.td-top { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .td-top { grid-template-columns: 1fr; } }
+.td-sched h3 { margin-bottom: 8px; }
+.sc-row { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.sc-row:last-child { border-bottom: 0; }
+.sc-time { width: 46px; flex: none; font-weight: 700; color: var(--deep); font-variant-numeric: tabular-nums; font-size: 14px; line-height: 1.2; }
+.sc-time span { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.sc-bar { width: 4px; border-radius: 3px; flex: none; }
+.sc-main { flex: 1; min-width: 0; }
+.sc-title { font-size: 14px; color: var(--deep); font-weight: 600; line-height: 1.3; }
+.sc-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.sc-now { display: inline-block; margin-top: 4px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #fff; background: #C0392B; border-radius: 8px; padding: 1px 7px; }
+.sc-row.past { opacity: .45; }
+.sc-row.cur { background: #fffaf0; margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 8px; }
+.td-top > .net-card { grid-column: auto; margin: 0; }

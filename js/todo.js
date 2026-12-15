@@ -132,6 +132,9 @@ const Todo = (() => {
     return [...out.values()];
   }
   const todoOf = d => { const x = (st.plan.days || {})[d] || {}; return (x.todo || legacyTodo(d)).map(t => ({ ...t, date: d })); };
+  // recurring work (Thomas, 15/12): ticking it today never closes the mission; everything else is one-off
+  const RECUR = /networking|myapp|my app|mynews|quiz|\bread(ing)?\b|lecture|livre|book|sport|routine/i;
+  const missionOfTask = t => (t.mission && misOf(t.mission)) || (st.mis.missions || []).find(m => m.title.toLowerCase().trim() === String(t.text || "").toLowerCase().trim());
   const isDone = t => !!(((st.state.done || {})[t.date] || {})[t.id]), isGone = t => !!(st.state.cancelled || {})[t.id];
   function todayList(d) {
     const own = (st.state.todo_added || []).filter(t => t.date === d);
@@ -140,7 +143,8 @@ const Todo = (() => {
     const texts = new Set(mine.map(t => t.text.toLowerCase()));
     const carried = [...Array(7)].map((_, i) => addD(d, -7 + i)).flatMap(dd => [...todoOf(dd), ...(st.state.todo_added || []).filter(t => t.date === dd)])
       .filter(t => !isDone(t) && !isGone(t) && !texts.has(t.text.toLowerCase()) && (texts.add(t.text.toLowerCase()), true)).map(t => ({ ...t, carried: true }));
-    return [...carried, ...mine].filter(t => !isGone(t));
+    const md = st.state.mission_done || {}, mc = st.state.mission_cancelled || {};
+    return [...carried, ...mine].filter(t => !isGone(t) && !(t.mission && (mc[t.mission] || (md[t.mission] && !isDone(t) && !RECUR.test(t.text || "")))));
   }
   const tdItem = t => { const m = t.mission && misOf(t.mission), done = isDone(t);
     return `<div class="td-item ${done ? "done" : ""}"><button class="td-check ${done ? "on" : ""}" data-td="${done ? "undo" : "tick"}" data-d="${t.date}" data-id="${esc(t.id)}" title="${done ? "Not done after all" : "Done"}">${done ? "✓" : ""}</button>
@@ -181,15 +185,24 @@ const Todo = (() => {
         ${st.open === "addm:" + k ? `<form class="busy-form" data-form="addm" data-cat="${k}"><input name="title" placeholder="Mission" required><input name="deadline" type="date"><select name="prio"><option value="1">P1</option><option value="2" selected>P2</option><option value="3">P3</option></select><button class="btn mini primary">Add</button></form>` : `<button class="btn mini ghost" data-td="addm" data-cat="${k}">+ Add</button>`}</div>`; };
     const pending = (st.notes.notes || []).filter(n => n.status === "pending");
     const answered = (st.notes.notes || []).filter(n => n.status === "done" && n.answer && Date.now() - new Date(n.done_at || n.at) < 2 * 864e5).slice(-5).reverse();
+    // today's fixed things (classes, exams, calls, appointments) as a vertical reminder on the right
+    const nowM = nowMin(), mm = t => { const [h, m] = String(t || "0:0").split(":").map(Number); return h * 60 + m; };
+    const sched = `<div class="net-card td-sched"><h3>Today's schedule <span class="count">${fixed.length}</span></h3>
+      ${fixed.map(b => { const past = mm(b.end) <= nowM, cur = mm(b.start) <= nowM && nowM < mm(b.end);
+        return `<div class="sc-row ${past ? "past" : ""} ${cur ? "cur" : ""}"><div class="sc-time">${esc(b.start)}<span>${esc(b.end)}</span></div>
+          <span class="sc-bar" style="background:${col(b.kind)}"></span>
+          <div class="sc-main"><div class="sc-title">${esc(b.title)}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</div>
+          ${b.detail ? `<div class="sc-sub">${esc(b.detail)}</div>` : ""}${cur ? `<div class="sc-now">now</div>` : ""}
+          ${b.clash ? `<div class="tag clash">⚠ same time as ${esc(b.clash)}</div>` : ""}</div></div>`; }).join("") || '<div class="muted small">Nothing fixed today.</div>'}</div>`;
     return `<div class="td-grid">
-      <div class="net-card td-today"><h3>Today · ${esc(fmtDay(d))} <span class="count">${open.length} to do</span>${tip("Tick a task when it's done. You manage your time: only classes, exams, calls and appointments have a time. A task not ticked stays here the next days until it's done or you remove it (✕).")}</h3>
-        ${fixed.length ? `<div class="td-fixed">${fixed.map(b => `<div class="td-fx"><span class="td-time">${esc(b.start)}</span><span class="tl-dot" style="background:${col(b.kind)}"></span><span>${esc(b.title)}</span>${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}</div>`).join("")}</div>` : ""}
+      <div class="td-top"><div class="net-card td-today"><h3>Today · ${esc(fmtDay(d))} <span class="count">${open.length} to do</span>${tip("Tick a task when it's done. You manage your time: only classes, exams, calls and appointments have a time. A task not ticked stays here the next days until it's done or you remove it (✕).")}</h3>
         ${clashes.length ? `<div class="clash-box">${clashes.join("")}</div>` : ""}
         ${recBlock()}
         <div class="td-list">${open.map(tdItem).join("") || '<div class="empty">Nothing left for today.</div>'}</div>
         ${done.length ? `<details class="td-donebox"><summary>${done.length} done today</summary>${done.map(tdItem).join("")}</details>` : ""}
         ${st.open === "addt" ? `<form class="busy-form" data-form="addt"><input name="text" placeholder="Task" required><select name="cat">${CATS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn mini primary">Add</button></form>` : ""}
         <div class="td-btns"><button class="btn mini ghost" data-td="addt">+ Add a task</button><button class="btn mini ghost" data-td="claude" data-target="day:${d}">✨ Tell Claude</button></div></div>
+      ${sched}</div>
       <div class="mis-grid">${CATS.map(misCard).join("")}</div>
       ${listsCard()}
       ${ideasCard()}
@@ -294,8 +307,12 @@ const Todo = (() => {
     if (a === "listsend" || a === "listcopy") { const l = ((st.lists || {}).lists || []).find(y => y.id === id); if (!l) return; const t = listText(l);
       if (a === "listsend" && navigator.share) { try { await navigator.share({ title: l.title, text: t }); } catch (er) { /* closed */ } return; }
       try { await navigator.clipboard.writeText(t); toast("List copied: paste it in WhatsApp or Messages", true); } catch (er) { toast("Copy failed"); } return; }
-    if (a === "tick") { st.pop = null; return setState(x => { x.done = x.done || {}; (x.done[d] = x.done[d] || {})[id] = new Date().toISOString(); if (x.postponed) delete x.postponed[id]; if (x.undone && x.undone[d]) delete x.undone[d][id]; }, "To Do: done " + id); }
-    if (a === "undo") return setState(x => { if (x.done && x.done[d]) delete x.done[d][id]; }, "To Do: undo " + id);
+    if (a === "tick") { st.pop = null;
+      const t = todayList(d).find(y => y.id === id), m = t && missionOfTask(t), close = m && !m.recurring && !RECUR.test(m.title + " " + (t.text || ""));
+      return setState(x => { x.done = x.done || {}; (x.done[d] = x.done[d] || {})[id] = new Date().toISOString(); if (x.postponed) delete x.postponed[id]; if (x.undone && x.undone[d]) delete x.undone[d][id];
+        if (close) { (x.mission_done = x.mission_done || {})[m.id] = new Date().toISOString(); (x.mission_done_by = x.mission_done_by || {})[id] = m.id; } }, "To Do: done " + id + (close ? " (mission closed)" : "")); }
+    if (a === "undo") return setState(x => { if (x.done && x.done[d]) delete x.done[d][id];
+      const mid = (x.mission_done_by || {})[id]; if (mid) { if (x.mission_done) delete x.mission_done[mid]; delete x.mission_done_by[id]; } }, "To Do: undo " + id);
     if (a === "idone") return setState(x => { (x.idea_done = x.idea_done || {})[id] = new Date().toISOString(); }, "To Do: idea built");
     if (a === "iundo") return setState(x => { if (x.idea_done) delete x.idea_done[id]; }, "To Do: idea reopened");
     if (a === "ix") return setState(x => { (x.idea_removed = x.idea_removed || {})[id] = new Date().toISOString(); }, "To Do: idea removed");

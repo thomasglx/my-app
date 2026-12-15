@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 82
+VERSION = 83
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2151,7 +2151,8 @@ def yep_sync(state):
     for e in evs:
         c = _course_for(e["yep_title"], courses)
         e["course"] = c["id"] if c else ""
-        e["title"] = (c["name"] if c else e["yep_title"].title()) + (" · exam" if e["exam"] else "")
+        nice = re.sub(r"\bTR$", "TRAINING", e["yep_title"]).title().replace(" & ", " & ")   # YEP cuts long names ("… NEGOTIATION TR")
+        e["title"] = (c["name"] if c else nice) + (" · exam" if e["exam"] else "")
     ov, _ = gh_doc("state/timetable_overrides.json")     # what YEP doesn't say (e.g. the Derivatives exam, told by Thomas)
     for o in (ov or {}).get("overrides") or []:
         for e in evs:
