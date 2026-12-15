@@ -17,9 +17,11 @@ const Flashcards = (() => {
     const [d, p] = await Promise.all([GH.readJson(`state/flashcards/${cid}.json`).catch(() => null), GH.readJson(`state/flashcards/${cid}_progress.json`).catch(() => null)]);
     st.deck[cid] = d; st.prog[cid] = p || { cards: {}, days: {} };
   }
-  const P = (cid, id) => (st.prog[cid].cards[id] = st.prog[cid].cards[id] || { reps: 0, ease: 2.5, ivl: 0, due: "", lapses: 0 });
-  const isNew = (cid, c) => !(st.prog[cid].cards[c.id] || {}).reps;
-  const isDue = (cid, c) => { const p = st.prog[cid].cards[c.id]; return p && p.reps && p.due <= today(); };
+  const P = (cid, id) => (st.prog[cid].cards[id] = st.prog[cid].cards[id] || { type: "new", step: 0, reps: 0, ease: 2.5, ivl: 0, due: "", lapses: 0 });
+  const isNew = (cid, c) => { const p = st.prog[cid].cards[c.id]; return !p || !p.type || p.type === "new"; };
+  // learning cards are due at a time (minutes), review cards on a day, like Anki
+  const isDue = (cid, c) => { const p = st.prog[cid].cards[c.id]; if (!p || isNew(cid, c)) return false;
+    return p.type === "review" ? (p.due || "") <= today() : true; };
   function newLeft(cid) { const d = st.prog[cid].days || {}; return Math.max(0, NEW_PER_DAY - ((d[today()] || {}).new || 0)); }
 
   // ---- overview of a course's deck
@@ -44,14 +46,25 @@ const Flashcards = (() => {
 
   function start(c, which) {
     const deck = st.deck[c.id]; let pool = deck.cards.filter(x => which === "all" || x.lecture === +which);
-    const due = pool.filter(x => isDue(c.id, x)).sort((a, b) => (P(c.id, a.id).due).localeCompare(P(c.id, b.id).due));
+    const learn = pool.filter(x => isDue(c.id, x) && P(c.id, x.id).type !== "review");
+    const due = pool.filter(x => isDue(c.id, x) && P(c.id, x.id).type === "review").sort((a, b) => (P(c.id, a.id).due).localeCompare(P(c.id, b.id).due));
     const nw = pool.filter(x => isNew(c.id, x)).slice(0, which === "all" ? newLeft(c.id) : Math.max(newLeft(c.id), 5));
-    const queue = [...due, ...nw];
-    if (!queue.length) { // studying a lecture with nothing due: review it all anyway
-      if (which === "all") return toast("Nothing due today ✓", true);
-      queue.push(...pool);
-    }
-    st.sess = { cid: c.id, queue, i: 0, shown: false, done: 0, total: queue.length };
+    let queue = [...learn, ...due, ...nw];
+    if (!queue.length) { // nothing due: you can still go through the deck again (custom study, like Anki's "Study more")
+      if (which === "all") return toast("Nothing due today ✓ Open a lecture to study it again.", true);
+      queue = pool.slice(); st.cram = true;
+    } else st.cram = false;
+    st.sess = { cid: c.id, queue, learning: [], cur: null, shown: false, done: 0 };
+    pick();
+  }
+  // next card: a learning card whose minutes are up, else the next new/review card, else the soonest learning card
+  // (Anki's "learn ahead"), so you can repeat a card several times in a row until you know it
+  function pick() {
+    const s = st.sess, now = Date.now();
+    s.learning.sort((a, b) => a.at - b.at);
+    if (s.learning.length && s.learning[0].at <= now) { s.cur = s.learning.shift().card; return; }
+    if (s.queue.length) { s.cur = s.queue.shift(); return; }
+    s.cur = s.learning.length ? s.learning.shift().card : null;
   }
 
   async function imgsOf(card) {
@@ -62,12 +75,12 @@ const Flashcards = (() => {
   }
 
   function studyView(c) {
-    const s = st.sess, card = s.queue[s.i];
+    const s = st.sess, card = s.cur;
     if (!card) { const n = s.done; st.sess = null; save(c.id, true); return `<div class="cbox"><div class="empty">Session done ✓ ${n} card${n === 1 ? "" : "s"}.</div><div class="comp-btns"><span class="grow"></span><button class="btn mini" data-fcback>Back to the decks</button></div></div>`; }
     const p = P(c.id, card.id), lec = st.deck[c.id].lectures.find(l => l.n === card.lecture);
-    const nxt = g => { const r = sched(p, g); return r.ivl < 1 ? "again now" : r.ivl < 30 ? `${Math.round(r.ivl)} d` : `${Math.round(r.ivl / 30)} mo`; };
+    const nxt = g => { const r = sched(p, g); return r.min ? (r.min < 60 ? `${r.min} min` : `${Math.round(r.min / 60)} h`) : r.ivl < 30 ? `${Math.round(r.ivl)} d` : r.ivl < 365 ? `${(r.ivl / 30).toFixed(1).replace(".0", "")} mo` : `${(r.ivl / 365).toFixed(1)} y`; };
     return `<div class="cbox fc-card">
-      <div class="fc-meta"><span>Lecture ${card.lecture} · ${esc(lec ? lec.title : "")}</span><span class="grow"></span><span>${s.i + 1} / ${s.queue.length}</span><button class="btn mini ghost" data-fcback>✕ Stop</button></div>
+      <div class="fc-meta"><span>Lecture ${card.lecture} · ${esc(lec ? lec.title : "")}</span><span class="grow"></span><span>${s.queue.length + s.learning.length + 1} left${st.cram ? " · extra review" : ""}</span><button class="btn mini ghost" data-fcback>✕ Stop</button></div>
       ${card.topic ? `<div class="fc-topic">${esc(card.topic)}</div>` : ""}
       <div class="fc-front">${esc(card.front)}</div>
       <div class="hint">Recall the whole block: definition, formula and how to read it, table or scheme, the key rule and the trap.</div>
@@ -77,21 +90,41 @@ const Flashcards = (() => {
         : `<div class="comp-btns"><span class="grow"></span><button class="btn primary" data-fcshow>Show the answer</button></div>`}</div>`;
   }
 
-  // Anki's SM-2, simplified: Again = see it again in this session and tomorrow; Hard ×1.2; Good × ease; Easy × ease × 1.3
+  /* Anki's scheduler (default settings):
+     - new / learning cards: steps of 1 min and 10 min. Again → back to 1 min · Hard → repeat the step (≈6 min on the first) ·
+       Good → next step, after the last one the card graduates to 1 day · Easy → graduates at once to 4 days
+     - review cards: Again → relearn in 10 min, ease −20% · Hard → ×1.2, ease −15% · Good → × ease · Easy → × ease × 1.3, ease +15%
+     - relearning: Again / Hard → 10 min · Good → back to review (1 day) · Easy → 2 days
+     Cards in minutes come back in the same session. */
+  const STEPS = [1, 10], RELEARN = [10];
   function sched(p, g) {
-    let { ease, ivl, reps } = p; ease = ease || 2.5;
-    if (g === 0) return { ease: Math.max(1.3, ease - 0.2), ivl: 0, reps: 0, again: true };
-    if (g === 1) return { ease: Math.max(1.3, ease - 0.15), ivl: Math.max(1, (ivl || 1) * 1.2), reps: reps + 1 };
-    if (g === 2) return { ease, ivl: reps === 0 ? 1 : reps === 1 ? 3 : Math.max(ivl + 1, ivl * ease), reps: reps + 1 };
-    return { ease: ease + 0.15, ivl: reps === 0 ? 4 : Math.max(ivl + 1, ivl * ease * 1.3), reps: reps + 1 };
+    const ease = p.ease || 2.5, ivl = p.ivl || 0, type = p.type || "new", step = p.step || 0;
+    if (type === "new" || type === "learn") {
+      if (g === 0) return { type: "learn", step: 0, min: STEPS[0], ease, ivl };
+      if (g === 1) return { type: "learn", step, min: step === 0 ? Math.round((STEPS[0] + (STEPS[1] || STEPS[0])) / 2) : STEPS[step], ease, ivl };
+      if (g === 2) return step + 1 < STEPS.length ? { type: "learn", step: step + 1, min: STEPS[step + 1], ease, ivl } : { type: "review", step: 0, ivl: 1, ease };
+      return { type: "review", step: 0, ivl: 4, ease };
+    }
+    if (type === "relearn") {
+      if (g <= 1) return { type: "relearn", step: 0, min: RELEARN[0], ease, ivl };
+      return { type: "review", step: 0, ivl: g === 3 ? Math.max(2, ivl + 1) : Math.max(1, ivl), ease };
+    }
+    if (g === 0) return { type: "relearn", step: 0, min: RELEARN[0], ease: Math.max(1.3, ease - 0.2), ivl: 1, lapse: true };
+    if (g === 1) return { type: "review", ivl: Math.max(ivl + 1, ivl * 1.2), ease: Math.max(1.3, ease - 0.15) };
+    if (g === 2) return { type: "review", ivl: Math.max(ivl + 1, ivl * ease), ease };
+    return { type: "review", ivl: Math.max(ivl + 1, ivl * ease * 1.3), ease: ease + 0.15 };
   }
   function grade(c, g) {
-    const s = st.sess, card = s.queue[s.i], p = P(c.id, card.id), wasNew = !p.reps, r = sched(p, g), T = today();
+    const s = st.sess, card = s.cur, p = P(c.id, card.id), wasNew = isNew(c.id, card), r = sched(p, g), T = today();
     const day = (st.prog[c.id].days = st.prog[c.id].days || {})[T] = (st.prog[c.id].days || {})[T] || { reviews: 0, new: 0 };
     day.reviews++; if (wasNew) day.new++;
-    Object.assign(p, { ease: r.ease, ivl: r.ivl, reps: r.reps, due: r.again ? addDays(T, 1) : addDays(T, r.ivl), last: new Date().toISOString() });
-    if (r.again) { p.lapses = (p.lapses || 0) + 1; s.queue.push(card); }   // comes back at the end of this session
-    s.i++; s.shown = false; s.done++;
+    if (!st.cram || r.type !== "review") {   // extra review of cards not due doesn't change their schedule, except to relearn them
+      Object.assign(p, { type: r.type, step: r.step || 0, ease: r.ease, ivl: r.ivl, reps: (p.reps || 0) + 1, last: new Date().toISOString(),
+        due: r.min ? new Date(Date.now() + r.min * 6e4).toISOString() : addDays(T, r.ivl) });
+      if (r.lapse) p.lapses = (p.lapses || 0) + 1;
+    }
+    if (r.min) s.learning.push({ card, at: Date.now() + r.min * 6e4 });   // comes back in this session
+    s.shown = false; s.done++; pick();
     if (++st.dirty >= 5) save(c.id);
   }
   function save(cid, force) {
@@ -106,7 +139,7 @@ const Flashcards = (() => {
 
   async function paintBack() {
     const el = $("fc-back"); if (!el || !st.sess) return;
-    el.innerHTML = await imgsOf(st.sess.queue[st.sess.i]);
+    el.innerHTML = await imgsOf(st.sess.cur);
   }
   // events: Courses forwards clicks inside the Flashcards view
   async function click(e, c, rerender) {
