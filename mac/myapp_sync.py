@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 78
+VERSION = 79
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1993,6 +1993,8 @@ def course_layout(state, courses):
                 except OSError: pass
     if moved: json.dump(man, open(man_p, "w"))
 YEP_EVERY, K2_EVERY = 30 * 60, 6 * 3600
+# Thomas is in the Asset Management track: sections of the Investment Banking track are not taken (15/12)
+K2_SKIP_SECTION = re.compile(r"^\s*IB\b|investment banking", re.I)
 K2_SKIP = re.compile(r"for CFA|CFA - Common|Career Toolkit|Coaching|CHINA|AI IN BUSINESS|AI in Business|BUSINESS NEGOTIATION|CORPORATE FINANCE|"
                      r"GLOBAL ECONOMIC|MANAGING HUMAN|MARKETING STUDIES|ETHICS FOR CFA", re.I)
 
@@ -2286,18 +2288,13 @@ def _same_file(idx, data):
 
 def _k2_save(folder, sec, name, data, idx):
     """One copy of each file: if the same content is already anywhere in the course folder (a slide you saved yourself,
-       a file from another K2 section), nothing is added. A new version of a file replaces the old one, which goes to
-       K2/_Old versions (nothing is lost)."""
+       a file from another K2 section), nothing is added. Two different K2 files with the same name both stay (name (2))."""
     same = _same_file(idx, data)
     if same: return same, False
     d = os.path.join(SKEMA_ROOT, folder, K2_SUB, _safe(sec) if sec else "")
     os.makedirs(d, exist_ok=True)
-    p = os.path.join(d, _safe(name))
-    if os.path.exists(p):
-        old = os.path.join(SKEMA_ROOT, folder, K2_SUB, "_Old versions")
-        os.makedirs(old, exist_ok=True)
-        base, ext = os.path.splitext(os.path.basename(p))
-        os.replace(p, os.path.join(old, f"{base} (until {datetime.now():%Y-%m-%d}){ext}"))
+    p = os.path.join(d, _safe(name)); base, ext = os.path.splitext(p); i = 2
+    while os.path.exists(p): p = f"{base} ({i}){ext}"; i += 1
     with open(p, "wb") as f: f.write(data)
     idx.setdefault(len(data), []).append(p)
     return p, True
@@ -2357,6 +2354,7 @@ def k2_sync(state):
             if st.get("error"): errors.append(f"{name}: {st['error']}"); continue
             for cm in st.get("cms", []):
                 sec = html_mod.unescape(cm.get("sec") or "")
+                if K2_SKIP_SECTION.search(sec): continue
                 if cm["mod"] == "url" and cm.get("target"):
                     links.setdefault(c["folder"], []).append((sec, html_mod.unescape(cm["name"]), cm["target"]))
                     continue
