@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 74
+VERSION = 75
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1818,7 +1818,7 @@ on run argv
   end tell
 end run
 """
-PROBE_V = 1
+PROBE_V = 2
 
 
 def _sk_js(wid, js, timeout=30):
@@ -1828,17 +1828,23 @@ def _sk_js(wid, js, timeout=30):
 
 
 def _sk_open(state, url, settle=4):
-    r = subprocess.run(["/usr/bin/osascript", "-e", SKEMA_WIN, str(state.get("skema_win") or 0), url], capture_output=True, text=True, timeout=30)
-    out = (r.stdout or "").strip()
-    if r.returncode != 0 or not out: raise RuntimeError("Safari: " + (r.stderr or "").strip()[:200])
-    state["skema_win"] = wid = int(out.split()[-1])
-    for _ in range(40):
-        time.sleep(1)
-        try:
-            if _sk_js(wid, "document.readyState") == "complete": break
-        except RuntimeError: pass
-    time.sleep(settle)
-    return wid
+    """Open url in the bot's Safari window and wait until that page (or a sign-in page) has really loaded.
+       A new Safari window can first show Favorites: then the address is set again."""
+    host = url.split("/")[2]
+    wid, st = 0, ""
+    for attempt in range(3):
+        r = subprocess.run(["/usr/bin/osascript", "-e", SKEMA_WIN, str(state.get("skema_win") or 0), url], capture_output=True, text=True, timeout=30)
+        out = (r.stdout or "").strip()
+        if r.returncode != 0 or not out: raise RuntimeError("Safari: " + (r.stderr or "").strip()[:200])
+        state["skema_win"] = wid = int(out.split()[-1])
+        for _ in range(45):
+            time.sleep(1)
+            try:
+                st = _sk_js(wid, "location.protocol+'//'+location.host+' '+document.readyState")
+            except RuntimeError: continue
+            if st.startswith("http") and st.endswith("complete") and (host in st or "login" in st or "microsoft" in st or "adfs" in st): 
+                time.sleep(settle); return wid
+    raise RuntimeError("Safari did not load " + url + " (" + st + ")")
 
 
 def _sk_async(wid, body, timeout=120):
@@ -1886,11 +1892,24 @@ return out;
 """
 
 YEP_PROBE = r"""
-const rows = [...document.querySelectorAll('tr, .row, li, [class*=event], [class*=class]')].map(e => e.innerText.trim().replace(/\s+/g,' '))
-  .filter(t => /\d{1,2} \w{3} 20\d\d \d{2}:\d{2}/.test(t) && t.length < 300);
-const res = performance.getEntriesByType('resource').map(r => r.name).filter(n => !/\.(png|jpg|svg|css|woff2?|gif)(\?|$)/.test(n)).slice(-40);
-return {url: location.href, rows: [...new Set(rows)].slice(0, 80), requests: res,
-  buttons: [...document.querySelectorAll('button, a')].map(b => b.innerText.trim()).filter(t => /NEXT|WEEK|MONTH|TODAY|refresh/i.test(t)).slice(0, 10)};
+const out = {url: location.href};
+const feed = performance.getEntriesByType('resource').map(r => r.name).find(n => /YepCalendar_Feed/.test(n));
+out.feed_url = feed || '';
+if (feed) {
+  const u = new URL(feed); const from = new Date(Date.now() - 30*86400000).toISOString().slice(0,10);
+  u.searchParams.set('from', from); u.searchParams.set('to', '2028-01-01');
+  const x = await (await fetch(u.toString(), {credentials:'include'})).text();
+  out.feed_len = x.length; out.feed_head = x.slice(0, 3000);
+  const d = new DOMParser().parseFromString(x, 'text/xml');
+  const evs = [...d.querySelectorAll('event')];
+  out.n_events = evs.length;
+  out.events = evs.slice(0, 40).map(e => { const o = {}; for (const a of e.attributes) o['@' + a.name] = a.value;
+    for (const c of e.children) o[c.tagName] = (c.textContent || '').trim().slice(0, 200); return o; });
+}
+const row = [...document.querySelectorAll('.dhx_agenda_line, tr')].find(r => /COMMUNICATION|DERIVATIVES|COMPUT/i.test(r.innerText));
+out.row_html = row ? row.outerHTML.slice(0, 1500) : '';
+out.rows = [...document.querySelectorAll('.dhx_agenda_line')].slice(0, 15).map(r => r.innerText.replace(/\s+/g, ' ').trim());
+return out;
 """
 
 
@@ -1898,8 +1917,8 @@ def skema_probe(state):
     """Step 1 of the SKEMA bot (asked by Thomas on 15/12): with his own Safari session, read YEP (timetable) and K2 (all courses,
        sections, files, deadlines) and save what the pages look like, without downloading anything. Runs once per probe version."""
     if state.get("skema_probe") == PROBE_V: return "ok (probe done)"
-    if state.get("skema_probe_try", 0) > time.time() - 1800: return "ok (waiting)"
-    state["skema_probe_try"] = time.time()
+    if state.get("skema_probe_try_v") == PROBE_V and state.get("skema_probe_try", 0) > time.time() - 1800: return "ok (waiting)"
+    state["skema_probe_try"], state["skema_probe_try_v"] = time.time(), PROBE_V
     out = {"at": iso(datetime.now(timezone.utc)), "version": VERSION}
     try:
         wid = _sk_open(state, "https://k2.skema.edu/my/")
