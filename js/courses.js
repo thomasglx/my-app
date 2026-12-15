@@ -25,7 +25,7 @@ const Courses = (() => {
     }));
   }
 
-  const COLORS = ["#2F6FEB", "#C2410C", "#0E9F6E", "#9333EA", "#DB2777", "#0891B2", "#CA8A04", "#4F46E5", "#DC2626", "#059669", "#7C3AED", "#EA580C", "#0D9488"];
+  const COLORS = ["#2F6FEB", "#C2410C", "#0E9F6E", "#9333EA", "#DB2777", "#0891B2", "#CA8A04", "#4F46E5", "#DC2626", "#059669", "#7C3AED", "#EA580C", "#0D9488", "#65A30D", "#BE185D"];
   const colOf = c => c.color || COLORS[Math.max(0, st.cfg.courses.indexOf(c)) % COLORS.length];
   const active = () => st.cfg.courses.filter(c => c.status !== "to_redo");
   const cheatName = c => String(c.notes_file || "").replace(/_Notes$/, "") + "_Cheat_Sheet";
@@ -67,6 +67,7 @@ const Courses = (() => {
     const recOn = st.rec && st.rec.course === c.id;
     if (recOn) return `<button class="btn rec-on" data-crec="${esc(c.id)}">■ Stop · <span id="crec-t">0:00</span></button><button class="btn ghost mini" data-crecx title="Discard this recording">✕</button>`;
     const T = today(), open = x && x.date === T && nowM() >= mins(x.start) - RECORD_BEFORE && nowM() <= mins(x.end);
+    if (x && x.date > T) { const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn" disabled title="Record turns on 2 h before the class">● From ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}${x.date === new Date(Date.now() + 864e5).toLocaleDateString("sv-SE") ? " tomorrow" : ""}</button>`; }
     if (x && !open && x.date === T && nowM() < mins(x.start)) {
       const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn" disabled>● Record from ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}</button>`; }
     return `<button class="btn ${open ? "primary" : ""}" data-crec="${esc(c.id)}" ${st.rec ? "disabled" : ""}>● Record${open ? " this class" : ""}</button>`;
