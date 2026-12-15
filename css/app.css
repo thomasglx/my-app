@@ -21,15 +21,16 @@
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-feature-settings: "tnum" 1;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* light only for now (15/12: the old dark mode made text unreadable); a real dark theme will use :root[data-theme=dark] */
+:root { color-scheme: light; }
+  :root[data-theme="dark"] {
     --bg: #18262C; --panel: #1F3038; --line: #2E424A; --fg: #EAE5DB; --muted: #9AA39F; --side: #111D22;
     --ink-1: #F6F3EC; --ink-2: #EAE5DB; --ink-3: #D9D3C7; --ink-4: #C8C2B6; --ink-5: #B3AFA5; --ink-6: #9EA19A; --ink-7: #8E918B; --ink-8: #80847E;
     --s-apply: #EAE5DB; --s-apply-bg: #2E4750; --s-applied-bg: #2C3D33; --s-applied: #A9C2AE;
     --s-action-bg: #43382A; --s-action: #D9BE91; --s-rej-bg: #43302B; --s-rej: #D9A595;
     --shadow: 0 1px 2px rgba(0,0,0,.3);
   }
-}
+
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-size: 14px; -webkit-font-smoothing: antialiased; }
 #app { display: flex; min-height: 100vh; }
@@ -144,7 +145,7 @@ h1 { font-family: var(--serif); font-weight: 400; font-size: 34px; margin: 0 0 4
 .st-offer { background-color: var(--s-off-bg); color: var(--s-off); }
 .st-rejected { background-color: var(--s-rej-bg); color: var(--s-rej); }
 .st-na, .st-closed { background-color: var(--limestone); color: var(--muted); }
-@media (prefers-color-scheme: dark) { .st-na, .st-closed { background-color: #2E424A; } }
+:root[data-theme="dark"] .st-na, :root[data-theme="dark"] .st-closed { background-color: #2E424A; }
 .info { width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--greige); color: var(--greige); font-size: 10.5px;
   font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: help; }
 .info:hover, .info:focus { outline: none; color: var(--fg); border-color: var(--fg); }
