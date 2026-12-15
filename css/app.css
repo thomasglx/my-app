@@ -1114,3 +1114,4 @@ h1 { letter-spacing: -0.03em; }
 .ct-what { flex: 1; min-width: 0; font-size: 14px; } .ct-what a { color: inherit; text-decoration: none; font-weight: 600; }
 .ct-n { font-size: 12.5px; color: var(--muted); white-space: nowrap; } .ct-n.hot { color: #C0392B; font-weight: 600; }
 .pill.bad { background: #F7E1DC; color: #9A3B2B; }
+.btn[disabled] { opacity: .5; cursor: default; }
