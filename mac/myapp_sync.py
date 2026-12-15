@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 84
+VERSION = 85
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2685,6 +2685,37 @@ def notes_sync(state):
     return state["ns_status"]
 
 
+
+def skill_sync(state):
+    """Thomas improves his notes skill in his course conversations and keeps the latest at SKEMA S3/PROMPTS/
+       thomas-course-notes.skill. When that file changes, its files go to the repo (tools/skills/thomas-course-notes/), so
+       MyApp's automations always use his latest skill. Only changed files are sent; nothing is deleted."""
+    import zipfile, io
+    if time.time() - state.get("skill_at", 0) < 600: return state.get("skill_status", "ok")
+    state["skill_at"] = time.time()
+    cands = sorted(glob.glob(os.path.join(SKEMA_ROOT, "PROMPTS", "*course-notes*.skill")), key=os.path.getmtime)
+    if not cands: return "ok (no skill file)"
+    f = cands[-1]; mt = os.path.getmtime(f)
+    if state.get("skill_mtime") == mt: return state.get("skill_status", "ok")
+    sent = 0; hashes = state.setdefault("skill_hashes", {})
+    with zipfile.ZipFile(f) as z:
+        names = [n for n in z.namelist() if not n.endswith("/") and "__pycache__" not in n and not os.path.basename(n).startswith(".")]
+        root = os.path.commonprefix([n.split("/")[0] + "/" for n in names]) if all("/" in n for n in names) else ""
+        for n in names:
+            rel = n[len(root):] if root and n.startswith(root) else n
+            data = z.read(n); h = hashlib.sha1(data).hexdigest()
+            if hashes.get(rel) == h: continue
+            path = "tools/skills/thomas-course-notes/" + rel
+            cur = gh(urllib.parse.quote(path)) or {}
+            if isinstance(cur, dict) and cur.get("sha") == _blob_sha(data): hashes[rel] = h; continue
+            gh_put(urllib.parse.quote(path), None, f"Notes skill from your Mac: {rel}", sha=(cur or {}).get("sha") if isinstance(cur, dict) else None, raw_bytes=data)
+            hashes[rel] = h; sent += 1
+    state["skill_mtime"] = mt
+    state["skill_status"] = f"ok ({sent} files updated from {os.path.basename(f)})" if sent else "ok"
+    if sent: log("notes skill synced:", sent, "files")
+    return state["skill_status"]
+
+
 def process_tour(state):
     """Assisted tour, run by your Mac (MyApp itself can't steer a Safari window): every 1-3 minutes, the next profile opens
        in one Safari window kept for the tour, so your Safari script saves it. MyApp starts and stops it (state/tour.json)."""
@@ -3924,6 +3955,7 @@ def main():
     try:
         ensure_opener(state)
         sources["notes_word"] = notes_sync(state)
+        sources["notes_skill"] = skill_sync(state)
     except Exception as e:
         sources["notes_word"] = "error: " + str(e)[:120]; log("notes sync failed:", repr(e)[:300])
     try:
