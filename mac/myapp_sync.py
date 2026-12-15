@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 81
+VERSION = 82
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -406,6 +406,11 @@ def apple_mail_recruiting(days=3):
     return out
 
 
+def _classify(st_mod, subj, body, frm):
+    try: return st_mod.classify_email(subj, body, frm)       # rules from 15/12: LinkedIn e-mails are never a test/interview
+    except TypeError: return st_mod.classify_email(subj, body)
+
+
 def live_offers(state):
     if state.get("live_next", "") > iso(datetime.now(timezone.utc)): return state.get("live_status", "ok")
     state["live_next"] = iso(datetime.now(timezone.utc) + timedelta(minutes=2))
@@ -431,7 +436,7 @@ def live_offers(state):
         subj = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["Subject"] or ""))
         frm = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["From"] or ""))
         body = html_text(msg)[:4000]
-        kind = st_mod.classify_email(subj, body)
+        kind = _classify(st_mod, subj, body, frm)
         name, comp_subj, dom = st_mod.email_company_hint(frm, subj)
         ev = {"date": st_mod.parse_date(msg.get("Date", "")), "subject": subj[:200], "sender_name": name[:80], "company_from_subject": comp_subj[:60],
               "domain": dom, "kind": kind, "body": body[:1500] if kind else ""}
@@ -446,7 +451,7 @@ def live_offers(state):
             subj = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["Subject"] or ""))
             frm = "".join(t.decode(c or "utf-8", "ignore") if isinstance(t, bytes) else t for t, c in decode_header(msg["From"] or ""))
             body = html_text(msg)[:4000]
-            kind = st_mod.classify_email(subj, body)
+            kind = _classify(st_mod, subj, body, frm)
             name, comp_subj, dom = st_mod.email_company_hint(frm, subj)
             ev = {"date": st_mod.parse_date(msg.get("Date", "")), "subject": subj[:200], "sender_name": name[:80], "company_from_subject": comp_subj[:60],
                   "domain": dom, "kind": kind, "body": body[:1500] if kind else "", "mailbox": "outlook"}
