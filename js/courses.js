@@ -49,6 +49,16 @@ const Courses = (() => {
     else await Promise.all(active().map(c => Promise.all([Flashcards.summary(c).catch(() => null), loadMeta(c)])));
     render();
   }
+  // the Word file was saved after the PDF was made: the PDF is being remade (about a minute); check again every 20 s
+  const stale = (c, w) => { const m = (st.meta || {})[c.id] || {}; return (m[w + "_docx_at"] || "") > (m[w + "_pdf_at"] || ""); };
+  function watchPdf(c) {
+    clearTimeout(watchPdf.t); if (!stale(c, "notes") && !stale(c, "cheat")) return;
+    watchPdf.t = setTimeout(async () => { if (!st.cur || st.cur.id !== c.id) return;
+      st.meta[c.id] = await GH.readJson(`state/courses/${c.id}/notes_meta.json`).catch(() => st.meta[c.id]) || st.meta[c.id];
+      if (!stale(c, "notes") && !stale(c, "cheat")) { st.blobs = {}; const f = await GH.list(`state/courses/${c.id}`).catch(() => null); if (f) st.files[c.id] = f.filter(x => x.type === "file");
+        toast("PDF updated from your Word ✓", true); await render(); if (st.viewPath) { const ff = fileOf(c, st.view === "notes" ? c.notes_file : cheatName(c), "pdf"); st.viewPath = ff && ff.path; paintPdf(st.viewPath); } }
+      else watchPdf(c); }, 20000);
+  }
   async function loadMeta(c) { if (preview() || st.meta?.[c.id]) return; st.meta = st.meta || {}; st.meta[c.id] = await GH.readJson(`state/courses/${c.id}/notes_meta.json`).catch(() => ({})) || {}; }
 
   // the sidebar: Courses opens a list (Today, then one line per course with its colour)
@@ -99,7 +109,7 @@ const Courses = (() => {
     const doc = (title, docx, pdf, what, empty) => `<div class="cbox c-doc ${pdf ? "clickable" : ""} ${st.view === what ? "on" : ""}" ${pdf ? `data-cprev="${what}"` : ""}><div class="c-doc-h">${title}${pdf ? `<span class="muted small">${st.view === what ? "hide" : "preview"}</span>` : ""}</div>
       ${docx || pdf ? `<div class="c-doc-b">${docx && !IPHONE ? `<a class="btn mini" href="${openWord(c, what)}" data-cword="${what}">Edit</a>` : ""}
         ${pdf ? `<button class="btn mini" data-cprint="${esc(pdf.path)}" data-what="${what}">Print</button>` : ""}
-        ${(st.meta || {})[c.id] && (st.meta[c.id].lectures) && what === "notes" ? `<span class="muted small">${st.meta[c.id].lectures} lectures</span>` : ""}</div>` : `<div class="muted small">${empty}</div>`}</div>`;
+        ${stale(c, what) ? `<span class="st st-wait">PDF being updated from your Word…</span>` : (st.meta || {})[c.id] && (st.meta[c.id].lectures) && what === "notes" ? `<span class="muted small">${st.meta[c.id].lectures} lectures</span>` : ""}</div>` : `<div class="muted small">${empty}</div>`}</div>`;
     $("courses-body").innerHTML = `${head}
       <div class="cbox course-head">
         <div class="ch-info">
@@ -120,6 +130,7 @@ const Courses = (() => {
       ${classesBox(c)}
       ${folderBox(c)}`;
     if (st.rec && st.rec.course === c.id) tick();
+    if (!preview()) watchPdf(c);
   }
 
   // Today: what matters for school now, in one screen
@@ -392,7 +403,7 @@ const Courses = (() => {
       return openPdf(pr.dataset.cprint); }
     const pv = e.target.closest("[data-cprev]"); if (pv && !e.target.closest("a, button")) { const w = pv.dataset.cprev, c = st.cur;
       st.view = st.view === w ? null : w; const f = fileOf(c, w === "notes" ? c.notes_file : cheatName(c), "pdf"); st.viewPath = f && st.view ? f.path : null;
-      await render(); if (st.viewPath) paintPdf(st.viewPath); return; }
+      await render(); if (st.viewPath) { if (stale(c, w)) toast("Your last Word changes are being turned into the PDF (about a minute): this preview is the previous version.", false); paintPdf(st.viewPath); } return; }
     const wo = e.target.closest("[data-cword]"); if (wo) { try { localStorage.setItem("myapp.opener.tried", "1"); } catch {} return; }   // myapp:// link: your Mac opens the file in Word
     const co = e.target.closest("[data-copen]"); if (co) { st.open = co.dataset.copen; return; }
     if (e.target.closest("#fc-area")) return Flashcards.click(e, st.cur, render);
