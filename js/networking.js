@@ -379,16 +379,14 @@ const Networking = (() => {
       ${kpi("Calls booked", st.m.P.filter(p => p.st.stage === "call").length)}
     </div>`;
   }
+  // a firm of the day: name, team and city; how many requests are pending; click the card = LinkedIn people, already filtered
   function firmBlock(f) {
-    const key = "firm:" + f.firm_id;
-    const ppl = f.at.map(p => `${pname(p)} <span class="stage-chip">${esc(p.st.label)}</span>`).join(" · ");
-    return `<div class="row ${st.open === key ? "is-open" : ""}"><div class="row-main"><div class="row-title">${esc(f.firm)}</div>
-        <div class="row-sub">#${f.rank} · ${esc(f.tier)}${f.ids && f.ids.length > 1 ? ` · ${f.ids.length} registrations merged` : ""}${companyOf(f) ? "" : ` · <span class="muted">not filtered yet</span>`}</div>
-        ${f.why ? `<div class="row-sub"><span class="why">${esc(f.why.replace(/&amp;/g, "&"))}</span></div>` : ""}
-        ${f.newWave ? `<div class="row-sub"><span class="why">Nobody accepted: new wave</span></div>` : ""}
-        ${ppl ? `<div class="row-sub">${ppl}</div>` : ""}</div>
-      <div class="row-side"><a class="btn mini primary" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener" title="${esc(peopleTip(f))}">People${companyOf(f) ? " · " + esc(firmRole(f)) : ""} ↗</a><button class="btn mini ghost" data-firmdone="${esc(f.firm_id || f.firm)}" title="You sent your requests at this firm: it leaves the list for today. The people are added by the sync (or at once if you used Connect).">Request sent ✓</button></div></div>
-      ${st.open === key ? addForm(f) : ""}`;
+    const key = "firm:" + f.firm_id, pend = f.at.filter(p => /request|pending|invit/i.test(p.st.stage + " " + p.st.label)).length;
+    const parts = String(f.firm || "").split(" · "), sub = (parts.length > 1 ? parts.slice(1) : [f.section || f.type, f.city].filter(Boolean)).map(esc).join(" · ");
+    return `<div class="firm-tile ${st.open === key ? "is-open" : ""}"><a class="ft-main" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener" title="${esc(peopleTip(f))}">
+        <div class="ft-name">${esc(parts[0])}</div><div class="ft-sub">${sub}</div>
+        <div class="ft-st">${f.newWave ? "nobody accepted: new wave" : pend ? `${pend} pending` : f.at.length ? `${f.at.length} in your network` : "nobody yet"}</div></a>
+      <button class="btn mini ft-done" data-firmdone="${esc(f.firm_id || f.firm)}" title="You sent your requests at this firm: it leaves today's list">Requests sent</button></div>`;
   }
   const addForm = f => `<form class="addp" data-firm="${esc(f ? f.firm_id : "")}">
       <div class="addp-hint">Not needed any more: send your requests on LinkedIn, then open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> once and MyApp adds them all. Use this only for someone the sync missed.</div>
@@ -475,12 +473,15 @@ const Networking = (() => {
   const laterTaskPeople = () => new Set(tasks().filter(t => t.kind !== "apply" && (!t.due || t.due > todayIso())).map(t => t.pid));
   const tkind = t => "task_" + t.id;
   // Today: the action (write, done); ✕ last, at the far right. Dates are changed in the Tasks table.
+  // "Apply spontaneously to DNCA, Comgest, Carmignac, Mandarine…" → "Spontaneous: DNCA, Comgest +4"
+  const shortTask = x => { const m = String(x || "").match(/apply spontaneously to (.+)$/i); if (!m) return x;
+    const f = m[1].split(/,\s*|\s+and\s+|\s+et\s+/).map(y => y.trim()).filter(Boolean); return `Spontaneous: ${f.slice(0, 2).join(", ")}${f.length > 2 ? " +" + (f.length - 2) : ""}`; };
   const taskRow = t => {
     const p = t.p, wk = t.pid + ":" + tkind(t), sub = [t.referrer ? `Cite ${esc(t.referrer)}` : "", t.why ? `<span class="muted">${esc(t.why)}</span>` : ""].filter(Boolean).join(" · ");
     const nd = t.kind !== "apply" ? needs(p, "first") : [];
-    const act = t.kind === "apply" ? `<a class="btn mini primary" href="#offers">MyOffers →</a>` : `<button class="btn mini ${st.open === wk ? "" : "primary"}" data-open="${esc(wk)}">${st.open === wk ? "Close" : t.kind === "email" ? "Write e-mail" : "Write"}</button>`;
-    return redden(`<div class="row ${st.open === wk ? "is-open" : ""}"><div class="row-main"><div class="row-title">${t.prio === 1 ? `<span class="prio-h" title="High priority">●</span> ` : ""}${esc(t.text)}</div>
-      <div class="row-sub">${pname(p)}${p.firm ? " · " + esc(p.firm) : ""}${sub ? " · " + sub : ""}</div></div><div class="row-side">${when(t.due)}${act}<button class="btn mini" data-promise="${esc(t.id)}">Done ✓</button><button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed: remove it">✕</button></div></div>`, nd)
+    const act = t.kind === "apply" ? `<a class="btn mini primary" href="#offers">Open</a>` : `<button class="btn mini ${st.open === wk ? "" : "primary"}" data-open="${esc(wk)}">${st.open === wk ? "Close" : t.kind === "email" ? "Write e-mail" : "Write"}</button>`;
+    return redden(`<div class="row ${st.open === wk ? "is-open" : ""}"><div class="row-main"><div class="row-title" title="${esc(t.text)}">${esc(shortTask(t.text))}</div>
+      <div class="row-sub">${pname(p)}${p.firm ? " · " + esc(p.firm) : ""}${sub && t.kind !== "apply" ? " · " + sub : ""}</div></div><div class="row-side">${when(t.due)}${act}<button class="btn mini" data-promise="${esc(t.id)}" title="You did it">Done</button><button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more: it leaves the list">Not needed</button></div></div>`, nd)
       + (st.open === wk ? composer(p, tkind(t), t) : "");
   };
   // the date cell of the Tasks table: click it to change the date
@@ -607,7 +608,7 @@ const Networking = (() => {
   };
 
   P.today = () => {
-    const t = st.m.today, out = [deviceBar(), statBoxes()], ar = archInfo();
+    const t = st.m.today, out = [deviceBar(), line()], ar = archInfo();
     let snooze = 0; try { snooze = +localStorage.getItem("myapp-arch-later") || 0; } catch (e) {}
     // safety net: a real recorded call (10+ min) with no recap 6 h later is flagged at the top, so nothing gets lost silently
     const noRecap = st.m.P.map(p => ({ p, e: p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && (e.duration || 0) >= 600
@@ -615,32 +616,27 @@ const Networking = (() => {
       .filter(x => x.e && !recapsOf(x.p).some(r => String(r.at) >= String(x.e.at).slice(0, 10)));
     if (noRecap.length) out.splice(1, 0, `<div class="device warn"><i class="ic ic-warn"></i> Recap missing for ${noRecap.map(x => `<a href="#" data-person="${esc(x.p.id)}">${esc(x.p.name)}</a> (call ${esc(fmt(x.e.at))}, ${Math.round(x.e.duration / 60)} min)`).join(", ")}. It should have been written by now: tell Claude in the chat.</div>`);
     if (ar.old && Date.now() - snooze > 3 * 864e5) out.splice(1, 0, `<div class="device arch-nudge">${ar.days === null ? "No LinkedIn archive imported yet." : `Your LinkedIn archive is ${ar.days} days old.`} Update it so your history stays exact. <button class="btn mini primary" data-arch="open">Update ↗</button><button class="btn mini ghost" data-arch="later">Later</button></div>`);
-    const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)} but MyApp hasn't seen it sent yet. Did you send it?`,
-      `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Sent ✓</button>`)),
+    const rep = [...t.copies.filter(p => Date.now() - new Date(p.st.s.copied.at) > 2 * 3600e3).map(p => prow(p, `You copied a ${esc(p.st.s.copied.kind || "")} message ${fmt(p.st.s.copied.at)}: did you send it?`,
+      `<button class="btn mini ghost" data-act="notsent" data-pid="${esc(p.id)}">Not sent</button><button class="btn mini primary" data-act="confirm" data-pid="${esc(p.id)}">Yes, sent</button>`)),
       ...t.replies.filter(free).map(p => msgRow(p, "reply", `${chan(p.st.s.lastRecv.channel)} ${esc(p.st.info)}`))];
-    // Order: what you have to do first (replies = tasks owed), empty blocks go to the bottom
-    const blocks = [];
-    blocks.push([rep.length, card("Replies to send", rep.length, rep.join("") || empty("Nobody waiting for your answer."), "accent")]);
-    // planned tasks due today (or late, or just started by their event) + calls to find another moment, with Claude's draft
     const dt = dueTasks(), resch = (t.reschedule || []).filter(free).map(p => msgRow(p, "keep_warm", esc(p.st.info) + " · find another moment"));
-    blocks.push([dt.length + resch.length, card("Tasks for today", dt.length + resch.length, (dt.map(taskRow).join("") + resch.join("")) || empty("No task due today.")) ]);
     const th = t.thanks.filter(free).map(p => msgRow(p, "thanks", esc(p.st.info)));
-    blocks.push([th.length, card("Thank-you notes", th.length, th.join("") || empty("No thank-you to send."))]);
-    // Cold messages for today: follow-ups due first, then new connections, then old connections; the first ones fit in your daily limit
     const left = st.m.counters.msgLeft, tp = taskPeople(), lp = laterTaskPeople(), ok = p => free(p) && !tp.has(p.id);
     const cold = [...t.followups.filter(ok).map(p => msgRow(p, "followup", esc(p.st.info))), ...t.first.filter(ok).filter(p => !lp.has(p.id)).map(p => msgRow(p, "first", esc(p.st.info))),
                   ...t.dormant.filter(ok).map(p => msgRow(p, "first", esc(p.st.info)))];
     const warm = t.keepWarm.filter(ok).filter(p => !lp.has(p.id)).map(p => msgRow(p, "keep_warm", esc(p.st.info)));
-    const waiting = st.m.P.filter(p => !free(p)).length, nCold = Math.min(cold.length, left);
-    blocks.push([nCold, card("Cold messages for today", nCold,
-      (left ? "" : `<div class="hint">Daily limit reached (${st.m.S.messagesDayMax}). The rest waits for tomorrow.</div>`) +
-      (cold.length ? cold.slice(0, left).join("") + (cold.length > left && left ? `<div class="hint">${cold.length - left} more wait for tomorrow.</div>` : "") : empty("No cold message due today.")) +
-      (waiting ? `<div class="hint">${waiting} message${waiting > 1 ? "s are" : " is"} being rewritten by Claude from your comment: back here when ready (see <a href="#networking/claude">Claude's changes</a>).</div>` : ""))]);
-    if (warm.length) blocks.push([warm.length, card("Keep in touch", warm.length, more("today-warm", warm, 3))]);
-    const oth = otherMsgs();
-    if (oth.length) blocks.push([oth.length, card("Other LinkedIn messages", oth.length, `<div class="hint">People you don't track who wrote to you on LinkedIn.</div>` + oth.map(p => prow(p, snipT(p.st.s.lastRecv) + ` · ${esc(fmtT(p.st.s.lastRecv.at))}`,
-      `<a class="btn mini primary" href="${esc(liUrl(p, "reply"))}" target="_blank" rel="noopener">Open the conversation ↗</a>${p.passive ? `<button class="btn mini ghost" data-act="track" data-pid="${esc(p.id)}">Track</button>` : ""}<button class="btn mini ghost" data-act="other-x" data-pid="${esc(p.id)}" title="Seen, nothing to do">✕</button>`)).join(""))]);
-    out.push(...blocks.filter(b => b[0]).map(b => b[1]), ...blocks.filter(b => !b[0]).map(b => b[1]));
+    const oth = otherMsgs().map(p => prow(p, snipT(p.st.s.lastRecv) + ` · ${esc(fmtT(p.st.s.lastRecv.at))}`,
+      `<a class="btn mini primary" href="${esc(liUrl(p, "reply"))}" target="_blank" rel="noopener">Open ↗</a>${p.passive ? `<button class="btn mini ghost" data-act="track" data-pid="${esc(p.id)}">Track</button>` : ""}<button class="btn mini ghost" data-act="other-x" data-pid="${esc(p.id)}" title="Seen, nothing to do">Seen</button>`));
+    const waiting = st.m.P.filter(p => !free(p)).length;
+    // one list, in the order to do things: replies (owed), tasks, thank-yous, cold messages (within today's limit), keep in touch, other messages
+    const grp = (label, rows, key, n = 5) => rows.length ? `<div class="tg-h">${label}<span>${rows.length}</span></div>` + more(key, rows, n) : "";
+    const coldRows = cold.slice(0, left);
+    const body = grp("Replies", rep, "t-rep", 8) + grp("Tasks", [...dt.map(taskRow), ...resch], "t-task", 5) + grp("Thank-you notes", th, "t-th", 5)
+      + grp("Cold messages", coldRows, "t-cold", 5) + (cold.length > left ? `<div class="hint">${left ? cold.length - left + " more wait for tomorrow" : `Daily limit reached (${st.m.S.messagesDayMax}): the rest waits for tomorrow`}.</div>` : "")
+      + grp("Keep in touch", warm, "t-warm", 3) + grp("Other LinkedIn messages", oth, "t-oth", 3)
+      + (waiting ? `<div class="hint">${waiting} message${waiting > 1 ? "s are" : " is"} being rewritten by Claude from your comment (<a href="#networking/claude">Claude's changes</a>).</div>` : "");
+    const n = rep.length + dt.length + resch.length + th.length + coldRows.length + warm.length + oth.length;
+    out.push(card("Today", n, body || empty("Nothing left for today.")));
     return out.join("");
   };
   // a message you commented on leaves Today until Claude has rewritten it
@@ -700,9 +696,9 @@ const Networking = (() => {
     const syncCard = card("Sync with LinkedIn", null, `<div class="hint">Automatic: open one of these pages in Safari and scroll to the bottom. MyApp updates your requests and new connections within seconds. Requests you send with Connect are also recorded at once.</div>
         <div class="sync-links"><a class="btn mini" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a><a class="btn mini" href="https://www.linkedin.com/mynetwork/invite-connect/connections/" target="_blank" rel="noopener">Connections ↗</a>
         <span class="${st.syncResult ? "rc-ok small" : "muted small"}">${st.syncResult || (lastSync ? "Last sync " + fmtT(lastSync) : "Never synced")}</span></div>${syncMissingHtml()}<div class="arch-sep"></div>${archiveBlock()}`);
-    return card("Firms for today", firms.length, `<div class="hint">Order: referred in a call → open offer you haven't applied to yet (network first) → recent application → your firm ranking. Firms where 2 people are already active are skipped. One fixed list a day (${t.firmsPerDay} firms = your ${st.m.S.requestsDayMax} requests, 2 people each): a firm you finish is not replaced. Press People, send your requests, then Request sent ✓.</div>` + (firms.map(firmBlock).join("") || empty(`Done for today ✓ ${t.firmsDoneToday} firm${t.firmsDoneToday > 1 ? "s" : ""}. New list tomorrow.`))) +
-      (wait.length ? card("Waiting for acceptances", wait.length, `<div class="hint">Requests sent: these firms come back in 14 days if nobody accepts. Open your <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noopener">Sent invitations ↗</a> once in Safari so MyApp adds the people (and counts your requests).</div>` +
-        more("firms-wait", wait.map(f => `<div class="row"><div class="row-main"><div class="row-title">${esc(f.firm)}</div><div class="row-sub">Requests sent ${esc(fmt(f.sentOn))} · back on ${esc(fmt(NetEngine.addDays(f.sentOn, 14)))}</div></div><div class="row-side"><button class="btn mini ghost" data-firmundo="${esc((f.ids || [f.firm_id || f.firm]).join("|"))}" title="Put it back in Firms for today">Undo</button></div></div>`), 4)) : "") +
+    return card(`Firms for today${tip(`Click a firm: LinkedIn opens on its people, already filtered. Send 1 or 2 requests (1 senior, 1 junior), then press Requests sent. Order: referred in a call, open offer, recent application, your ranking. ${t.firmsPerDay} firms a day.`)}`, firms.length,
+        (firms.length ? `<div class="firm-grid">${firms.map(firmBlock).join("")}</div>` : empty(`Done for today: ${t.firmsDoneToday} firm${t.firmsDoneToday > 1 ? "s" : ""}. New list tomorrow.`)) +
+        (wait.length ? `<details class="firm-wait"><summary>${wait.length} firm${wait.length > 1 ? "s" : ""} waiting for acceptances</summary>${wait.map(f => `<div class="row"><div class="row-main"><div class="row-title">${esc(f.firm)}</div><div class="row-sub">sent ${esc(fmt(f.sentOn))} · back ${esc(fmt(NetEngine.addDays(f.sentOn, 14)))} if nobody accepts</div></div><div class="row-side"><button class="btn mini ghost" data-firmundo="${esc((f.ids || [f.firm_id || f.firm]).join("|"))}">Undo</button></div></div>`).join("")}</details>` : "")) +
       `<div class="pair">${addCard}${syncCard}</div>` +
       card("Referred in calls", t.referred.length, t.referred.map(p => { const k = p.id + ":referral:skip";
         return prow(p, `Referred by ${esc(p.introduced_by)}`, `<a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Profile ↗</a><button class="btn mini primary" data-act="req-sent" data-pid="${esc(p.id)}">Request sent ✓</button><button class="btn mini ghost" data-open="${esc(k)}" title="Not sending a request">${st.open === k ? "Close" : "✕"}</button>`, k) + (st.open === k ? refForm(p) : ""); }).join("") || empty("None.")) +
