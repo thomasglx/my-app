@@ -688,34 +688,62 @@ const Networking = (() => {
     if (NetEngine.unresolved(d.text).length && !d.ai) return { ok: false, writing: true };
     return { ok: true };
   }
-  P.today = () => {
-    const all = deckItems().map(x => ({ ...x, r: deckReady(x) })), ready = all.filter(x => x.r.ok);
-    const prof = all.filter(x => !x.r.ok && x.r.need && x.r.need.some(n => /profile/.test(n.what))), conv = all.filter(x => !x.r.ok && x.r.need && x.r.need.some(n => /message/.test(n.what)) && !prof.includes(x));
+  // Today: blocks (Replies, Thank-you notes, Tasks, Follow-ups, Cold messages, Requests), hottest first; a block opens its deck of cards
+  const BLOCKS = [["reply", "Replies"], ["thanks", "Thank-you notes"], ["task", "Tasks"], ["follow", "Follow-ups"], ["cold", "Cold messages"], ["requests", "Requests"]];
+  const blockOf = x => x.kind === "reply" || x.kind === "other" ? "reply" : x.kind === "thanks" ? "thanks" : x.kind === "task" || x.kind === "copied" ? "task"
+    : x.kind === "followup" || x.kind === "keep_warm" ? "follow" : "cold";
+  function deckState() {
+    const all = deckItems().map(x => ({ ...x, r: deckReady(x), b: blockOf(x) })), ready = all.filter(x => x.r.ok);
+    const prep = all.filter(x => !x.r.ok && x.r.need && x.r.need.some(n => /profile|message/.test(n.what)));
     const recap = all.filter(x => !x.r.ok && x.r.need && x.r.need.some(n => /recap/.test(n.what))), writing = all.filter(x => !x.r.ok && x.r.writing);
-    const done = deckDone(), total = done + ready.length + (prof.length || conv.length ? 1 : 0);
-    const warn = (st.inbox && st.inbox.device && st.inbox.device.at && Date.now() - new Date(st.inbox.device.at) > 3 * 3600e3) ? `<div class="deck-warn">Your Mac hasn't synced since ${esc(fmtT(st.inbox.device.at))}: new replies may be missing</div>` : "";
-    const head = `<div class="deck-top"><span>${ready.length ? `${Math.min(done + 1, total)} / ${total}` : ""}</span>${writing.length ? `<span class="muted">Claude is writing ${writing.length} more</span>` : ""}</div>
-      <div class="deck-bar"><i style="width:${total ? Math.round(100 * done / total) : 100}%"></i></div>`;
-    let cardHtml;
-    if ((prof.length || conv.length) && (!st.prepLater || !ready.length)) {
-      const list = [...prof, ...conv], batch = list.slice(0, 5), urls = batch.map(x => prof.includes(x) ? profileUrl(x.p) : liUrl(x.p, "reply"));
-      cardHtml = `<div class="dk-card prep"><div class="dk-type">To prepare</div>
-        <div class="dk-big">${list.length} message${list.length > 1 ? "s" : ""} wait${list.length > 1 ? "" : "s"} for ${prof.length && conv.length ? "LinkedIn pages" : prof.length ? `${prof.length > 1 ? "their" : "a"} LinkedIn profile${prof.length > 1 ? "s" : ""}` : "the full message"}</div>
-        <div class="dk-why">Open them and scroll once: Claude writes the messages while you go through the other cards.</div>
-        <div class="dk-people">${list.slice(0, 8).map(x => `<div class="dk-pp" data-person="${esc(x.p.id)}">${avatarSmall(x.p)}<span><b>${esc(x.p.name)}</b>${x.p.firm ? " · " + esc(firmCase(x.p.firm)) : ""}</span></div>`).join("")}${list.length > 8 ? `<div class="muted small">+${list.length - 8}</div>` : ""}</div>
-        <div class="dk-acts">${ready.length ? `<button class="dk-b" data-deck="prep-later" title="←">Later</button>` : ""}<span class="grow"></span><button class="dk-go wide" data-openall="${esc(JSON.stringify(urls))}">Open ${batch.length > 1 ? (list.length > 5 ? "the first 5" : "the " + batch.length) : "it"}</button></div></div>`;
-    } else if (ready.length) cardHtml = deckCard(ready[0]);
-    else cardHtml = `<div class="dk-card end"><div class="dk-n">${done}</div><div class="dk-endsub">${done ? "done today" : "Nothing to do right now"}</div>
-        ${recap.length ? `<div class="dk-rows"><div class="dk-row" data-person="${esc(recap[0].p.id)}">Recap missing for ${recap.map(x => esc(x.p.name)).join(", ")}<span>Add it ›</span></div></div>` : ""}
-        <div class="dk-endnote">${writing.length ? `Claude is writing ${writing.length} message${writing.length > 1 ? "s" : ""}: they'll appear here` : "New cards come with your next replies and tomorrow morning"}</div></div>`;
-    // the card slides in only when it's a new one (not on every refresh)
-    const ck = (prof.length || conv.length) && (!st.prepLater || !ready.length) ? "prep" : ready.length ? deckLaterKey(ready[0]) : "end";
-    if (ck !== st.deckKey && st.deckAnim) { st.deckAnim = false; cardHtml = cardHtml.replace('class="dk-card', 'class="dk-card anim'); }
-    st.deckKey = ck;
-    const behind = ready.length > 1 ? `<div class="dk-card ghost g1"></div>${ready.length > 2 ? `<div class="dk-card ghost g2"></div>` : ""}` : "";
-    return `<div class="deck">${warn}${head}<div class="dk-stack">${behind}${cardHtml}</div>
-      <div class="deck-keys">→ Send &nbsp; ← Later &nbsp; ↓ Skip</div></div>`;
+    const T = todayIso(), fdone = st.ov.firm_done || {}, reqLater = (st.ov.deck_later || {})["requests"];
+    const firms = reqLater && reqLater > T ? [] : (st.m.today.firms || []).filter(f => fdone[f.firm_id || f.firm] !== T);
+    return { all, ready, prep, recap, writing, firms };
+  }
+  P.today = () => {
+    const D = deckState(), { ready, prep, firms } = D;
+    const warn = st.m.device && Date.now() - new Date(st.m.device.last_run) > 3 * 3600e3 ? `<div class="deck-warn">Your Mac hasn't synced since ${esc(fmtT(st.m.device.last_run))}: new replies may be missing</div>` : "";
+    const prepBar = prep.length ? `<div class="dk-prepbar"><span>${prep.length} message${prep.length > 1 ? "s" : ""} wait${prep.length > 1 ? "" : "s"} for a LinkedIn page</span>
+      <button class="dk-pill" data-openall="${esc(JSON.stringify(prep.slice(0, 5).map(x => x.r.need.some(n => /profile/.test(n.what)) ? profileUrl(x.p) : liUrl(x.p, "reply"))))}">Open ${prep.length > 5 ? "the first 5" : prep.length > 1 ? "them" : "it"}</button></div>` : "";
+    const cnt = k => k === "requests" ? firms.length : ready.filter(x => x.b === k).length;
+    if (st.deckBlock && !cnt(st.deckBlock === "all" ? "" : st.deckBlock) && !(st.deckBlock === "all" && (ready.length || firms.length))) st.deckBlock = null;
+    if (st.deckBlock) return deckView(D);
+    const sub = k => { const xs = ready.filter(x => x.b === k);
+      if (k === "requests") return firms.length ? firms.slice(0, 3).map(f => esc(String(f.firm).split(" · ")[0])).join(", ") + (firms.length > 3 ? "…" : "") : "Done";
+      return xs.length ? xs.slice(0, 2).map(x => esc(x.p.name.split(" ")[0])).join(", ") + (xs.length > 2 ? "…" : "") : "Done"; };
+    const hot = BLOCKS.find(([k]) => cnt(k))?.[0];
+    const tiles = BLOCKS.map(([k, label]) => { const n = cnt(k);
+      return `<button class="dk-tile ${n ? "" : "done"} ${k === hot && k === "reply" ? "hot" : ""}" ${n ? `data-block="${k}"` : "disabled"}><span class="dk-tk">${label}</span><span class="dk-tn">${n}</span><span class="dk-ts">${sub(k)}</span><span class="dk-tgo">${n ? "→" : "✓"}</span></button>`; }).join("");
+    const any = ready.length + firms.length;
+    return `<div class="deck wide">${warn}${prepBar}<div class="dk-grid">${tiles}</div>
+      ${any ? `<div class="dk-allrow"><button class="dk-all" data-block="all">Do everything in order →</button></div>` : `<div class="dk-alldone">${deckDone() ? deckDone() + " done today. " : ""}Nothing left for now.</div>`}</div>`;
   };
+  function deckView(D) {
+    const k = st.deckBlock, order = BLOCKS.map(b => b[0]);
+    const list = (k === "all" ? D.ready.slice().sort((a, b) => order.indexOf(a.b) - order.indexOf(b.b)) : D.ready.filter(x => x.b === k));
+    const showReq = (k === "requests" || (k === "all" && !list.length)) && D.firms.length;
+    const total = (st.deckTotal && st.deckTotal.k === k) ? st.deckTotal.n : (st.deckTotal = { k, n: list.length + (showReq ? 1 : 0) }).n;
+    const left = list.length + (showReq ? 1 : 0), pos = Math.max(1, total - left + 1);
+    const cardHtml = list.length ? deckCard(list[0]) : reqCard(D.firms);
+    const ck = list.length ? deckLaterKey(list[0]) : "requests";
+    let html = cardHtml;
+    if (ck !== st.deckKey && st.deckAnim) { st.deckAnim = false; html = html.replace('class="dk-card', 'class="dk-card anim'); }
+    st.deckKey = ck;
+    const behind = left > 1 ? `<div class="dk-card ghost g1"></div>${left > 2 ? `<div class="dk-card ghost g2"></div>` : ""}` : "";
+    return `<div class="deck"><div class="deck-top"><a class="dk-back" data-block="">‹ Today</a><span>${pos} / ${total}</span></div>
+      <div class="deck-bar"><i style="width:${Math.round(100 * (pos - 1) / Math.max(1, total))}%"></i></div><div class="dk-stack">${behind}${html}</div></div>`;
+  }
+  // Requests: one card, the firms of the day; → opens their LinkedIn searches (one tab each, spaced). Your script records each
+  // Connect you click, and a firm leaves the list once its requests are sent: nothing to tick here.
+  function reqCard(firms) {
+    const urls = firms.map(peopleUrl);
+    return `<div class="dk-card" data-k="requests"><div class="dk-type">Requests</div>
+      <div class="dk-firms">${firms.map(f => `<a class="dk-firm-row" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener"><span class="dk-av sq">${esc(String(f.firm).charAt(0))}</span><b>${esc(String(f.firm).split(" · ")[0])}${String(f.firm).split(" · ")[1] && firms.filter(g => String(g.firm).split(" · ")[0] === String(f.firm).split(" · ")[0]).length > 1 ? ` <span class="dk-team">${esc(String(f.firm).split(" · ").slice(1).join(" · "))}</span>` : ""}</b><i>↗</i></a>`).join("")}</div>
+      <div class="dk-why" style="margin-top:12px">1 senior + 1 analyst at each</div><div class="grow"></div>
+      ${roundBtns(`<button class="dk-r" data-deck="later" data-k="requests"><b>←</b><small>Later</small></button>`, `<button class="dk-r" data-deck="later" data-k="requests"><b>✕</b><small>Skip</small></button>`,
+        st.reqOpened === todayIso() ? `<button class="dk-r go" data-block=""><b>→</b><small>Done</small></button>` : `<button class="dk-r go" data-openall="${esc(JSON.stringify(urls))}" data-reqopen="1"><b>→</b><small>Open</small></button>`)}</div>`;
+  }
+  const roundBtns = (a, b, c) => `<div class="dk-rb">${a}${b}${c}</div>`;
   // "DNCA FINANCE" → "DNCA Finance", "MARKET SECURITIES (FRANCE) SA" → "Market Securities (France) SA": short words (acronyms) stay in capitals
   const firmCase = f => f === f.toUpperCase() && /[A-Z]{4}/.test(f) ? f.replace(/[A-ZÀ-Ý]+/g, w => /^(DE|LA|LE|DU|OF|THE|AND|ET|DES|LES|D|L)$/.test(w) ? w.toLowerCase() : w.length <= 4 ? w : w.charAt(0) + w.slice(1).toLowerCase()) : f;
   const avatarSmall = p => `<span class="dk-av">${esc(p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase())}</span>`;
@@ -725,34 +753,43 @@ const Networking = (() => {
   }
   function deckCardInner(x, p, title) {
     const who = `<div class="dk-who" data-person="${esc(p.id)}">${avatarSmall(p)}<div><div class="dk-name">${esc(p.name)}</div><div class="dk-firm">${esc(firmCase(p.firm || String(p.title || "").split(/,|\s[-|]\s/)[0]))}</div></div></div>`;
-    const later = `<button class="dk-b" data-deck="later" data-k="${esc(deckLaterKey(x))}" title="← Later (tomorrow)">←<span>Later</span></button>`;
-    if (x.kind === "copied") return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-why">${esc(x.why)}</div><div class="grow"></div>
-      <div class="dk-acts">${later}<button class="dk-b" data-act="notsent" data-pid="${esc(p.id)}" data-deckskip="1">✕<span>Not sent</span></button><button class="dk-go" data-act="confirm" data-pid="${esc(p.id)}" data-deckgo="1">→<span>Sent</span></button></div></div>`;
-    if (x.kind === "other") return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-msg ro">${esc(x.why || "Open the conversation to read it")}</div>
-      <div class="dk-acts">${later}<button class="dk-b" data-act="other-x" data-pid="${esc(p.id)}" data-deckskip="1">✕<span>Seen</span></button><button class="dk-go" data-out="${esc(liUrl(p, "reply"))}" data-deckgo="1">→<span>Open</span></button></div></div>`;
-    if (x.kind === "task" && !["message", "email"].includes(x.task.kind)) return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-big sm">${esc(shortTask(x.task.text))}</div><div class="dk-why">${x.task.due ? (x.task.due < todayIso() ? `<span class="late">${NetEngine.diff(x.task.due, todayIso())} d late</span>` : "today") : ""}</div><div class="grow"></div>
-      <div class="dk-acts">${later}<button class="dk-b" data-promisex="${esc(x.task.id)}" data-deckskip="1">✕<span>Not needed</span></button><button class="dk-go" data-promise="${esc(x.task.id)}" data-deckgo="1">→<span>Done</span></button></div></div>`;
+    const later = `<button class="dk-r" data-deck="later" data-k="${esc(deckLaterKey(x))}"><b>←</b><small>Later</small></button>`;
+    const go = (attrs, label) => `<button class="dk-r go" ${attrs} data-deckgo="1"><b>→</b><small>${label}</small></button>`;
+    const skipB = (attrs, label = "Skip") => `<button class="dk-r" ${attrs} data-deckskip="1"><b>✕</b><small>${label}</small></button>`;
+    // what they wrote: their latest message(s) since your last one, like the conversation on the contact card
+    const theirs = () => { const ev = (p.evs || []).filter(e => /message_(sent|received)/.test(e.type) && (e.text || "").trim()).sort((a, b) => a.at.localeCompare(b.at));
+      let i = ev.length; while (i > 0 && ev[i - 1].type === "message_received") i--;
+      const k = e => e.text.replace(/\s+/g, " ").trim(), raw = ev.slice(i);
+      const m = raw.filter((e, j) => !raw.some((o, l) => l !== j && k(o).length > k(e).length && k(o).includes(k(e)))).slice(-3); if (!m.length) return "";   // a notice repeating a message: once
+      const ini = esc(p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase());
+      return `<div class="dk-thread">${m.map((e, j) => `<div class="dk-tm">${j < m.length - 1 ? `<i class="dk-tl"></i>` : ""}<span class="dk-tb">${ini}</span><div><div class="dk-td">${esc(fmt(e.at))} · ${esc(CH[e.channel] || "LinkedIn")}</div><div class="dk-tx">${esc(e.text.replace(/\n{2,}/g, "\n").trim().slice(0, 400))}</div></div></div>`).join("")}</div>`; };
+    if (x.kind === "copied") return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-why">You copied a message ${esc(fmt(p.st.s.copied.at))}: MyApp didn't see it leave</div><div class="grow"></div>
+      ${roundBtns(later, skipB(`data-act="notsent" data-pid="${esc(p.id)}"`, "No"), go(`data-act="confirm" data-pid="${esc(p.id)}"`, "Sent"))}</div>`;
+    if (x.kind === "other") return `<div class="dk-card"><div class="dk-type">${title}</div>${who}${theirs() || `<div class="dk-why">Open the conversation to read it</div>`}<div class="grow"></div>
+      ${roundBtns(later, skipB(`data-act="other-x" data-pid="${esc(p.id)}"`, "Seen"), go(`data-out="${esc(liUrl(p, "reply"))}"`, "Open"))}</div>`;
+    if (x.kind === "task" && !["message", "email"].includes(x.task.kind)) return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-big sm">${esc(shortTask(x.task.text))}</div>${x.task.due && x.task.due < todayIso() ? `<div class="dk-why"><span class="late">${NetEngine.diff(x.task.due, todayIso())} d late</span></div>` : ""}<div class="grow"></div>
+      ${roundBtns(later, skipB(`data-promisex="${esc(x.task.id)}"`), go(`data-promise="${esc(x.task.id)}"`, "Done"))}</div>`;
     const kind = x.kind === "task" ? tkind(x.task) : x.kind, d = draftFor(p, kind), c = deckChannel(p, x.kind === "task" ? (x.task.kind === "email" ? "email" : "keep_warm") : x.kind);
     if (x.kind === "task" && x.task.kind === "email" && p.email) { c.ch = "email"; c.direct = true; }
     const ACT = { linkedin: "send-li", whatsapp: "send-wa", imessage: "send-im", email: "send-em" };
-    const send = c.direct ? `<button class="dk-go" data-act="${ACT[c.ch] || "send-li"}" data-deckgo="1">→<span>Send</span></button>` : deckSendMenu(p, c.ch);
-    const skipKey = p.id + ":" + (x.kind === "task" ? "task" : x.kind === "thanks" ? "thanks" : x.kind === "reply" ? "reply" : x.kind) + ":skip";
-    const skipOpen = st.open === skipKey;
-    const skip = x.kind === "task" ? `<button class="dk-b" data-promisex="${esc(x.task.id)}" data-deckskip="1">✕<span>Skip</span></button>` : `<button class="dk-b" data-open="${esc(skipKey)}" data-deckskip="1">✕<span>Skip</span></button>`;
-    const why = x.kind === "task" ? shortTask(x.task.text) : x.why;
-    return `<div class="dk-card"><div class="dk-type">${title}</div>${who}${why ? `<div class="dk-why">${esc(why)}</div>` : ""}
+    const send = c.direct ? go(`data-act="${ACT[c.ch] || "send-li"}"`, "Send") : deckSendMenu(p, c.ch);
+    const skipKey = p.id + ":" + (x.kind === "task" ? "task" : x.kind) + ":skip";
+    const skip = x.kind === "task" ? skipB(`data-promisex="${esc(x.task.id)}"`) : `<button class="dk-r" data-open="${esc(skipKey)}" data-deckskip="1"><b>✕</b><small>Skip</small></button>`;
+    const top = x.kind === "reply" ? theirs() : x.kind === "task" ? `<div class="dk-why">${esc(shortTask(x.task.text))}</div>` : "";
+    return `<div class="dk-card"><div class="dk-type">${title}</div>${who}${top}
       <div class="composer dk-comp" data-pid="${esc(p.id)}" data-kind="${esc(kind)}"${x.task ? ` data-task-id="${esc(x.task.id)}"` : ""}>
         ${c.ch === "email" ? `<input class="comp-subj" placeholder="Subject" value="${esc(d.subject || defSubject(p, kind))}">` : ""}
-        <textarea class="comp-text dk-msg" rows="${Math.max(8, Math.min(20, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 62)), 1)))}">${esc(d.text)}</textarea>
-        ${skipOpen ? needForm(p, skipKey.split(":")[1]) : ""}
-        <div class="dk-acts">${later}${skip}${send}</div></div></div>`;
+        <textarea class="comp-text dk-msg" rows="${Math.max(7, Math.min(20, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 62)), 1)))}">${esc(d.text)}</textarea>
+        ${st.open === skipKey ? needForm(p, skipKey.split(":")[1]) : ""}
+        ${roundBtns(later, skip, send)}</div></div>`;
   }
   function deckSendMenu(p, rec) {
     const mob = mobileOf(p), opts = [["linkedin", "send-li", "LinkedIn", true], ["whatsapp", "send-wa", "WhatsApp", !!mob], ["imessage", "send-im", "iMessage", !!mob], ["email", "send-em", "E-mail", !!p.email]];
     const r = opts.find(o => o[0] === rec && o[3]) || opts[0], list = [r, ...opts.filter(o => o !== r)];
-    return `<details class="dk-send"><summary class="dk-go">→<span>Send</span></summary><div class="dk-menu">${list.map(o => o[3]
+    return `<details class="dk-send"><summary class="dk-r go"><b>→</b><small>Send</small></summary><div class="dk-menu">${list.map(o => o[3]
       ? `<button class="${o === r ? "rec" : ""}" data-act="${o[1]}" data-deckgo="1">${o[2]}</button>` : `<div class="off">${o[2]}</div>`).join("")}</div></details>`;
   }
+
 
   P.todayList = () => {
     const t = st.m.today, out = [deviceBar(), line()], ar = archInfo();
@@ -1937,11 +1974,14 @@ const Networking = (() => {
 
   function onClick(e) {
     const t = e.target;
+    const bl = t.closest("[data-block]");
+    if (bl) { st.deckBlock = bl.dataset.block || null; st.deckTotal = null; st.deckAnim = true; st.open = null; render(); window.scrollTo(0, 0); return; }
     const dl = t.closest("[data-deck]"); if (dl) st.deckAnim = true;
     if (dl && dl.dataset.deck === "later") { return setOv("deck_later", dl.dataset.k, NetEngine.addDays(todayIso(), 1), "later"); }
     if (dl && dl.dataset.deck === "prep-later") { st.prepLater = true; return render(); }
     const oa = t.closest("[data-openall]");
-    if (oa) { JSON.parse(oa.dataset.openall).forEach((u, i) => setTimeout(() => openOut(u), i * 2000)); st.prepLater = true; render(); return toast("Scroll each page once: Claude writes the messages in a few minutes", true); }
+    if (oa && oa.dataset.reqopen) st.reqOpened = todayIso();
+    if (oa) { JSON.parse(oa.dataset.openall).forEach((u, i) => setTimeout(() => openOut(u), i * 2000)); st.prepLater = true; render(); return toast(oa.dataset.reqopen ? "1 senior + 1 analyst per firm: open their profile, then Connect. MyApp ticks each firm by itself." : "Scroll each page once: Claude writes the messages in a few minutes", true); }
     if (t.closest("[data-deckgo], [data-deckskip]:not([data-open])")) { deckBump(); st.deckAnim = true; const kc = t.closest(".dk-card")?.dataset.k; if (kc) { deckGoneAdd(kc); setTimeout(render, 50); } }
     if (dl || t.closest("[data-openall]")) st.deckAnim = true;
     // "No need": one click on a reason saves it
@@ -2264,22 +2304,23 @@ const Networking = (() => {
       const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
       if (typing) {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          const box = document.activeElement.closest(".composer"); const b = box && (box.querySelector(".sm-o.rec") || box.querySelector(".dk-go[data-act]"));
+          const box = document.activeElement.closest(".composer"); const b = box && (box.querySelector(".sm-o.rec") || box.querySelector(".dk-r.go[data-act]"));
           if (b) { e.preventDefault(); b.click(); }
         }
         return;
       }
       if (!$("person-wrap").hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape" && st.deckBlock) { st.deckBlock = null; return render(); }
       const dk = document.querySelector("#net-body .dk-card:not(.ghost)");
       if (dk && ["ArrowRight", "ArrowLeft", "ArrowDown", "Enter"].includes(e.key)) {
         e.preventDefault();
         if (e.key === "Enter") { const ta = dk.querySelector("textarea"); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
-        if (e.key === "ArrowLeft") return dk.querySelector('[data-deck="later"], [data-deck="prep-later"]')?.click();
+        if (e.key === "ArrowLeft") return dk.querySelector('[data-deck="later"]')?.click();
         if (e.key === "ArrowDown") return dk.querySelector("[data-deckskip]")?.click();
         const menu = dk.querySelector("details.dk-send");
         if (menu && menu.open) return menu.querySelector("button.rec")?.click();
         if (menu) { menu.open = true; return; }
-        return (dk.querySelector("[data-openall]") || dk.querySelector(".dk-go"))?.click();
+        return (dk.querySelector(".dk-r.go"))?.click();
       }
       const rows = [...document.querySelectorAll("#net-body .row")].filter(r => r.querySelector('.row-side [data-open]:not([data-open$=":skip"])'));
       if (!rows.length) return;
