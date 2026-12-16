@@ -1438,10 +1438,10 @@ const Networking = (() => {
   function linksOf(p, hooks) {
     const out = hooks.map(h => `<span class="phook sm" title="${esc(h.where.join(", "))}">${esc(h.label)}</span>`);
     if (p.introduced_by) { const by = person(p.introduced_by_id) || st.m.P.find(x => x.name === p.introduced_by);
-      out.push(`<span class="phook sm ref">Referred by ${by ? `<a class="pname" data-open-person="${esc(by.id)}">${esc(p.introduced_by)}</a>` : esc(p.introduced_by)}${p.introduced_call ? ` · your call ${esc(fmt(p.introduced_call))}` : ""}</span>`); }
+      out.push(`<span class="phook sm ref">Referred by ${by ? `<a class="pname" data-open-person="${esc(by.id)}">${esc(p.introduced_by)}</a>` : esc(p.introduced_by)}</span>`); }
     const fk = p.firm && NetEngine.norm(p.firm);
     st.m.P.filter(x => x.id !== p.id && !x.passive && x.firm && x.id !== p.introduced_by_id && NetEngine.firmMatch(x.firm, p.firm) && (x.st.s.callDone || x.st.s.lastRecv)).slice(0, 3)
-      .forEach(x => out.push(`<span class="phook sm">Colleague of <a class="pname" data-open-person="${esc(x.id)}">${esc(x.name)}</a>${x.st.s.callDone ? ` (your call ${esc(fmt(x.st.s.callDone.at))})` : ""}</span>`));
+      .forEach(x => out.push(`<span class="phook sm">Colleague of <a class="pname" data-open-person="${esc(x.id)}">${esc(x.name)}</a></span>`));
     return out;
   }
   const LASTLBL = { message_sent: "You wrote", message_received: "They wrote", call_done: "Call", call_booked: "Call booked", request_sent: "Request sent", accepted: "Accepted your request", contact_logged: "Contact" };
@@ -1468,6 +1468,14 @@ const Networking = (() => {
       ${full ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
   }
   // Profile: one line of what you have in common; the whole profile (every job, school…) opens on demand
+  // what you promised or planned with this person (from your call recaps and MyApp): one line each, Done / Not needed on hover
+  function personTasks(p) {
+    const T = todayIso(), ts = tasks().filter(x => x.pid === p.id && !x.done).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
+    if (!ts.length) return "";
+    return `<div class="pc5-sec"><div class="pc5-h">Tasks</div>${ts.map(t => `<div class="ptk"><span class="ptk-t" title="${esc(t.text)}">${esc(shortTask(t.text))}</span>
+      <span class="ptk-d ${t.due && t.due < T ? "late" : ""}">${t.due ? (t.due < T ? NetEngine.diff(t.due, T) + " d late" : t.due === T ? "today" : esc(fmt(t.due))) : ""}</span>
+      <button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more">Not needed</button><button class="btn mini" data-promise="${esc(t.id)}">Done</button></div>`).join("")}</div>`;
+  }
   function profileFold(p, open) {
     const f = profileFacts(p);
     if (!f.pr) return `<div class="pfold"><button class="pf-h" data-cpanel="prof">${open ? "▾" : "▸"} Profile <span class="muted small">not saved yet: open their LinkedIn in Safari</span></button>${open ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
@@ -1513,7 +1521,7 @@ const Networking = (() => {
       if (used.has(e.id)) return;
       if (e.type === "message_sent" || e.type === "message_received") { const me = e.type === "message_sent";
         return items.push({ at: e.at, html: `<div class="hv"><span class="hv-av ${me ? "me" : ""}">${me ? ME : esc(ini(p))}</span><div class="hv-m">${esc(fmt(e.at))} · ${esc(CH[e.channel] || "LinkedIn")}</div>
-          ${e.text ? `<div class="hv-q bub-t">${esc(e.text.trim().replace(/\n\s*\n+/g, "\n"))}</div>` : `<div class="hv-q muted">${e.digest ? "Open the conversation once to load the text" : "No text kept"}</div>`}</div>` }); }
+          ${e.text && !/^\s*$/.test(e.text) ? `<div class="hv-q bub-t">${esc(e.text.trim().replace(/\n\s*\n+/g, "\n"))}</div>` : `<div class="hv-s">${e.digest ? "open the conversation once to load the text" : me ? "message sent" : "message received"}</div>`}</div>` }); }
       if (e.type === "call_done" || e.kind === "recap") {
         let c = e.type === "call_done" ? e : null, rc = e.kind === "recap" ? e : null;
         if (c) { evs.filter(x => x.type === "call_done" && x !== c && x.at > c.at && (new Date(x.at) - new Date(c.at)) < 3 * 36e5).forEach(x => used.add(x.id)); rc = recs.find(r => !used.has(r.id) && r.at >= c.at.slice(0, 10)); }
@@ -1622,7 +1630,7 @@ const Networking = (() => {
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     const th = (st.threads || {})[p.id], f0 = profileFacts(p);
-    const role = String(f0.role || "").split(/\s+[-–|]\s+/)[0], firm = f0.firm && !String(f0.role).includes(f0.firm) ? f0.firm : "";
+    const role = String(f0.role || "").split(/\s+[-–|]\s+|,\s|\s\(|\s;/)[0], firm = f0.firm && !String(f0.role).includes(f0.firm) ? f0.firm : "";
     $("person").innerHTML = `<div class="pc5">
       <div class="pc5-top"><details class="pmenu"><summary class="pc5-dots" title="More">···</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="logged">Log a call / meeting</button><button data-pact="paste-transcript">Paste a call transcript</button>
@@ -1633,6 +1641,7 @@ const Networking = (() => {
       ${contactStrip(p)}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}
+      ${personTasks(p)}
       <div class="pc5-sec">${profileFold(p, panel === "prof" || panel === "profall")}</div>
       <div class="pc5-sec"><div class="pc5-h">History</div>${activity(p, st.feedAll === p.id)}</div></div>`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
@@ -1802,10 +1811,10 @@ const Networking = (() => {
     const ts = t.closest("[data-tset]"); if (ts) return setTaskDue(ts.dataset.tset, ts.dataset.d);
     const tf = t.closest("[data-tfilt]"); if (tf) { st.tfilt = tf.dataset.tfilt; return render(); }
     const px = t.closest("[data-promisex]");
-    if (px) { const cur = { ...(st.ov.promises_done || {}), [px.dataset.promisex]: "x" + nowIso() }; st.ov.promises_done = cur; render(); toast("Removed", true);
+    if (px) { const cur = { ...(st.ov.promises_done || {}), [px.dataset.promisex]: "x" + nowIso() }; st.ov.promises_done = cur; render(); if ($("person-wrap") && !$("person-wrap").hidden) openPerson($("person").dataset.pid); toast("Removed", true);
       return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "to-do removed (not needed)"); }
     const pm = t.closest("[data-promise]");
-    if (pm) { const cur = { ...(st.ov.promises_done || {}), [pm.dataset.promise]: nowIso() }; st.ov.promises_done = cur; render(); return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "promise done"); }
+    if (pm) { const cur = { ...(st.ov.promises_done || {}), [pm.dataset.promise]: nowIso() }; st.ov.promises_done = cur; render(); if ($("person-wrap") && !$("person-wrap").hidden) openPerson($("person").dataset.pid); return save(OVR, d => ({ ...d, promises_done: { ...(d.promises_done || {}), ...cur } }), "promise done"); }
     const ad = t.closest("[data-advice]");
     if (ad && ad.dataset.auto) { const id = ad.dataset.advice, cur = { ...(st.ov.advice_todo || {}) }; cur[id] ? delete cur[id] : (cur[id] = nowIso()); st.ov.advice_todo = cur; render(); return save(OVR, d => ({ ...d, advice_todo: cur }), "advice to do"); }
     if (ad) { const list = (st.ov.advice || []).map(a => a.id === ad.dataset.advice ? { ...a, to_todo: !a.to_todo } : a); st.ov.advice = list; render(); return save(OVR, d => ({ ...d, advice: list }), "advice"); }
@@ -2027,6 +2036,8 @@ const Networking = (() => {
       try { const h = qhist().filter(x => x !== q); h.unshift(q); localStorage.setItem("myapp.netq", JSON.stringify(h.slice(0, 8))); } catch {}
     });
     $("net-body").addEventListener("click", onClick);
+    // the contact card is outside the page: its task buttons use the same handler
+    $("person").addEventListener("click", e => { if (e.target.closest("[data-promise], [data-promisex]")) onClick(e); });
     $("net-body").addEventListener("change", onChange);
     $("net-body").addEventListener("input", e => { const q = e.target.closest("[data-tq]"); if (!q) return;
       st.tq = q.value; const pos = q.selectionStart; render(); const n = document.querySelector("[data-tq]"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
