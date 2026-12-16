@@ -1141,3 +1141,30 @@ button.pchip { cursor: pointer; }
 .cday .btn.rec:disabled { opacity: .45; }
 .cday label.btn.mini, .cday .btn.mini.ghost { background: #fff; color: inherit; border: 1px solid #d9d4ca; }
 @media (max-width: 760px) { .cday-row .muted.small { display: none; } .cday-row { gap: 6px; } }
+/* To Do v2 (16/12): aligned top row, one missions list, checklists as pills, actions on hover */
+.td-top { align-items: stretch; }
+.td-top > .net-card { margin: 0 !important; }
+.td-top > .net-card h3, .mis-one h3, .cl-open h3 { margin-top: 0; }
+.td-item .td-x, .mis-row2 .td-x { visibility: hidden; }
+.td-item:hover .td-x, .mis-row2:hover .td-x { visibility: visible; }
+@media (hover: none) { .td-item .td-x, .mis-row2 .td-x { visibility: visible; } }
+.linkbtn { border: 0; background: none; color: var(--deep, #1f5f8b); font-size: 13px; padding: 8px 0 0; cursor: pointer; }
+.linkbtn:hover { text-decoration: underline; }
+.mis-one { margin-top: 14px; }
+.mis-row2 { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid #eee9df; font-size: 14px; }
+.mis-line:first-of-type .mis-row2 { border-top: 0; }
+.mis-row2 .mis-d { width: 44px; font-size: 12px; color: #8a8273; flex: none; } .mis-row2 .mis-d.late { color: #C0392B; font-weight: 600; }
+.mis-row2 .mis-t { flex: 1; text-align: left; font-size: 14px; }
+.mis-late { margin-left: 8px; font-size: 12px; color: #C0392B; font-weight: 500; }
+.mis-one details summary { cursor: pointer; font-size: 13px; color: #8a8273; padding: 8px 0 4px; }
+.cl-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+.cl-pill { border: 1px solid #d9d4ca; background: #fff; border-radius: 16px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.cl-pill.on { border-color: var(--deep, #1f5f8b); } .cl-pill.ghost { color: #8a8273; border-style: dashed; }
+.idea-form.inline { display: inline-flex; gap: 6px; margin: 0; }
+.cl-open { margin-top: 10px; } .cl-open h3 { display: flex; justify-content: space-between; align-items: center; }
+.cl-open .cl-i { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; border-top: 1px solid #eee9df; }
+.cl-open .cl-i.done { color: #a3a9ad; text-decoration: line-through; }
+.cl-open .cl-i .mini-x { margin-left: auto; border: 0; background: none; color: #a3a9ad; cursor: pointer; visibility: hidden; }
+.cl-open .cl-i:hover .mini-x { visibility: visible; } @media (hover: none) { .cl-open .cl-i .mini-x { visibility: visible; } }
+.cl-open .idea-form { margin: 8px 0; }
+.mis-row2 .mis-t { font-weight: 400; }
