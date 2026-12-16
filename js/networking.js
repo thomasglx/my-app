@@ -1551,10 +1551,10 @@ const Networking = (() => {
     const jobs = groups(S.EXPERIENCE), schools = groups(S.EDUCATION);
     // extracurricular only (associations, volunteering), one line each: what they do outside work, nothing else
     const extra = ["VOLUNTEERING", "ORGANIZATIONS"].flatMap(k => (S[k] || []).filter(e => !junk(e) && e[0] && e[0].length < 80)).slice(0, 3);
-    const other = extra.length ? `<div class="pc5-h sub">Extracurricular</div><div class="xbs">${extra.map(e => bub(e)).join("")}</div>` : "";
+    const other = det && extra.length ? `<div class="pc5-h sub">Extracurricular</div><div class="xbs">${extra.map(e => bub(e)).join("")}</div>` : "";
     const links = linksOf(p, f.hooks);
     void open;
-    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs ${det ? "det" : ""}">${jobs.map(g => bub(g.e) + detail(g)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs ${det ? "det" : ""}">${schools.slice(0, 3).map(g => bub(g.e, true)).join("")}</div>` : ""}${other}
+    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs ${det ? "det" : ""}">${jobs.map(g => bub(g.e) + detail(g)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs ${det ? "det" : ""}">${schools.slice(0, 2).map(g => bub(g.e, true)).join("")}</div>` : ""}${other}
         <button class="linkbtn" data-cpanel="profall">${det ? "Hide details" : "Full details"}</button></div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
