@@ -681,7 +681,9 @@ const Networking = (() => {
   }
   // a card is ready when its message is: no missing profile / message / recap, Claude not rewriting it, nothing left to fill
   function deckReady(x) {
-    if (["copied", "other", "referred", "intro"].includes(x.kind)) return { ok: true };
+    if (x.kind === "intro") { const r = person(x.p.introduced_by_id) || st.m.P.find(q => NetEngine.nameKey(q.name) === NetEngine.nameKey(x.p.introduced_by));
+      return r && draftFor(r, "task_intro_" + x.p.id).ai ? { ok: true } : { ok: false, writing: true }; }
+    if (["copied", "other", "referred"].includes(x.kind)) return { ok: true };
     if (x.kind === "task" && !["message", "email"].includes(x.task.kind)) return { ok: true };
     const kind = x.kind === "task" ? tkind(x.task) : x.kind, nd = x.kind === "task" ? [] : needs(x.p, x.kind);
     if (nd.length) return { ok: false, need: nd };
@@ -741,7 +743,7 @@ const Networking = (() => {
   function reqCard(firms) {
     const urls = firms.map(peopleUrl);
     return `<div class="dk-card" data-k="requests"><div class="dk-type">Requests</div>
-      <div class="dk-firms">${firms.map(f => `<a class="dk-firm-row" href="${esc(peopleUrl(f))}" target="_blank" rel="noopener"><span class="dk-av sq">${esc(String(f.firm).charAt(0))}</span><b>${esc(String(f.firm).split(" · ")[0])}${String(f.firm).split(" · ")[1] && firms.filter(g => String(g.firm).split(" · ")[0] === String(f.firm).split(" · ")[0]).length > 1 ? ` <span class="dk-team">${esc(String(f.firm).split(" · ").slice(1).join(" · "))}</span>` : ""}</b><i>↗</i></a>`).join("")}</div>
+      <div class="dk-firms">${firms.map(f => `<div class="dk-firm-row"><span class="dk-av sq">${esc(String(f.firm).charAt(0))}</span><b>${esc(String(f.firm).split(" · ")[0])}${String(f.firm).split(" · ")[1] && firms.filter(g => String(g.firm).split(" · ")[0] === String(f.firm).split(" · ")[0]).length > 1 ? ` <span class="dk-team">${esc(String(f.firm).split(" · ").slice(1).join(" · "))}</span>` : ""}</b></div>`).join("")}</div>
       <div class="dk-why" style="margin-top:12px">1 senior + 1 analyst at each</div><div class="grow"></div>
       ${roundBtns(`<button class="dk-r" data-deck="later" data-k="requests"><b>←</b><small>Later</small></button>`, `<button class="dk-r" data-deck="later" data-k="requests"><b>✕</b><small>Skip</small></button>`,
         st.reqOpened === todayIso() ? `<button class="dk-r go" data-block=""><b>→</b><small>Done</small></button>` : `<button class="dk-r go" data-openall="${esc(JSON.stringify(urls))}" data-reqopen="1"><b>→</b><small>Open</small></button>`)}</div>`;
@@ -800,11 +802,11 @@ const Networking = (() => {
     const text = f === "en" ? `Hello ${first},\n\nFollowing your advice, I tried to reach ${tp} on LinkedIn, but my request went unanswered.\n\nWould you be open to introducing us? A word from you would make all the difference.\n\nThank you again,\n\nThomas Galoux`
       : f === "vous" ? `Bonjour ${/^(Mme|Madame)/.test(r.civility || "") ? "Madame" : "Monsieur"} ${last},\n\nSuite à votre conseil, j'ai essayé de contacter ${tp} sur LinkedIn, mais ma demande est restée sans réponse.\n\nAccepteriez-vous de nous mettre en relation ? Un mot de votre part ferait sûrement la différence.\n\nMerci encore,\n\nThomas Galoux`
       : `Bonjour ${first},\n\nSuite à ton conseil, j'ai essayé de contacter ${tp} sur LinkedIn, mais ma demande est restée sans réponse.\n\nSerait-ce possible que tu nous mettes en relation ? Un mot de ta part ferait sûrement la différence.\n\nMerci encore,\n\nThomas Galoux`;
-    const key = r.id + ":intro", d = st.drafts[key] && st.drafts[key].for === p.id ? st.drafts[key] : (st.drafts[key] = { text, for: p.id });
+    const ik = "task_intro_" + p.id, ai = draftFor(r, ik), d = ai.ai ? ai : { text };
     return `<div class="dk-card" data-introfor="${esc(p.id)}"><div class="dk-type">${title}</div>
       <div class="dk-who" data-person="${esc(r.id)}">${avatarSmall(r)}<div><div class="dk-name">${esc(r.name)}</div><div class="dk-firm">${esc(firmCase(r.firm || ""))}</div></div></div>
       <div class="dk-why">To meet <b>${esc(tp)}</b>${p.firm ? ` (${esc(firmCase(p.firm))})` : ""}: your LinkedIn request didn't work</div>
-      <div class="composer dk-comp" data-pid="${esc(r.id)}" data-kind="intro"><textarea class="comp-text dk-msg" rows="12">${esc(d.text)}</textarea>
+      <div class="composer dk-comp" data-pid="${esc(r.id)}" data-kind="${esc(ik)}"><textarea class="comp-text dk-msg" rows="12">${esc(d.text)}</textarea>
       ${roundBtns(later, skipB(`data-introskip="${esc(p.id)}"`), deckSendMenu(r, deckChannel(r, "keep_warm").ch))}</div></div>`;
   }
   function deckSendMenu(p, rec) {
@@ -2426,6 +2428,23 @@ const Networking = (() => {
         person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
                   how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", introduced_by: p.introduced_by || "", introduced_firm: p.introduced_firm || "", introduced_why: p.introduced_why || "", introduced_call: p.introduced_call || "" },
         profile: clean.slice(0, 6000), in_common: NetEngine.hooksFor(NetEngine.parseProfile(clean), (st.ov.settings || {}).hooks).map(h => h.label + " (" + h.where.join(", ") + ")"), conversation: conv, agenda: [] };
+    }
+    // referred, LinkedIn request failed: the message asking the referrer for an introduction, written by Claude from your whole
+    // exchange with the referrer (calls, recaps, messages), like any other message
+    for (const p of (st.m.today.introAsk || [])) {
+      const r = person(p.introduced_by_id) || st.m.P.find(q => NetEngine.nameKey(q.name) === NetEngine.nameKey(p.introduced_by)); if (!r) continue;
+      const key = r.id + ":task_intro_" + p.id;
+      if (asked.has(key) || (st.ai || {})[key]) continue;
+      const conv = r.evs.filter(e => e.kind !== "call_sheet" && ["message_sent", "message_received", "call_done", "call_booked", "note", "contact_logged"].includes(e.type))
+        .slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, kind: e.kind, text: (e.text || e.note || "").slice(0, e.kind === "recap" ? 9000 : 1500) }));
+      const th = (st.threads || {})[r.id];
+      items[key] = { key, kind: "task", prompt_id: "task", form: NetEngine.form(r), channel: r.st.bestChannel, reason: "introduction", at: nowIso(),
+        task: { text: `Demander à ${r.name} de me mettre en relation avec ${p.name.replace(/\s*\(.*\)/, "")}${p.firm ? " (" + p.firm + ")" : ""}`,
+                why: `${r.name} me l'a recommandé(e)${p.introduced_call ? " lors de notre call du " + p.introduced_call : ""}${p.introduced_why ? " : " + p.introduced_why : ""}. Ma demande LinkedIn est restée sans réponse (retirée ou non acceptée après 3 semaines). Message court, dans le ton de nos échanges (tu ou vous comme dans la conversation), qui rappelle un point concret de notre call, et lui demande s'il accepterait de faire l'introduction.`,
+                from: "call", type: "message", referrer: null },
+        person: { id: r.id, name: r.name, title: r.title, firm: r.firm, lang: r.lang, seniority: r.seniority, alumni: r.alumni, relationship: r.relationship || "",
+                  how_known: r.how_known || "", context: r.context || [], civility: r.civility || "" },
+        conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "", agenda: [] };
     }
     // planned tasks due today: their message, written from the task, the conversation, the recaps and the profile
     for (const tk of dueTasks().filter(x => x.kind === "message" || x.kind === "email")) {
