@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=202612152200b">
+  <link rel="stylesheet" href="css/app.css?v=202612160930">
 </head>
 <body>
   <div id="app">
@@ -51,6 +51,7 @@
         </div>
       </nav>
       <div class="sidebar-foot">
+        <button class="link" id="btn-iphone" title="Copies your access key: paste it in MyApp on your iPhone (same Apple account)">Use on iPhone</button>
         <button class="link" id="btn-disconnect" hidden>Disconnect</button>
       </div>
     </aside>
@@ -61,9 +62,10 @@
         <div class="setup-card">
           <img src="icon.svg" alt="" class="setup-icon">
           <h1>Welcome to MyApp</h1>
-          <p>Paste your GitHub access key once. It stays only in this browser, on this Mac, and is never sent anywhere except GitHub.</p>
+          <p>Paste your GitHub access key once. It stays only in this browser and is never sent anywhere except GitHub. On iPhone: on your Mac click “Use on iPhone”, then tap Paste here.</p>
           <form id="setup-form">
             <input id="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false" required>
+            <button class="btn" type="button" id="btn-paste">Paste</button>
             <button class="btn primary" type="submit">Connect</button>
           </form>
           <p class="error" id="setup-error"></p>
@@ -161,8 +163,8 @@
   <script src="js/planner.js?v=202612152030"></script>
   <script src="js/todo.js?v=202612152115"></script>
   <script src="js/flashcards.js?v=202612152200b"></script>
-  <script src="js/courses.js?v=202612152200b"></script>
+  <script src="js/courses.js?v=202612160930"></script>
   <script src="js/news.js?v=202612061622"></script>
-  <script src="js/app.js?v=202612152200"></script>
+  <script src="js/app.js?v=202612160930"></script>
 </body>
 </html>

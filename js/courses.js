@@ -5,7 +5,7 @@ const Courses = (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const CFG = "state/courses.json", TT = "state/timetable.json";
-  const st = { cfg: null, tt: null, files: {}, trans: {}, sess: {}, rec: null, cur: null, blobs: {}, open: null, addPast: null };
+  const st = { cfg: null, tt: null, files: {}, trans: {}, sess: {}, rec: null, cur: null, blobs: {}, open: null, addPast: null, k2: {} };
   function toast(m, ok) { const t = $("toast"); t.textContent = m; t.className = "toast " + (ok ? "ok" : "bad"); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500); }
   const today = () => new Date().toLocaleDateString("sv-SE");
   const fmtD = d => new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
@@ -13,12 +13,13 @@ const Courses = (() => {
   const preview = () => !!window.__MYAPP_PREVIEW__;
 
   async function load() {
-    if (preview()) { const p = window.__MYAPP_PREVIEW_COURSES__ || {}; Object.assign(st, { cfg: p.cfg, tt: p.tt, files: p.files || {}, trans: p.trans || {}, sess: p.sess || {} }); return; }
+    if (preview()) { const p = window.__MYAPP_PREVIEW_COURSES__ || {}; Object.assign(st, { cfg: p.cfg, tt: p.tt, files: p.files || {}, trans: p.trans || {}, sess: p.sess || {}, k2: p.k2 || {} }); return; }
     const [cfg, tt] = await Promise.all([GH.readJson(CFG), GH.readJson(TT).catch(() => null)]);
     st.cfg = cfg || { courses: [] }; st.tt = tt || { classes: [] };
     await Promise.all(st.cfg.courses.map(async c => {
-      const [f, t, ss] = await Promise.all([GH.list(`state/courses/${c.id}`).catch(() => null), GH.list(`state/courses/${c.id}/transcripts`).catch(() => null),
-                                            GH.readJson(`state/courses/${c.id}/sessions.json`).catch(() => null)]);
+      const [f, t, ss, k2] = await Promise.all([GH.list(`state/courses/${c.id}`).catch(() => null), GH.list(`state/courses/${c.id}/transcripts`).catch(() => null),
+                                            GH.readJson(`state/courses/${c.id}/sessions.json`).catch(() => null), GH.readJson(`state/courses/${c.id}/k2_index.json`).catch(() => null)]);
+      st.k2[c.id] = k2 || {};
       st.sess[c.id] = (ss && ss.sessions) || [];
       st.files[c.id] = (f || []).filter(x => x.type === "file");
       st.trans[c.id] = (t || []).filter(x => x.type === "file" && x.name.endsWith(".json")).sort((a, b) => b.name.localeCompare(a.name));
@@ -66,12 +67,12 @@ const Courses = (() => {
   // the Record button of a class: on from 2 h before the start until the end
   function recBtn(c, x) {
     const recOn = st.rec && st.rec.course === c.id;
-    if (recOn) return `<button class="btn rec-on" data-crec="${esc(c.id)}">■ Stop · <span id="crec-t">0:00</span></button><button class="btn ghost mini" data-crecx title="Discard this recording">✕</button>`;
+    if (recOn) return `<button class="btn mini rec on" data-crec="${esc(c.id)}">■ Stop · <span id="crec-t">0:00</span></button><button class="btn ghost mini" data-crecx title="Discard this recording">✕</button>`;
     const T = today(), open = x && x.date === T && nowM() >= mins(x.start) - RECORD_BEFORE && nowM() <= mins(x.end);
-    if (x && x.date > T) { const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn" disabled title="Record turns on 2 h before the class">● From ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}${x.date === new Date(Date.now() + 864e5).toLocaleDateString("sv-SE") ? " tomorrow" : ""}</button>`; }
+    if (x && x.date > T) { const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn mini rec" disabled title="Record turns on 2 h before the class">● From ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}${x.date === new Date(Date.now() + 864e5).toLocaleDateString("sv-SE") ? " tomorrow" : ""}</button>`; }
     if (x && !open && x.date === T && nowM() < mins(x.start)) {
-      const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn" disabled>● Record from ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}</button>`; }
-    return `<button class="btn ${open ? "primary" : ""}" data-crec="${esc(c.id)}" ${st.rec ? "disabled" : ""}>● Record${open ? " this class" : ""}</button>`;
+      const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn mini rec" disabled>● Record from ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}</button>`; }
+    return `<button class="btn mini rec" data-crec="${esc(c.id)}" ${st.rec ? "disabled" : ""}>● Record</button>`;
   }
   const openWord = (c, what) => `myapp://open?course=${encodeURIComponent(c.id)}&what=${what}`;
 
@@ -87,7 +88,7 @@ const Courses = (() => {
     const notesDocx = fileOf(c, c.notes_file, "docx"), notesPdf = fileOf(c, c.notes_file, "pdf");
     const cheatDocx = fileOf(c, cheatName(c), "docx"), cheatPdf = fileOf(c, cheatName(c), "pdf");
     const fc = Flashcards.summaryOf(c);
-    const sess = (st.sess[c.id] || []).slice().sort((a, b) => b.id.localeCompare(a.id));
+    const sess = (st.sess[c.id] || []).filter(x => x.kind !== "day").sort((a, b) => b.id.localeCompare(a.id));
     const ask = st.open === "__none__" ? null : sess.find(x => x.id === st.open) || sess.find(x => x.status === "needs_resources" && x.date === today());
     const trans = st.trans[c.id] || [];
     const others = (st.files[c.id] || []).filter(f => !/\.json$/.test(f.name) && ![c.notes_file, cheatName(c)].some(n => f.name.startsWith(n + ".")));
@@ -99,10 +100,10 @@ const Courses = (() => {
     $("courses-body").innerHTML = `${head}
       <div class="cbox course-head">
         <div class="ch-info">
-          <div class="ch-row"><span class="kf-k">Next class</span><span>${next ? `${esc(fmtD(next.date))} · ${esc(next.start)}–${esc(next.end)}${next.room ? " · " + esc(next.room) : ""}` : `<span class="muted">not in YEP yet</span>`}</span></div>
-          ${exam ? `<div class="ch-row"><span class="kf-k">Exam</span><span><b>${esc(fmtD(exam.date))} · ${esc(exam.start)}</b> <span class="muted small">in ${Math.round((new Date(exam.date + "T12:00") - new Date(T + "T12:00")) / 864e5)} days</span></span></div>` : ""}
+          <div class="ch-row"><span class="kf-k">Next class</span><span>${next ? `${next === exam ? "<b>Exam</b> · " : ""}${esc(fmtD(next.date))} · ${esc(next.start)}–${esc(next.end)}${next.room ? " · " + esc(next.room) : ""}` : `<span class="muted">not in YEP yet</span>`}</span></div>
+          ${exam && exam !== next ? `<div class="ch-row"><span class="kf-k">Exam</span><span><b>${esc(fmtD(exam.date))} · ${esc(exam.start)}</b> <span class="muted small">in ${Math.round((new Date(exam.date + "T12:00") - new Date(T + "T12:00")) / 864e5)} days</span></span></div>` : ""}
         </div>
-        <div class="ch-rec">${recBtn(c, next)}<div class="hint">${st.rec && st.rec.course === c.id ? "Keep this window open until you press Stop." : "On from 2 h before the class. The audio and its transcript go to your course folder."}</div></div>
+        ${(st.rec && st.rec.course === c.id) || (next && next !== exam && next.date === T && nowM() >= mins(next.start) - RECORD_BEFORE) ? `<div class="ch-rec">${recBtn(c, next)}<div class="hint">${st.rec && st.rec.course === c.id ? "Keep this window open until you press Stop." : "On from 2 h before the class. The audio and its transcript go to your course folder."}</div></div>` : ""}
       </div>
       <div class="c-docs">
         ${doc("Notes", notesDocx, notesPdf, "notes", "No notes yet: they appear here once a class is made into notes.")}
@@ -131,20 +132,86 @@ const Courses = (() => {
   }
 
   // Today: what matters for school now, in one screen
+
+  /* Today: one card per course that has classes today. Each class shows its audio; the day shows your paper notes, the K2 check
+     and when the notes will be written. The notes are written once per course and per day, after its last class
+     (scheduled runs at 13:15 and 18:30), and only when everything is there. */
+  const RUNS = ["13:15", "18:30"];
+  const slotId = (d, t) => `${d}T${t.replace(":", "h")}`;
+  const dayOf = (c, d) => (st.sess[c.id] || []).find(x => x.id === "day-" + d) || { id: "day-" + d, kind: "day", date: d };
+  function audioOf(c, x) {
+    const s = mins(x.start), e = mins(x.end);
+    const tr = (st.trans[c.id] || []).find(f => { const m = f.name.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})h(\d{2})/); return m && m[1] === x.date && +m[2] * 60 + +m[3] >= s - 20 && +m[2] * 60 + +m[3] < e; });
+    if (tr) return { k: "ok", t: "✓ audio" };
+    const day = dayOf(c, x.date);
+    if ((day.no_audio || []).includes(x.start)) return { k: "none", t: "no audio" };
+    if (st.rec && st.rec.course === c.id) return { k: "rec", t: "recording…" };
+    const rec = (st.sess[c.id] || []).find(z => z.date === x.date && z.start && mins(z.start) >= s - 20 && mins(z.start) < e && z.kind !== "day");
+    if (rec) return { k: "wait", t: "transcribing on your Mac" };
+    if (x.date === today() && nowM() < e) return { k: "later", t: nowM() >= s ? "now" : "to come" };
+    return { k: "miss", t: "⚠ no audio yet" };
+  }
+  function dayStatus(c, cls, day) {
+    if (day.status === "done") return { k: "ok", t: `✓ Notes written${day.lecture ? " · lecture " + day.lecture : ""}` };
+    if (day.status === "building") return { k: "wait", t: "Notes being written…" };
+    if (day.status === "skipped") return { k: "none", t: "No notes for this day" };
+    const end = Math.max(...cls.map(x => mins(x.end))), run = RUNS.find(r => mins(r) >= end) || RUNS[0];
+    const miss = [];
+    cls.forEach(x => { const a = audioOf(c, x); if (a.k === "miss") miss.push(`audio of ${x.start}`); });
+    if (!day.paper) miss.push("your paper notes (photos or “No paper notes”)");
+    if (day.missing && day.missing.length && day.status === "waiting") return { k: "miss", t: "Waiting for: " + day.missing.join(", ") };
+    if (nowM() < end && cls[0].date === today()) return { k: "later", t: `Notes at ${run}, after the last class (${cls[cls.length - 1].end})` + (miss.length ? "" : "") };
+    return miss.length ? { k: "miss", t: "Still needed: " + miss.join(", ") } : { k: "ok", t: `Ready · notes at ${run}` };
+  }
+  function dayCards() {
+    const T = today(), all = ((st.tt || {}).classes || []).filter(x => x.date === T && !(x.exam || /exam/i.test(x.title)));
+    const by = new Map();
+    all.sort((a, b) => a.start.localeCompare(b.start)).forEach(x => { const c = courseOfClass(x); if (!c) return; if (!by.has(c)) by.set(c, []); by.get(c).push(x); });
+    if (!by.size) return `<div class="cbox ct-classes"><div class="card-h"><h3>Today's classes</h3></div><div class="empty">No class today.</div></div>`;
+    return [...by].map(([c, cls]) => {
+      const day = dayOf(c, T), cur = cls.find(x => nowM() >= mins(x.start) - RECORD_BEFORE && nowM() <= mins(x.end)) || cls.find(x => mins(x.end) >= nowM());
+      const ds = dayStatus(c, cls, day), k2 = st.k2[c.id] || {}, k2n = (k2.files || []).filter(f => (f.at || "") >= T).length;
+      const ph = (day.photos || []).length;
+      return `<div class="cbox cday"><div class="cday-h"><span class="cdot" style="background:${colOf(c)}"></span><a class="cday-t" href="#courses/${esc(c.id)}">${esc(c.name)}</a>${cur ? recBtn(c, cur) : ""}</div>
+        <div class="cday-cls">${cls.map(x => { const a = audioOf(c, x); return `<div class="cday-row"><b>${esc(x.start)}–${esc(x.end)}</b><span class="muted small">${esc(x.room || "")}</span><span class="st st-${a.k}">${esc(a.t)}</span>${a.k === "miss" ? `<button class="btn mini ghost" data-cnoaudio="${esc(c.id)}|${esc(x.start)}" title="The class happened without a recording: the notes will use the slides and your notes">No audio</button>` : ""}</div>`; }).join("")}</div>
+        <div class="cday-row"><b>Paper notes</b><span class="st ${day.paper ? "st-ok" : ""}">${day.paper === "none" ? "none" : ph ? `✓ ${ph} photo${ph > 1 ? "s" : ""}` : "—"}</span>
+          <label class="btn mini">📷 Add photos<input type="file" accept="image/*" multiple hidden data-cphoto="${esc(c.id)}"></label>${day.paper ? "" : `<button class="btn mini ghost" data-cnopaper="${esc(c.id)}">No paper notes</button>`}</div>
+        <div class="cday-row"><b>K2</b><span class="muted small">${k2.checked_at ? `checked ${esc(new Date(k2.checked_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}${k2n ? ` · ${k2n} new file${k2n > 1 ? "s" : ""} today` : " · nothing new today"}` : "your Mac checks it when the class ends"}</span></div>
+        <div class="cday-st st-${ds.k}">${esc(ds.t)}</div></div>`;
+    }).join("");
+  }
+  // photos are made smaller on the phone first (2,000 px, JPEG): faster to send, still sharp for the notes
+  async function shrink(f) {
+    try {
+      const bmp = await createImageBitmap(f), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement("canvas"); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+      cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+      return await new Promise(r => cv.toBlob(r, "image/jpeg", 0.85));
+    } catch { return f; }
+  }
+  async function addPhotos(cid, list) {
+    const c = st.cfg.courses.find(x => x.id === cid), T = today(), day = dayOf(c, T), got = [...(day.photos || [])];
+    for (const [i, f] of list.entries()) {
+      toast(`Sending photo ${i + 1}/${list.length}…`, true);
+      const now = new Date(), stamp = now.toTimeString().slice(0, 8).replace(/:/g, "");
+      const path = `state/courses/${c.id}/sessions/day-${T}/photo_${stamp}_${i + 1}.jpg`;
+      try { const b = await shrink(f); if (!preview()) await GH.putFile(path, await b.arrayBuffer(), `MyCourses: ${c.name} paper notes ${T}`); got.push(path); }
+      catch (e) { toast(`Photo ${i + 1} not sent: ${e.message}`, false); }
+    }
+    await saveSess(c, day.id, { kind: "day", date: T, photos: got, paper: got.length ? "yes" : day.paper || null });
+    toast(`✓ ${got.length} photo${got.length > 1 ? "s" : ""} saved · on your Mac in ${c.folder || c.name} › 1 Notes › Paper notes`, true); render();
+  }
+
   function renderToday() {
     const T = today(), tmr = new Date(Date.now() + 864e5).toLocaleDateString("sv-SE"), all = (st.tt || {}).classes || [];
-    const soon = all.filter(x => (x.date === T && mins(x.end) >= nowM()) || x.date === tmr).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
-    const exams = all.filter(x => (x.exam || /exam/i.test(x.title)) && x.date >= T).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)).slice(0, 6);
+        const exams = all.filter(x => (x.exam || /exam/i.test(x.title)) && x.date >= T).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)).slice(0, 6);
     const last = (() => { try { return localStorage.getItem("myapp.courses.seen") || ""; } catch { return ""; } })();
     const ready = active().map(c => ({ c, d: fileOf(c, c.notes_file, "docx"), m: (st.meta || {})[c.id] || {} })).filter(x => x.d);
     const cards = active().map(c => ({ c, s: Flashcards.summaryOf(c) })).filter(x => x.s && x.s.total);
     const waiting = active().flatMap(c => (st.sess[c.id] || []).filter(x => ["needs_resources", "later"].includes(x.status)).map(x => ({ c, x })));
     const dot = c => `<span class="cdot" style="background:${c ? colOf(c) : "#999"}"></span>`;
     $("courses-body").innerHTML = `<div class="ct-grid">
-      <div class="cbox ct-classes"><div class="card-h"><h3>Classes · today and tomorrow</h3></div>
-        ${soon.map(x => { const c = courseOfClass(x); return `<div class="ct-row">${dot(c)}<div class="ct-when"><b>${x.date === T ? "Today" : "Tomorrow"} ${esc(x.start)}</b><span>–${esc(x.end)}</span></div>
-          <div class="ct-what"><a href="#courses/${esc(c ? c.id : "")}">${esc(x.title)}</a><div class="muted small">${esc(x.room || "")}</div></div>${c ? recBtn(c, x) : ""}</div>`; }).join("")
-          || `<div class="empty">No class today or tomorrow in YEP.</div>`}</div>
+      ${dayCards()}
       <div class="cbox"><div class="card-h"><h3>Exams</h3></div>
         ${exams.map(x => { const c = courseOfClass(x), n = Math.round((new Date(x.date + "T12:00") - new Date(T + "T12:00")) / 864e5);
           return `<div class="ct-row">${dot(c)}<div class="ct-what">${esc(x.title.replace(/ · exam$/, ""))}<div class="muted small">${esc(fmtD(x.date))} · ${esc(x.start)}${x.room ? " · " + esc(x.room) : ""}</div></div><span class="ct-n ${n <= 3 ? "hot" : ""}">${n === 0 ? "today" : n === 1 ? "tomorrow" : "in " + n + " days"}</span></div>`; }).join("")
@@ -156,7 +223,6 @@ const Courses = (() => {
       <div class="cbox"><div class="card-h"><h3>Flashcards</h3></div>
         ${cards.map(({ c, s }) => `<div class="ct-row">${dot(c)}<div class="ct-what">${esc(c.name)}<div class="muted small">${s.due} to review · ${s.nw} new</div></div>
           <a class="btn mini ${s.due + s.nw ? "primary" : ""}" href="#courses/${esc(c.id)}/cards">${s.due + s.nw ? "Study " + (s.due + s.nw) : "Done ✓"}</a></div>`).join("") || `<div class="empty">No deck yet.</div>`}</div>
-      ${waiting.length ? `<div class="cbox"><div class="card-h"><h3>Waiting for your resources</h3></div>${waiting.map(({ c, x }) => `<div class="ct-row">${dot(c)}<div class="ct-what">${esc(c.name)}<div class="muted small">class of ${esc(fmtD(x.date))} · ${esc(x.start)}</div></div><a class="btn mini" href="#courses/${esc(c.id)}" data-copen="${esc(x.id)}">Add resources</a></div>`).join("")}</div>` : ""}
     </div>`;
     try { localStorage.setItem("myapp.courses.seen", new Date().toISOString()); } catch {}
     if (st.rec) tick();
@@ -248,9 +314,9 @@ const Courses = (() => {
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `MyApp-class__${r.course}__${nm}__${stamp}.${ext}`;
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
       const c = st.cfg.courses.find(x => x.id === r.course), sid = stamp.replace("_", "T");
-      saveSess(c, sid, { date: stamp.slice(0, 10), start: stamp.slice(11).replace("h", ":"), minutes: Math.round((Date.now() - r.start) / 60000), status: "needs_resources", files: [], at: new Date().toISOString() })
-        .then(() => { st.open = sid; render(); }).catch(() => {});
-      toast(`Saved (${Math.round((Date.now() - r.start) / 60000)} min). Your Mac transcribes it into the course folder (4 Recordings, 3 Transcripts). Add the resources when you have them.`, true);
+      saveSess(c, sid, { date: stamp.slice(0, 10), start: stamp.slice(11).replace("h", ":"), minutes: Math.round((Date.now() - r.start) / 60000), status: "recorded", files: [], at: new Date().toISOString() })
+        .then(() => render()).catch(() => {});
+      toast(`Saved (${Math.round((Date.now() - r.start) / 60000)} min). Your Mac transcribes it (4 Recordings, 3 Transcripts). The notes are written after the course's last class of the day.`, true);
     };
     try { r.mr.stop(); } catch {}
     r.stream.getTracks().forEach(t => t.stop()); try { r.lock?.release(); } catch {}
@@ -296,6 +362,10 @@ const Courses = (() => {
     const wo = e.target.closest("[data-cword]"); if (wo) { try { localStorage.setItem("myapp.opener.tried", "1"); } catch {} return; }   // myapp:// link: your Mac opens the file in Word
     const co = e.target.closest("[data-copen]"); if (co) { st.open = co.dataset.copen; return; }
     if (e.target.closest("#fc-area")) return Flashcards.click(e, st.cur, render);
+    const np = e.target.closest("[data-cnopaper]"); if (np) { const c = st.cfg.courses.find(x => x.id === np.dataset.cnopaper), T = today();
+      await saveSess(c, "day-" + T, { kind: "day", date: T, paper: "none" }); toast("OK: no paper notes today.", true); return render(); }
+    const na = e.target.closest("[data-cnoaudio]"); if (na) { const [cid, t] = na.dataset.cnoaudio.split("|"), c = st.cfg.courses.find(x => x.id === cid), T = today(), d = dayOf(c, T);
+      await saveSess(c, d.id, { kind: "day", date: T, no_audio: [...new Set([...(d.no_audio || []), t])] }); toast("OK: the notes will use the slides and your notes for this class.", true); return render(); }
     const r = e.target.closest("[data-crec]"); if (r && !r.disabled) return st.rec ? stopRec(false) : startRec(r.dataset.crec);
     if (e.target.closest("[data-crecx]")) return stopRec(true);
     const v = e.target.closest("[data-cview]"); if (v) return openPdf(v.dataset.cview);
@@ -326,6 +396,7 @@ const Courses = (() => {
   document.addEventListener("change", e => {
     if (e.target.id === "past-txt") { const n = $("past-txt-n"); if (n) n.textContent = e.target.files[0] ? e.target.files[0].name : ""; }
     if (e.target.id === "c-files") upload([...e.target.files]);
+    if (e.target.dataset && e.target.dataset.cphoto && e.target.files.length) addPhotos(e.target.dataset.cphoto, [...e.target.files]);
     if (e.target.dataset && e.target.dataset.resup) resUpload(e.target.dataset.resup, [...e.target.files]);
   });
 

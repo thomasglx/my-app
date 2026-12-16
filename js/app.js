@@ -49,6 +49,16 @@
     $("token").value = "";
     start();
   });
+  $("btn-paste").addEventListener("click", async () => {
+    try { const t = (await navigator.clipboard.readText()).trim(); if (t) { $("token").value = t; $("setup-form").requestSubmit(); } }
+    catch { $("setup-error").textContent = "Couldn't read the clipboard: long-press the field and choose Paste."; }
+  });
+  $("btn-iphone").addEventListener("click", async () => {
+    const t = GH.getToken ? GH.getToken() : null;
+    if (!t) return toastMsg("Connect MyApp on this Mac first.");
+    try { await navigator.clipboard.writeText(t); toastMsg("Key copied. On your iPhone: open thomasglx.github.io/my-app in Safari, Share → Add to Home Screen, open it, tap Paste. The clipboard is cleared in 2 minutes."); setTimeout(() => navigator.clipboard.writeText("").catch(() => {}), 120000); }
+    catch { toastMsg("Couldn't copy the key."); }
+  });
   $("btn-disconnect").addEventListener("click", () => {
     if (confirm("Remove your access key from this browser?")) { GH.setToken(null); showSetup(); }
   });

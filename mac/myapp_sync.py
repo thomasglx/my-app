@@ -10,13 +10,13 @@ and writes the matching events to state/networking_inbox_mac.json in the private
 Everything else (friends, other chats) is ignored and never leaves the Mac.
 Secrets live in the macOS Keychain (services "myapp-github" and "myapp-gmail"), never in a file.
 Standard library only. Usage: myapp_sync.py [--dry-run] [--days N]"""
-import base64, html as html_mod, email, random, glob, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
+import base64, html as html_mod, email, random, glob, shutil, hashlib, imaplib, json, os, re, socket, sqlite3, subprocess, sys, time, unicodedata, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 86
+VERSION = 87
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -924,7 +924,7 @@ def read_voicememos(m, since, state):
         if st.get("status") in ("done", "skipped"): stats["done" if st["status"] == "done" else "unmatched"] += 1; continue
         if (r.get("ZDURATION") or 0) < VM_MIN_SECONDS: vm[uid] = {"status": "skipped", "why": "short"}; continue
         start = apple_time(r["ZDATE"]); title = str(r.get("ZCUSTOMLABEL") or r.get("ZENCRYPTEDTITLE") or "")
-        if not st.get("person"):
+        if not st.get("person") and not st.get("kind"):
             pid = None
             for cl in calls:                                       # 1) the person's name in the memo title
                 if cl["name"] and key(cl["name"]) and key(cl["name"]) in key(title): pid = cl["person"]; break
@@ -937,15 +937,29 @@ def read_voicememos(m, since, state):
                     ok = (when.date() == start.astimezone().date()) if date_only else gap <= VM_WINDOW_MIN
                     if ok and (best is None or gap < best[0]): best = (gap, cl["person"])
                 pid = best and best[1]
-            if not pid:
+            if not pid:                                            # 3) recorded in class (Voice Memos instead of MyApp)
+                x = _class_at(state, start)
+                if x:
+                    st = vm[uid] = {"status": "new", "kind": "class", "course": x["course"], "name": re.sub(r"\s*·.*$", "", x.get("title", "")),
+                                    "person": "", "start": iso(start), "duration": int(r["ZDURATION"]), "path": r.get("ZPATH") or "", "source": "voice memos"}
+            if not pid and not st.get("kind"):
                 if (datetime.now(timezone.utc) - start).total_seconds() > 3 * 86400: vm[uid] = {"status": "skipped", "why": "no call"}
                 stats["unmatched"] += 1; continue
-            cl = next(x for x in calls if x["person"] == pid)
-            st = vm[uid] = {"status": "new", "person": pid, "name": cl["name"], "firm": cl["firm"], "start": iso(start),
+            if pid:
+              cl = next(x for x in calls if x["person"] == pid)
+              st = vm[uid] = {"status": "new", "person": pid, "name": cl["name"], "firm": cl["firm"], "start": iso(start),
                             "duration": int(r["ZDURATION"]), "path": r.get("ZPATH") or ""}
         if st["status"] == "new":
             src = st["path"] if os.path.isabs(st["path"]) else os.path.join(d, st["path"])
             if not os.path.exists(src): continue                   # still downloading from iCloud
+            if st.get("kind") == "class":                          # a copy of the memo goes to the course folder (4 Recordings)
+                folder = (state.get("course_folders") or {}).get(st["course"])
+                if folder:
+                    dd = os.path.join(SKEMA_ROOT, folder, "4 Recordings"); os.makedirs(dd, exist_ok=True)
+                    lt = datetime.fromisoformat(st["start"].replace("Z", "+00:00")).astimezone()
+                    dest = os.path.join(dd, f"Class__{st['course']}__{lt:%Y-%m-%d_%Hh%M}{os.path.splitext(src)[1]}")
+                    if not os.path.exists(dest): shutil.copy2(src, dest)
+                    st["path"] = dest; src = dest
             wav = os.path.join(DIR, "audio", uid + ".wav")
             subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", src, wav], check=True, capture_output=True)
             st["status"] = "converted"; st["title"] = title; stats["new"] += 1
@@ -2416,6 +2430,8 @@ def k2_sync(state):
         gh_update("state/skema/k2_files.json", lambda d: {"files": (new_files + ((d or {}).get("files") or []))[:500],
                                                           "updated": iso(datetime.now(timezone.utc))}, f"K2: {len(new_files)} new file(s)")
     if errors: log("K2 errors:", errors[:10])
+    try: k2_for_notes(state, man)
+    except Exception as e: log("K2 for notes failed:", repr(e)[:200])
     state["k2_status"] = f"ok ({len(new_files)} new files, {len(man)} known" + (f", {len(errors)} errors" if errors else "") + ")"
     return state["k2_status"]
 
@@ -2620,6 +2636,127 @@ def handle_open(url):
 
 def _blob_sha(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+
+# ------------------------------------------------------------------ class days (v87): paper notes, end of class, K2 for the notes
+PAPER_SUB = "Paper notes"            # <course>/1 Notes/Paper notes/<date>/  (photos sent from MyApp)
+MYNOTES_SUB = "My class notes"       # <course>/1 Notes/My class notes/      (Word notes you take in class)
+K2_UP_EXT = (".pdf", ".pptx", ".ppt", ".docx", ".xlsx", ".xls", ".py", ".ipynb", ".csv", ".txt", ".md", ".r", ".m")
+
+
+def _today_classes(state):
+    """Today's classes from the YEP timetable (cached 10 min)."""
+    c = state.get("tt_cache") or {}
+    if time.time() - c.get("at", 0) > 600:
+        tt, _ = gh_doc("state/timetable.json")
+        c = state["tt_cache"] = {"at": time.time(), "classes": (tt or {}).get("classes") or []}
+    return c["classes"]
+
+
+def _class_at(state, when):
+    """The class (not an exam) going on at that time, if any: from 20 min before the start to the end."""
+    loc = when.astimezone(); d = loc.strftime("%Y-%m-%d"); m = loc.hour * 60 + loc.minute
+    mm = lambda t: int(t[:2]) * 60 + int(t[3:5])
+    for x in _today_classes(state):
+        if x.get("date") == d and x.get("course") and not x.get("exam") and mm(x["start"]) - 20 <= m < mm(x["end"]): return x
+    return None
+
+
+def class_days(state):
+    """1) Photos of your paper notes sent from MyApp → <course>/1 Notes/Paper notes/<date>/ on the Mac.
+       2) Word files you save in <course>/1 Notes/My class notes/ → MyApp, for the notes of that day.
+       3) When the last class of a course ends today: a reminder for your paper notes, and a K2 check for that course."""
+    if time.time() - state.get("cd_at", 0) < 240: return state.get("cd_status", "ok")
+    state["cd_at"] = time.time()
+    folders = state.get("course_folders") or {}
+    today = datetime.now().strftime("%Y-%m-%d"); n_down = n_up = 0
+    # 1) photos down (courses with a class in the last 7 days)
+    wk = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    recent = {x["course"] for x in _today_classes(state) if x.get("course") and wk <= x.get("date", "") <= today}
+    for cid, folder in folders.items():
+        if cid not in recent: continue
+        lst = gh(f"state/courses/{cid}/sessions")
+        if not isinstance(lst, list): continue
+        for dd in lst:
+            if dd.get("type") != "dir" or not dd["name"].startswith("day-") or dd["name"][4:] < (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d"): continue
+            files = gh(f"state/courses/{cid}/sessions/{dd['name']}") or []
+            dest = os.path.join(SKEMA_ROOT, folder, "1 Notes", PAPER_SUB, dd["name"][4:])
+            for f in files if isinstance(files, list) else []:
+                if f.get("type") != "file" or not f["name"].startswith("photo_"): continue
+                p = os.path.join(dest, f["name"])
+                if os.path.exists(p): continue
+                os.makedirs(dest, exist_ok=True); open(p, "wb").write(gh_bytes(f["path"])); n_down += 1
+    # 2) Word notes up
+    seen = state.setdefault("mynotes", {})
+    for cid, folder in folders.items():
+        d = os.path.join(SKEMA_ROOT, folder, "1 Notes", MYNOTES_SUB)
+        os.makedirs(d, exist_ok=True)
+        for fn in os.listdir(d):
+            if fn.startswith((".", "~$")) or not fn.lower().endswith((".docx", ".pdf", ".txt", ".md")): continue
+            fp = os.path.join(d, fn); mt = os.path.getmtime(fp)
+            if seen.get(fp) == mt or time.time() - mt < 60: continue
+            day = datetime.fromtimestamp(mt).strftime("%Y-%m-%d")
+            data = open(fp, "rb").read()
+            if len(data) > 40e6: continue
+            path = f"state/courses/{cid}/sessions/day-{day}/word_{re.sub(r'[^A-Za-z0-9._-]+', '_', fn)}"
+            cur = gh(path)
+            gh_put(path, None, f"MyCourses: your class notes ({fn})", sha=(cur or {}).get("sha") if isinstance(cur, dict) else None, raw_bytes=data)
+            gh_update(f"state/courses/{cid}/sessions.json", lambda doc, day=day, path=path: _day_patch(doc, day, lambda x: x.update(
+                {"kind": "day", "date": day, "paper": "yes", "word": sorted(set((x.get("word") or []) + [path]))})), f"MyCourses: class notes {day}")
+            seen[fp] = mt; n_up += 1
+    # 3) end of class
+    done = state.setdefault("class_end", {})
+    last = {}
+    for x in _today_classes(state):
+        if x.get("date") == today and x.get("course") and not x.get("exam"): last[x["course"]] = max(last.get(x["course"], "00:00"), x["end"])
+    now = datetime.now().strftime("%H:%M")
+    for cid, end in last.items():
+        k = f"{cid}:{today}"
+        if now >= end and k not in done:
+            done[k] = now; state["k2_now"] = True; state.setdefault("k2_for", []).append(cid)
+            name = next((x.get("title") for x in _today_classes(state) if x.get("course") == cid), cid)
+            notify("Class over: " + re.sub(r"\s*·.*$", "", name), "Add your paper notes in MyApp (📷), or tap “No paper notes”. Your notes are written at the next run (13:15 or 18:30).")
+    state["cd_status"] = f"ok ({n_down} photos to the Mac, {n_up} Word notes sent)"
+    return state["cd_status"]
+
+
+def _day_patch(doc, day, fn):
+    doc = doc or {}; L = doc.get("sessions") or []
+    x = next((s for s in L if s.get("id") == f"day-{day}"), None)
+    if not x: x = {"id": f"day-{day}"}; L.append(x)
+    fn(x); doc["sessions"] = L; return doc
+
+
+def k2_for_notes(state, man):
+    """After a K2 pass: the course files that the notes need go to MyApp (state/courses/<id>/k2/), with an index the
+       notes run reads (checked_at = when K2 was last checked). Only courses that had a class in the last 3 days."""
+    folders = state.get("course_folders") or {}
+    recent = {x["course"] for x in (_today_classes(state) or []) if x.get("course") and x.get("date", "") >= (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d") and x.get("date", "") <= datetime.now().strftime("%Y-%m-%d")}
+    recent |= set(state.pop("k2_for", []) or [])
+    up = state.setdefault("k2_up", {})
+    for cid in recent:
+        folder = folders.get(cid)
+        if not folder: continue
+        root = os.path.join(SKEMA_ROOT, folder, K2_SUB) + os.sep
+        files = []
+        for v in man.values():
+            p = v.get("path", "")
+            if not p.startswith(root) or not os.path.exists(p): continue
+            rec = {"name": os.path.basename(p), "section": os.path.dirname(p)[len(root):], "at": v.get("at", ""), "size": v.get("size", 0)}
+            if p.lower().endswith(K2_UP_EXT) and v.get("size", 0) < 40e6 and v.get("at", "") >= (datetime.now(timezone.utc) - timedelta(days=21)).strftime("%Y-%m-%d"):
+                rp = f"state/courses/{cid}/k2/" + re.sub(r"[^A-Za-z0-9._-]+", "_", (rec["section"] + "__" if rec["section"] else "") + rec["name"])
+                if up.get(p) != rp:
+                    try:
+                        cur = gh(rp)
+                        gh_put(rp, None, f"MyCourses: K2 file for the notes ({rec['name']})", sha=(cur or {}).get("sha") if isinstance(cur, dict) else None,
+                               raw_bytes=open(p, "rb").read()); up[p] = rp
+                    except Exception as e: log("K2 upload failed:", rec["name"], repr(e)[:120]); continue
+                rec["repo"] = rp
+            files.append(rec)
+        files.sort(key=lambda r: r["at"], reverse=True)
+        gh_update(f"state/courses/{cid}/k2_index.json", lambda d, files=files: {"checked_at": iso(datetime.now(timezone.utc)), "files": files[:300]},
+                  f"MyCourses: K2 checked ({cid})")
 
 
 def notes_sync(state):
@@ -3958,6 +4095,7 @@ def main():
         ensure_opener(state)
         sources["notes_word"] = notes_sync(state)
         sources["notes_skill"] = skill_sync(state)
+        sources["class_days"] = class_days(state)
     except Exception as e:
         sources["notes_word"] = "error: " + str(e)[:120]; log("notes sync failed:", repr(e)[:300])
     try:

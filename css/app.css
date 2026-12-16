@@ -1124,3 +1124,20 @@ button.pchip { cursor: pointer; }
 .fc-bcard .fc-front { font-size: 17px; margin: 4px 0 8px; }
 .fc-bback { border-top: 1px solid var(--line); padding-top: 10px; }
 .fc-fb { margin-top: 8px; background: #FFF6E0; border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+/* Courses Today: one card per course of the day (16/12) */
+.cday { display: flex; flex-direction: column; gap: 6px; }
+.cday-h { display: flex; align-items: center; gap: 8px; }
+.cday-t { font-weight: 600; font-size: 15px; color: inherit; text-decoration: none; }
+.cday-h .btn { margin-left: 8px; }
+.cday-cls { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line, #eee); padding-top: 6px; }
+.cday-row { display: flex; align-items: center; gap: 10px; font-size: 13px; min-height: 28px; flex-wrap: wrap; }
+.cday-row > b { width: 96px; font-weight: 600; }
+.st { font-size: 12px; color: #8a8273; } .st-ok { color: #2e7d4f; } .st-miss { color: #C0392B; } .st-wait, .st-rec { color: #b7791f; } .st-none { color: #8a8273; }
+.cday-st { margin-top: 4px; padding: 6px 10px; border-radius: 6px; background: #f4f2ee; font-size: 13px; }
+.cday-st.st-ok { background: #e8f4ec; } .cday-st.st-miss { background: #fbeceb; }
+@media (max-width: 760px) { .cday-row > b { width: auto; } }
+.cday .btn.rec { background: #fff; color: #C0392B; border: 1px solid #C0392B; }
+.cday .btn.rec.on { background: #C0392B; color: #fff; }
+.cday .btn.rec:disabled { opacity: .45; }
+.cday label.btn.mini, .cday .btn.mini.ghost { background: #fff; color: inherit; border: 1px solid #d9d4ca; }
+@media (max-width: 760px) { .cday-row .muted.small { display: none; } .cday-row { gap: 6px; } }
