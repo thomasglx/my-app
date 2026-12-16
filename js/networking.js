@@ -1517,6 +1517,7 @@ const Networking = (() => {
       ${rc ? (rc.file ? `<button class="cbtn mini" data-pdfprev="${esc(rc.file)}"><i class="ic ic-file"></i> Recap</button>` : "") + `<details ${open ? "open" : ""}><summary>Recap notes</summary><div class="tl-t">${recapHtml(rc.text)}</div></details>` : ""}</div></div>`;
   }
   document.addEventListener("click", e => {
+    const bt = e.target.closest("#person .bub-t"); if (bt && !e.target.closest("a, button")) bt.classList.toggle("open");
     const a = e.target.closest("[data-feedall]"); if (a) { e.preventDefault(); st.feedAll = a.dataset.feedall; return openPerson(a.dataset.feedall); }
     const o = e.target.closest("[data-open-person]"); if (o && $("person") && !$("person-wrap").hidden) { e.preventDefault(); e.stopPropagation(); st.feedAll = null; return openPerson(o.dataset.openPerson); }
   }, true);
