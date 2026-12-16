@@ -1221,3 +1221,13 @@ button.pchip { cursor: pointer; }
 .firm-wait summary { cursor: pointer; font-size: 13px; color: #8a8273; padding: 12px 0 4px; }
 .firm-tile .ft-done { background: #fff !important; color: #1d2a33 !important; border: 1px solid #d9d4ca !important; }
 .firm-tile .ft-done:hover { border-color: var(--deep, #1f5f8b); }
+/* Flashcards overview (16/12): one button, one line per lecture */
+.fc-top2 { display: flex; align-items: center; gap: 16px; }
+.fc-top2 .linkbtn { padding: 0; }
+.fc-lecs { padding: 6px 16px; }
+.fc-lec { display: flex; align-items: center; gap: 14px; width: 100%; border: 0; border-top: 1px solid #eee9df; background: none; padding: 11px 0; font: inherit; font-size: 14px; text-align: left; cursor: pointer; color: inherit; }
+.fc-lec:first-child { border-top: 0; } .fc-lec:hover .fc-lt { text-decoration: underline; }
+.fc-lt { flex: 1; min-width: 0; }
+.fc-bar { width: 120px; height: 4px; border-radius: 2px; background: #ebe7df; flex: none; overflow: hidden; } .fc-bar i { display: block; height: 100%; background: #2E7D4F; }
+.fc-n { width: 56px; text-align: right; font-size: 12px; color: #8a8273; flex: none; }
+@media (max-width: 760px) { .fc-bar { width: 60px; } }

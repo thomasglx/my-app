@@ -38,18 +38,15 @@ const Flashcards = (() => {
     if (st.sess && st.sess.cid === c.id) return studyView(c);
     if (st.browse && st.browse.cid === c.id) return browseView(c);
     const by = n => deck.cards.filter(x => x.lecture === n), T = today();
+    // one line per lecture: title, a thin progress bar (cards seen), what's due; click the line to study that lecture
     const rows = deck.lectures.map(l => { const cs = by(l.n); if (!cs.length) return "";
-      const due = cs.filter(x => isDue(c.id, x)).length, nw = cs.filter(x => isNew(c.id, x)).length, known = cs.length - nw;
-      const cov = (deck.coverage || {})[l.n], ok = cov && cov.blocks === cs.length;
-      return `<div class="row cfile"><span class="cf-n">Lecture ${l.n} · ${esc(l.title)}</span>${cov ? `<span class="pill ${ok ? "ok" : "bad"}" title="${ok ? "Every block of this lecture has its card" : esc("Missing: " + (cov.missing || []).join(" · "))}">${cov.blocks} blocks → ${cs.length} cards ${ok ? "✓" : '<i class="ic ic-warn"></i>'}</span>` : ""}<span class="grow"></span>
-        <span class="pill ${due ? "" : "ok"}">${due} due</span><span class="pill">${nw} new</span><span class="muted small">${known}/${cs.length} seen</span>
-        <button class="btn mini" data-fcstudy="${l.n}">Study</button></div>`; }).join("");
+      const due = cs.filter(x => isDue(c.id, x)).length, nw = cs.filter(x => isNew(c.id, x)).length, seen = cs.length - nw;
+      const cov = (deck.coverage || {})[l.n], miss = cov && cov.blocks !== cs.length;
+      return `<button class="fc-lec" data-fcstudy="${l.n}" title="Study lecture ${l.n}"><span class="fc-lt">${l.n}. ${esc(l.title)}${miss ? ` <i class="ic ic-warn" title="${esc("Missing: " + (cov.missing || []).join(" · "))}"></i>` : ""}</span>
+        <span class="fc-bar"><i style="width:${Math.round(100 * seen / cs.length)}%"></i></span><span class="fc-n">${due ? `${due} due` : seen === cs.length ? "✓" : `${seen}/${cs.length}`}</span></button>`; }).join("");
     const due = deck.cards.filter(x => isDue(c.id, x)).length, nw = Math.min(newLeft(c.id), deck.cards.filter(x => isNew(c.id, x)).length);
-    const done = ((st.prog[c.id].days || {})[T] || {}).reviews || 0;
-    return `<div class="cbox fc-top"><div><div class="fc-big">${due + nw}</div><div class="muted small">cards for today · ${due} to review, ${nw} new (max ${NEW_PER_DAY} new a day)${done ? ` · ${done} done today` : ""}</div></div>
-        <span class="grow"></span><button class="btn" data-fcbrowse>Browse all cards</button><button class="btn primary" data-fcstudy="all" ${due + nw ? "" : "disabled"}>${due + nw ? "Study today's cards" : "Done for today ✓"}</button></div>
-      <div class="cbox"><div class="card-h"><h3>Decks</h3><span class="muted small">${deck.cards.length} cards · one per block of your notes</span></div>${rows}</div>
-      <div class="hint">A card asks for a whole block of your notes (its definitions, formulas, tables and schemes). Say or write the block, then show the answer and grade yourself honestly: Again (forgot), Hard, Good, Easy.</div>`;
+    return `<div class="cbox fc-top2">${due + nw ? `<button class="btn primary" data-fcstudy="all">Study ${due + nw} cards</button>` : `<span class="st st-ok">Done for today</span>`}<button class="linkbtn" data-fcbrowse>Browse all cards</button></div>
+      <div class="cbox fc-lecs">${rows}</div>`;
   }
 
   function start(c, which) {
