@@ -1406,3 +1406,13 @@ a { color: inherit; }
 @media (hover: none) { #person .ptk .btn.ghost { visibility: visible; } }
 #person .pc5-role { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #person .ptk-d.late { background: none !important; padding: 0; }
+/* contact card: tasks with their action */
+.ic-check { --ic: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012l5%205L20%207%22/%3E%3C/svg%3E"); }
+#person .ptk .btn.primary { background: #1a1a1a !important; color: #fff !important; border-color: #1a1a1a !important; }
+#person .ptk-firms { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
+#person .fchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d9d9d9; border-radius: 999px; padding: 4px 6px 4px 11px; font-size: 13px; background: #fff; }
+#person .fchip a { color: #1a1a1a; text-decoration: none; } #person .fchip a:hover { text-decoration: underline; }
+#person .fchip-tick { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid #bdbdbd; background: #fff; padding: 0; cursor: pointer; }
+#person .fchip-tick:hover { border-color: #1a1a1a; }
+#person .fchip.sent { color: #8a8a8a; background: #f4f4f4; border-color: #ececec; padding-right: 11px; }
+#person .fchip.sent .ic { width: 12px; height: 12px; }

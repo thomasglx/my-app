@@ -54,7 +54,8 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
-    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {}, offerOv: inj.offerOv || {}, liFilters: inj.liFilters || {} }); return model(); }
+    if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {}, offerOv: inj.offerOv || {}, liFilters: inj.liFilters || {} });
+      [st.appliedList, st.careers] = await Promise.all([GH.readJson("state/applied.json").catch(() => []), GH.readJson("state/detect.json").catch(() => ({}))]); return model(); }
     st.loadedAt = Date.now();
     let [base, ov, prompts, offers, inbox, aid, prof, adv] = await Promise.all([GH.readJson(DATA), GH.readJson(OVR), GH.readJson(PROMPTS), GH.readJson(OFFERS), GH.readJson(INBOX).catch(() => null), GH.readJson(DRAFTS).catch(() => null), GH.readJson(PROFILES).catch(() => null), GH.readJson(ADVICE).catch(() => null)]);
     [st.threads, st.others] = await Promise.all([GH.readJson(THREADS).catch(() => null), GH.readJson(OTHERS).catch(() => null)]);
@@ -70,6 +71,7 @@ const Networking = (() => {
     st.notes = ((await GH.readJson(NOTES).catch(() => null)) || {}).notes || [];
     st.offerOv = (await GH.readJson("state/overrides.json").catch(() => null)) || {};
     st.liFilters = (await GH.readJson("state/networking_li_filters.json").catch(() => null)) || {};
+    [st.appliedList, st.careers] = await Promise.all([GH.readJson("state/applied.json").catch(() => []), GH.readJson("state/detect.json").catch(() => ({}))]);
     st.lastOv = clone(st.ov);
     persistAuto();
     model();
@@ -461,10 +463,12 @@ const Networking = (() => {
         }
         const due = moved[t.id] || (tr ? fired : t.due || "");
         const ref = t.referrer && person(t.referrer);
-        const dn = done[t.id] ? String(done[t.id]) : "";
+        const fs = taskKind(t) === "apply" ? firmsOf(t) : [], allSent = fs.length > 0 && fs.every(f => firmSent(t, f));   // every firm applied to: the task closes itself
+        const dn = done[t.id] ? String(done[t.id]) : allSent ? "auto" + T : "";
         return { id: t.id, done: dn ? (dn.startsWith("x") ? "removed" : "done") : "", doneAt: dn.replace(/^(x|auto)/, "").slice(0, 10), pid: t.person, p, text: t.text, why: t.why || "", kind: taskKind(t), due, wait: due ? "" : wait, trigger: tr, referrer: ref ? ref.name : "",
                  prio: +t.priority || 2, src: t.source === "claude-reader" ? "conversation" : t.recap_id ? "call" : "you" };
       })
+      .filter(t => withDone || !t.done)
       .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || a.prio - b.prio);
   }
   const dueTasks = () => tasks().filter(t => t.due && t.due <= todayIso());
@@ -1469,12 +1473,33 @@ const Networking = (() => {
   }
   // Profile: one line of what you have in common; the whole profile (every job, school…) opens on demand
   // what you promised or planned with this person (from your call recaps and MyApp): one line each, Done / Not needed on hover
+  // each task comes with the button that does it: Write / E-mail opens the message in the card; a spontaneous application lists its firms,
+  // each one a link to its careers page, ticked when sent (from your applications, or the circle)
+  const nf = x => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\b(finance|asset management|gestion|am|sa|group|groupe|partners)\b/g, "").replace(/[^a-z0-9]/g, "");
+  const firmsOf = t => { const m = String(t.text).match(/apply spontaneously to (.+)$/i); return m ? m[1].split(/,\s*|\s+and\s+|\s+et\s+/).map(y => y.trim()).filter(Boolean) : []; };
+  const firmSent = (t, f) => !!((st.ov.apply_firms || {})[t.id] || {})[f] || (st.appliedList || []).some(a => { const a1 = nf(a.company), b = nf(f); return b && a1 && (a1.includes(b) || b.includes(a1)); });
+  const careersOf = f => { const k = Object.keys(st.careers || {}).find(x => nf(x) && (nf(x) === nf(f) || nf(x).includes(nf(f)) || nf(f).includes(nf(x)))); const c = k && st.careers[k];
+    return (c && (c.url || (c.spec && c.spec.page))) || "https://www.google.com/search?q=" + encodeURIComponent(f + " careers spontaneous application internship"); };
   function personTasks(p) {
     const T = todayIso(), ts = tasks().filter(x => x.pid === p.id && !x.done).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
     if (!ts.length) return "";
-    return `<div class="pc5-sec"><div class="pc5-h">Tasks</div>${ts.map(t => `<div class="ptk"><span class="ptk-t" title="${esc(t.text)}">${esc(shortTask(t.text))}</span>
-      <span class="ptk-d ${t.due && t.due < T ? "late" : ""}">${t.due ? (t.due < T ? NetEngine.diff(t.due, T) + " d late" : t.due === T ? "today" : esc(fmt(t.due))) : ""}</span>
-      <button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more">Not needed</button><button class="btn mini" data-promise="${esc(t.id)}">Done</button></div>`).join("")}</div>`;
+    const due = t => `<span class="ptk-d ${t.due && t.due < T ? "late" : ""}">${t.due ? (t.due < T ? NetEngine.diff(t.due, T) + " d late" : t.due === T ? "today" : esc(fmt(t.due))) : ""}</span>`;
+    const row = t => {
+      if (t.kind === "apply") {
+        const fs = firmsOf(t), n = fs.filter(f => firmSent(t, f)).length;
+        return `<div class="ptk"><span class="ptk-t">Spontaneous applications <span class="muted">${n}/${fs.length} sent</span></span>${due(t)}
+          <button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more">Not needed</button><button class="btn mini ${n === fs.length ? "primary" : ""}" data-promise="${esc(t.id)}">Done</button></div>
+          <div class="ptk-firms">${fs.map(f => firmSent(t, f) ? `<span class="fchip sent"><i class="ic ic-check"></i>${esc(f)}</span>`
+            : `<span class="fchip"><a href="${esc(careersOf(f))}" target="_blank" rel="noopener" title="Careers page">${esc(f)} ↗</a><button class="fchip-tick" data-firmsent="${esc(t.id)}|${esc(f)}" title="Sent"></button></span>`).join("")}</div>`;
+      }
+      const w = st.cardWrite === p.id + ":" + tkind(t);
+      // on their own card their name is useless: "Send Edouard Picot your Lectra note" → "Send your Lectra note"
+      const nm = p.name.split(" ")[0], txt = shortTask(t.text).replace(new RegExp("\\s*\\b(" + [p.name, nm].map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "g"), "").replace(/^\s+/, "");
+      return `<div class="ptk"><span class="ptk-t" title="${esc(t.text)}">${esc(txt.charAt(0).toUpperCase() + txt.slice(1))}</span>${due(t)}
+        <button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more">Not needed</button><button class="btn mini" data-promise="${esc(t.id)}">Done</button>
+        ${["message", "email"].includes(t.kind) ? `<button class="btn mini primary" data-gowrite="${esc(p.id)}:${esc(tkind(t))}">${w ? "Close" : t.kind === "email" ? "E-mail" : "Write"}</button>` : ""}</div>${w ? composer(p, tkind(t), t) : ""}`;
+    };
+    return `<div class="pc5-sec"><div class="pc5-h">Tasks</div>${ts.map(row).join("")}</div>`;
   }
   function profileFold(p, open) {
     const f = profileFacts(p);
@@ -1630,7 +1655,10 @@ const Networking = (() => {
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     const th = (st.threads || {})[p.id], f0 = profileFacts(p);
-    const role = String(f0.role || "").split(/\s+[-–|]\s+|,\s|\s\(|\s;/)[0], firm = f0.firm && !role.includes(f0.firm) ? f0.firm : "";
+    const role = String(f0.role || "").split(/\s+[-–|]\s+|,\s|\s\(|\s;/)[0].slice(0, 45);
+    // "Equity Analyst, Tailor AM (sept. 2025…), toujours étudiant…" → Equity Analyst · Tailor AM (a firm is a short name, never a sentence)
+    const tFirm = !f0.pr ? (String(p.title || "").split(/,\s|\s+[@|]\s+|\s+chez\s+|\s+at\s+/)[1] || "").split(/\s\(|\s;|\s[-–]\s/)[0].trim() : "";
+    const firm = [tFirm, f0.firm].find(x => x && x.length <= 32 && !/\b(toujours|étudiant|student|ex-|former)\b/i.test(x) && !role.includes(x)) || "";
     $("person").innerHTML = `<div class="pc5">
       <div class="pc5-top"><details class="pmenu"><summary class="pc5-dots" title="More">···</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="logged">Log a call / meeting</button><button data-pact="paste-transcript">Paste a call transcript</button>
@@ -1639,7 +1667,7 @@ const Networking = (() => {
           ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details><button class="pclose" data-close title="Close">×</button></div>
       <div class="pc5-head">${avatar(p)}<div><div class="pc5-name">${esc(p.name)}</div>${role || firm ? `<div class="pc5-role">${esc(role)}${role && firm ? " · " : ""}${esc(firm)}</div>` : ""}</div></div>
       ${contactStrip(p)}
-      <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
+      <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") && !/^task_/.test(st.cardWrite.split(":")[1]) ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}
       ${personTasks(p)}
       <div class="pc5-sec">${profileFold(p, panel === "prof" || panel === "profall")}</div>
@@ -2037,7 +2065,9 @@ const Networking = (() => {
     });
     $("net-body").addEventListener("click", onClick);
     // the contact card is outside the page: its task buttons use the same handler
-    $("person").addEventListener("click", e => { if (e.target.closest("[data-promise], [data-promisex]")) onClick(e); });
+    $("person").addEventListener("click", e => { if (e.target.closest("[data-promise], [data-promisex]")) onClick(e);
+      const fsb = e.target.closest("[data-firmsent]"); if (!fsb) return;
+      const [tid, f] = fsb.dataset.firmsent.split("|"); setOv("apply_firms", tid, { ...((st.ov.apply_firms || {})[tid] || {}), [f]: nowIso() }, "applied to " + f); openPerson($("person").dataset.pid); });
     $("net-body").addEventListener("change", onChange);
     $("net-body").addEventListener("input", e => { const q = e.target.closest("[data-tq]"); if (!q) return;
       st.tq = q.value; const pos = q.selectionStart; render(); const n = document.querySelector("[data-tq]"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
