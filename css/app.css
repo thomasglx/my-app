@@ -1361,3 +1361,10 @@ button.pchip { cursor: pointer; }
 #person.person { width: 680px; padding: 30px 34px 40px; }
 #person .pcontact { flex-wrap: nowrap; }
 @media (max-width: 700px) { #person .pcontact { flex-wrap: wrap; } }
+#person .xp { padding-left: 16px; position: relative; }
+#person .xp::before { content: ""; position: absolute; left: 2px; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: #9a9a9a; transform: translateY(-50%); }
+#person .xp.now::before { background: #1a1a1a; }
+#person .xp.now b::after { display: none; }
+#person .xp-y { display: grid; grid-template-columns: 40px 58px; gap: 0 4px; text-align: left; padding-left: 16px; }
+#person .xp-y span:last-child { white-space: nowrap; }
+#person .pc5-h.sub { margin-top: 16px; }

@@ -1480,11 +1480,11 @@ const Networking = (() => {
       return /^(France|United Kingdom|Switzerland|Belgium|Luxembourg|Germany|Spain|Italy|United States|Remote|On-site|Hybrid)$/i.test(c) ? "" : c; };
     void place;
     const bub = (e, school) => { const firm = school ? e[0] : org(e) || e[0], role = school ? (org(e) || "") : org(e) ? e[0] : "";
-      return `<div class="xp ${/present|aujourd/i.test(dates(e)) ? "now" : ""}" title="${esc([e[0], org(e), place(e)].filter(Boolean).join(" · "))}"><b>${esc(firm.replace(/\s+(Bank|Group|SA|S\.A\.|plc|Inc\.?|Ltd)$/i, ""))}</b><span class="xp-r">${esc(role)}</span><span class="xp-y">${esc(yrs(e))}</span></div>`; };
+      return `<div class="xp ${/present|aujourd/i.test(dates(e)) ? "now" : ""}" title="${esc([e[0], org(e), place(e)].filter(Boolean).join(" · "))}"><b>${esc(firm.replace(/\s+(Bank|Group|SA|S\.A\.|plc|Inc\.?|Ltd)$/i, ""))}</b><span class="xp-r">${esc(role)}</span><span class="xp-y">${(y => `<span>${esc(y[0] || "")}</span><span>${y[1] ? "– " + esc(y[1]) : ""}</span>`)(yrs(e).split(/\s+–\s+/))}</span></div>`; };
     const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
     const links = linksOf(p, f.hooks);
     void open;
-    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}<div class="pc5-h">Career</div><div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>
+    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs">${jobs.map(e => bub(e)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs">${schools.map(e => bub(e, true)).join("")}</div>` : ""}
         <button class="linkbtn" data-cpanel="profall">${st.cardPanel && st.cardPanel.k === "profall" ? "Hide details" : "Full details"}</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
