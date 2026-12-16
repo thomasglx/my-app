@@ -1531,7 +1531,7 @@ const Networking = (() => {
     const real = e => !junk(e) && !/^\s*[-–•·*]/.test(e[0]) && String(e[0]).length <= 90 && !!yrs(e);
     // a job with its description lines: entries that aren't a job ("- Contribution to…") belong to the job above them
     const groups = arr => { const g = []; (arr || []).forEach(e => { if (real(e)) g.push({ e, more: [] }); else if (g.length && !junk(e)) g[g.length - 1].more.push(...e); }); return g; };
-    const det = st.cardPanel && st.cardPanel.k === "profall";
+    const det = !!(st.cardPanel && st.cardPanel.k === "profall" && st.cardPanel.pid === p.id);
     const clean = l => String(l).replace(/^\s*[-–•·*]\s*/, "").replace(/\s*…\s*(more|voir plus)$/i, "…").trim();
     const detail = (g, school) => { if (!det) return "";
       const e = g.e, pl = place(e), lines = [...e.slice(1).filter((l, i) => i > (school ? 0 : 0) && !isD(l) && l !== e[1] && l !== (e.find((x, k) => k > 1 && !isD(x) && /,|France|London|Paris|Genève|Geneva|Luxembourg|Remote|On-site|Hybrid/i.test(x) && x.length < 60) || "") && !/^(full-time|part-time|internship|apprenticeship|cdi|cdd|stage|alternance)$/i.test(l)), ...g.more]
@@ -1650,6 +1650,7 @@ const Networking = (() => {
   }
   function openPerson(id) {
     const p = person(id); if (!p) return;
+    if (st.cardPanel && st.cardPanel.pid !== id) st.cardPanel = null;     // another person: the concise profile again
     const T = todayIso();
     const field = (k, label, ph = "") => `<label class="pf-edit"><span>${label}</span><input data-field="${k}" value="${esc(p[k] || "")}" placeholder="${esc(ph)}"></label>`;
     const LBL = { request_sent: "Request sent", accepted: "Accepted", message_sent: "Message sent", message_received: "Message received", call_booked: "Call booked", call_done: "Call done",
@@ -2100,7 +2101,7 @@ const Networking = (() => {
     $("net-body").addEventListener("click", e => { const b = e.target.closest("[data-cap]"); if (b) { e.stopPropagation(); onCapture(b); } }, true);
     $("net-body").addEventListener("input", e => { const ta = e.target.closest(".comp-text"); if (ta) { const box = ta.closest(".composer"), k = box.dataset.pid + ":" + box.dataset.kind; st.drafts[k] = { ...(st.drafts[k] || {}), text: ta.value }; } });
     $("person-wrap").addEventListener("click", e => {
-      if (e.target.id === "person-wrap" || e.target.closest("[data-close]")) { $("person-wrap").hidden = true; st.cardWrite = null; return; }
+      if (e.target.id === "person-wrap" || e.target.closest("[data-close]")) { $("person-wrap").hidden = true; st.cardWrite = null; st.cardPanel = null; return; }
       const cb = e.target.closest(".composer button");
       if (cb) {
         const pid = $("person").dataset.pid;
@@ -2118,8 +2119,8 @@ const Networking = (() => {
     $("person-wrap").addEventListener("input", e => { const ta = e.target.closest(".comp-text"); if (ta) { const box = ta.closest(".composer"), k = box.dataset.pid + ":" + box.dataset.kind; st.drafts[k] = { ...(st.drafts[k] || {}), text: ta.value }; } });
     $("person-wrap").addEventListener("submit", e => { e.preventDefault(); personForm(e.target); });
     $("person-wrap").addEventListener("change", e => { const f = e.target.closest("[data-field]"); if (f) patchPerson($("person").dataset.pid, { [f.dataset.field]: f.value.trim() }, "edit person"); });
-    document.addEventListener("keydown", e => { if (e.key === "Escape") { $("person-wrap").hidden = true; st.cardWrite = null; } });
-    window.addEventListener("hashchange", () => { $("person-wrap").hidden = true; st.cardWrite = null; });   // a new page closes the card
+    document.addEventListener("keydown", e => { if (e.key === "Escape") { $("person-wrap").hidden = true; st.cardWrite = null; st.cardPanel = null; } });
+    window.addEventListener("hashchange", () => { $("person-wrap").hidden = true; st.cardWrite = null; st.cardPanel = null; });   // a new page closes the card
     // Keyboard: ↑/↓ (or k/j) move between people, Enter = Write, N = No need, Esc = close; ⌘Enter in a message = send button
     document.addEventListener("keydown", e => {
       if (!location.hash.startsWith("#networking")) return;
