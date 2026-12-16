@@ -1221,8 +1221,7 @@ const Networking = (() => {
     const extra = ["VOLUNTEERING", "ORGANIZATIONS", "PROJECTS", "AWARDS", "CAUSES", "PUBLICATIONS", "COURSES"].filter(k => (S[k] || []).length);
     const SRC = { bookmark: "captured from LinkedIn", pdl: "People Data Labs (can be a few months old)", web: "web lookup by Claude (check before relying on it)" };
     const src = `<span class="psrc ${esc(pr.source || "")}">${esc(SRC[pr.source] || "pasted")} · ${fmt(pr.at)}</span>${(pr.links || []).length ? ` ${pr.links.map((u, i) => `<a class="psrc-l" href="${esc(u)}" target="_blank" rel="noopener">source ${i + 1}</a>`).join(" ")}` : ""}`;
-    return `<div class="psec">Profile ${src}</div>
-      ${pr.source && pr.source !== "bookmark" ? `<div class="hint">Want it exact? Open their LinkedIn and click → MyApp: it replaces this.</div>` : ""}
+    return `${pr.source && pr.source !== "bookmark" ? `<div class="hint">${esc(SRC[pr.source] || "")}. Open their LinkedIn in Safari to replace it with the exact profile.</div>` : ""}
       ${pp.headline ? `<div class="pheadline">${esc(pp.headline)}</div>` : ""}
       ${chips.length ? `<div class="pchips">${chips.map(c => `<span class="pchip">${c}</span>`).join("")}</div>` : ""}
       ${hooks.length ? `<div class="phooks"><div class="phooks-t">In common with you</div>${hooks.map(h => `<span class="phook">${esc(h.label)}<small>${esc(h.where.join(", "))}</small></span>`).join("")}</div>`
@@ -1236,7 +1235,7 @@ const Networking = (() => {
   }
   /* ---- contact card helpers */
   function contactStrip(p) {
-    const ph = intl(p.phone), best = p.st.bestChannel, star = c => best === c ? '<span class="pbest-in" title="The channel this person answers on most">preferred</span>' : "";
+    const ph = intl(p.phone), best = p.st.bestChannel, star = c => best === c ? " " : "";
     // WhatsApp only for mobile numbers (a French 01–05/09 number is a landline)
     const mobile = ph && !/^\+33[1-59]/.test(ph);
     const fromMsg = v => { const a = suggs().find(x => x.pid === p.id && x.value === v); return a ? ` <button class="pmini" data-sugg-no="${esc(a.id)}" title="Taken from their message of ${esc(fmtT(a.at))}. Wrong? Remove it">✕</button>` : ""; };
@@ -1244,8 +1243,9 @@ const Networking = (() => {
       p.phone ? `<a class="pc ${star("sms") || star("imessage") ? "best" : ""}" href="tel:${esc(ph)}"><i class="ic ic-phone"></i> <b>${esc(p.phone)}</b>${star("sms") || star("imessage")}</a>${fromMsg(p.phone)}` : `<span class="pc muted"><i class="ic ic-phone"></i> no number</span>`,
       mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}"><i class="ic ic-chat"></i> WhatsApp${star("whatsapp")}</a>` : "",
       p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}"><i class="ic ic-mail"></i> ${esc(p.email)}${star("email")}</a>${fromMsg(p.email)}` : "",
-      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">in LinkedIn ↗${star("linkedin")}</a>`];
-    return `<div class="pcontact">${items.filter(Boolean).join("")}</div>`;
+      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>`];
+    const t = tasks().filter(x => x.pid === p.id).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
+    return `<div class="pcontact">${items.filter(Boolean).join("").replace(/\$\{star\([^)]*\)\}/g, "")}<span class="pnext-t">Next task${t ? `: <span title="${esc(t.text)}">${esc(shortTask(t.text).slice(0, 40))}</span>` : ""}</span>${mainAction(p)}</div>`;
   }
   // one main button, depending on where you are with this person
   function mainAction(p) {
@@ -1253,15 +1253,15 @@ const Networking = (() => {
     const go = (kind, label) => `<button class="btn mini primary" data-gowrite="${esc(p.id)}:${kind}">${label}</button>`;
     const stg = p.st.stage;
     if (stg === "reply") return go("reply", "Reply");
-    if (stg === "thanks") return go("thanks", "Write thank-you");
-    if (stg === "followup") return go("followup", "Write follow-up");
-    if (["first", "dormant"].includes(stg)) return go("first", "Write first message");
-    if (stg === "keep_warm") return go("keep_warm", "Write a message");
-    if (stg === "call_log") return `<button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Call done ✓</button>`;
+    if (stg === "thanks") return go("thanks", "Thank");
+    if (stg === "followup") return go("followup", "Follow up");
+    if (["first", "dormant"].includes(stg)) return go("first", "Write");
+    if (stg === "keep_warm") return go("keep_warm", "Write");
+    if (stg === "call_log") return `<button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Call done</button>`;
     if (stg === "call") { const at = p.st.s.callBooked.call_at || ""; return NetEngine.day(at) === todayIso() ? recBtn(p) : `<span class="muted small">Call ${esc(fmtT(at))}</span>`; }
     if (stg === "withdrawn" && p.st.due > todayIso()) return `<span class="muted small">Invite again from ${esc(fmt(p.st.due))}</span>`;
-    if (["to_contact", "withdrawn"].includes(stg)) return `<a class="btn mini primary" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Open profile to connect ↗</a>`;
-    return `<button class="btn mini" data-pact="book">Book a call</button>`;
+    if (["to_contact", "withdrawn"].includes(stg)) return `<a class="btn mini primary" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Connect ↗</a>`;
+    return `<button class="btn mini" data-pact="book">Book call</button>`;
   }
   // every message with this person, all apps together, like a chat (newest at the bottom)
   function convSection(p) {
@@ -1308,7 +1308,7 @@ const Networking = (() => {
     // on the card: only what Claude knows now; the history of your notes lives in Claude's changes
     const pend = notesOf(p).filter(n => n.status === "pending").length;
     const list = pend ? `<div class="note-wait">Claude is reading your note…</div>` : "";
-    return `<div class="pnotes"><div class="ai-head"><span class="ai-badge">Claude · AI</span></div><form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Tell Claude anything about ${esc(p.name.split(" ")[0])}…" title="e.g. new number +41…, speaks English, wait until 13/07, how you know them" required></textarea><button class="btn mini primary">Send to Claude</button></form>
+    return `<div class="pnotes">${known}<form class="note-form" data-notefor="${esc(p.id)}"><textarea name="text" rows="1" placeholder="Note for Claude: new number, language, wait until…" required></textarea><button class="btn mini">Send</button></form>
       ${list}</div>`;
   }
   function noteContext(p, kind, text) {
@@ -1428,7 +1428,8 @@ const Networking = (() => {
     const dates = e => (e.find((l, i) => i > 0 && isD(l)) || "");
     const cur = jobs.find(e => /present|aujourd/i.test(dates(e))) || jobs[0];
     const firmOf = e => (e && e[1] && !isD(e[1]) ? e[1].split(" · ")[0] : "");
-    return { pr, pp, cur, firm: firmOf(cur) || p.firm || "", role: cur ? cur[0] : (p.title || ""), since: cur ? dates(cur).split("·")[0].trim().replace(/\s*[-–]\s*(Present|aujourd.*)$/i, "").trim() : "",
+    const now = cur && /present|aujourd/i.test(dates(cur));
+    return { pr, pp, cur, now, firm: firmOf(cur) || p.firm || "", role: cur ? (now || !jobs.length ? cur[0] : "Former " + cur[0]) : (p.title || ""), since: cur ? dates(cur).split("·")[0].trim().replace(/\s*[-–]\s*(Present|aujourd.*)$/i, "").trim() : "",
              hooks: pp ? NetEngine.hooksFor(pp, (st.ov.settings || {}).hooks) : [] };
   }
   // what links you to them: your own hooks + who referred them + colleagues you already spoke to
@@ -1463,6 +1464,12 @@ const Networking = (() => {
       ${p.how_known ? row("How you know", esc(p.how_known)) : ""}${(p.context || []).slice(-2).map(c => row("Note", esc(c))).join("")}
       <button class="cbtn mini" data-cpanel="prof">${full ? "Hide full profile" : f.pr ? "Full profile ▸" : "No profile yet · paste it ▸"}</button>
       ${full ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
+  }
+  // Profile: one line of what you have in common; the whole profile (every job, school…) opens on demand
+  function profileFold(p, open) {
+    const f = profileFacts(p), links = linksOf(p, f.hooks);
+    return `<div class="pfold">${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
+      <button class="cbtn mini" data-cpanel="prof">${open ? "Hide profile" : f.pr ? "Profile ▸" : "No profile yet: add it ▸"}</button>${open ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
   function fullProfile(p, f) {
@@ -1575,17 +1582,16 @@ const Networking = (() => {
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
-      <div class="phead"><div><div class="ptitle">${esc(p.name)}</div></div>
-        <div class="pmain">${mainAction(p)}<details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
+      <div class="phead"><div><div class="ptitle">${esc(p.name)}</div>${(f0 => f0.role || f0.firm ? `<div class="prole">${esc(f0.role || "")}${f0.firm && !String(f0.role).includes(f0.firm) ? `${f0.role ? " · " : ""}${esc(f0.firm)}` : ""}</div>` : "")(profileFacts(p))}</div>
+        <div class="pmain"><details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="paste-transcript">Paste a call transcript</button><button data-pact="note">Add a note or recap</button>
           <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
           ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
       ${contactStrip(p)}
-      ${keyFacts(p, panel === "prof")}
-      ${nextTaskLine(p)}
+      ${profileFold(p, panel === "prof")}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${notesBlock(p)}
-      <div class="psec" style="display:flex;align-items:center;gap:8px">Latest ${(() => { const th = (st.threads || {})[p.id]; return th && th.thread ? `<a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">conversation on LinkedIn ↗</a>` : ""; })()}<span class="grow"></span>${pbtn("edit", "✎ Edit details")}</div>
+      <div class="psec" style="display:flex;align-items:center;gap:8px">History ${(() => { const th = (st.threads || {})[p.id]; return th && th.thread ? `<a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">conversation on LinkedIn ↗</a>` : ""; })()}<span class="grow"></span>${pbtn("edit", "Edit")}</div>
       ${panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}
       ${activity(p, st.feedAll === p.id)}`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
