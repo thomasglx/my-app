@@ -76,7 +76,18 @@ const Networking = (() => {
     persistAuto();
     model();
   }
-  function model() { st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads, st.others, st.advice); return st.m; }
+  // the name on their LinkedIn profile wins over the Excel one ("Duong Do" → "Camille Do"); the old name stays searchable
+  const nameKey = x => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]/g, "");
+  function model() {
+    st.m = NetEngine.build(st.base, st.ov, st.offers, todayIso(), st.inbox, st.threads, st.others, st.advice);
+    if (st.profiles) st.m.P.forEach(p => { const t = (st.profiles[p.id] || {}).text; if (!t) return;
+      const n = String(t).split("\n").map(x => x.trim()).find(Boolean) || "";
+      const toks = x => String(x).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z]+/).filter(Boolean);
+      const core = String(p.name).split(/,|\s[-–(]|\(/)[0].trim(), oldT = new Set(toks(p.name));
+      // only when LinkedIn brings a real new word and nothing gets shorter: "Duong Do" → "Camille Do", "Ouanis Z." → "Ouanis Zouhair"; never "Louis Marie" → "Louis M"
+      if (n && n.length <= 40 && /^[\p{L}' .-]+$/u.test(n) && nameKey(n) !== nameKey(p.name) && n.length >= core.length && toks(n).some(w => w.length > 1 && !oldT.has(w))) { p.aka = p.name; p.name = n; } });
+    return st.m;
+  }
 
   /* Writes are queued so two quick clicks never overwrite each other. */
   let chain = Promise.resolve();
@@ -515,7 +526,7 @@ const Networking = (() => {
     const all = tasks(true), cnt = {
       open: x => !x.done, due: x => !x.done && x.due && x.due <= T, soon: x => !x.done && x.due > T,
       event: x => !x.done && !x.due && x.wait, nodate: x => !x.done && !x.due && !x.wait, done: x => !!x.done };
-    const rows = all.filter(cnt[f]).filter(x => !q || (x.text + " " + x.p.name + " " + (x.p.firm || "")).toLowerCase().includes(q))
+    const rows = all.filter(cnt[f]).filter(x => !q || (x.text + " " + x.p.name + " " + (x.p.aka || "") + " " + (x.p.firm || "")).toLowerCase().includes(q))
       .sort((a, b) => f === "done" ? b.doneAt.localeCompare(a.doneAt) : (a.due || "9999").localeCompare(b.due || "9999"));
     const tr = x => `<tr class="${x.due && x.due <= T && !x.done ? "t-due" : ""}"><td class="t-task">${x.prio === 1 && !x.done ? `<span class="prio-h">●</span>` : ""}${esc(x.text)}${x.done === "removed" ? ` <span class="muted small">(removed)</span>` : ""}</td>
       <td>${pname(x.p)}<div class="muted small">${esc(x.p.firm || "")}</div></td><td class="t-date">${dateCell(x)}</td>
@@ -880,7 +891,7 @@ const Networking = (() => {
     if (st.netTab === "connections") {
       // every LinkedIn connection you don't track: only the LinkedIn conversation is kept for them
       const lastAt = p => (p.st.s.lastRecv || {}).at || (p.st.s.lastSent || {}).at || "";
-      const list = passiveP().filter(p => !q || (p.name + " " + p.title).toLowerCase().includes(q))
+      const list = passiveP().filter(p => !q || (p.name + " " + (p.aka || "") + " " + p.title).toLowerCase().includes(q))
         .sort((a, b) => a.st.prio - b.st.prio || lastAt(b).localeCompare(lastAt(a)) || a.name.localeCompare(b.name));
       return tabs() + `<div class="hint">People you don't track. Only their LinkedIn conversation is kept. Click someone to see it, or to start tracking them.</div>
         <table class="ftable"><thead><tr><th>Name</th><th>Headline</th><th>Last message</th><th>Status</th></tr></thead><tbody>` +
@@ -901,7 +912,7 @@ const Networking = (() => {
     const nextAt = p => p.wait_until && p.wait_until > T0 ? p.wait_until : p.st.stage === "call" ? NetEngine.day(p.st.s.callBooked.call_at) || "" : p.st.due || "";
     const COLS = [["name", "Name", p => p.name], ["firm", "Firm", p => p.firm || ""], ["todo", "To do", p => String(p.st.prio).padStart(3, "0")], ["next", "When", p => nextAt(p) || "9999"], ["last", "Last contact", p => p.st.lastContactAt || ""], ["ch", "Channel", p => p.st.bestChannel || ""]];
     const sortBy = COLS.find(c => c[0] === st.sortBy), dir = st.sortDir === "desc" ? -1 : 1;
-    const list = TP.filter(p => (!grp || grp[2].includes(p.st.stage)) && (!q || (p.name + " " + p.firm + " " + p.title).toLowerCase().includes(q)))
+    const list = TP.filter(p => (!grp || grp[2].includes(p.st.stage)) && (!q || (p.name + " " + (p.aka || "") + " " + p.firm + " " + p.title).toLowerCase().includes(q)))
       .sort(sortBy ? (a, b) => { const x = String(sortBy[2](a)), y = String(sortBy[2](b)); return (!x) - (!y) || dir * x.localeCompare(y); } : (a, b) => a.st.prio - b.st.prio || (b.st.lastContactAt || "").localeCompare(a.st.lastContactAt || ""));
     return tabs() +
       `<div class="seg wrap"><button class="seg-b ${!grp ? "on" : ""}" data-stage="">All <span>${TP.length}</span></button>${GROUPS.map(g => `<button class="seg-b ${grp && grp[0] === g[0] ? "on" : ""}" data-stage="${g[0]}">${g[1]} <span>${TP.filter(p => g[2].includes(p.st.stage)).length}</span></button>`).join("")}</div>
