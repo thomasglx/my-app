@@ -1630,7 +1630,7 @@ const Networking = (() => {
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     const th = (st.threads || {})[p.id], f0 = profileFacts(p);
-    const role = String(f0.role || "").split(/\s+[-–|]\s+|,\s|\s\(|\s;/)[0], firm = f0.firm && !String(f0.role).includes(f0.firm) ? f0.firm : "";
+    const role = String(f0.role || "").split(/\s+[-–|]\s+|,\s|\s\(|\s;/)[0], firm = f0.firm && !role.includes(f0.firm) ? f0.firm : "";
     $("person").innerHTML = `<div class="pc5">
       <div class="pc5-top"><details class="pmenu"><summary class="pc5-dots" title="More">···</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="logged">Log a call / meeting</button><button data-pact="paste-transcript">Paste a call transcript</button>
