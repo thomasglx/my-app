@@ -1270,3 +1270,23 @@ button.pchip { cursor: pointer; }
 #person, #person .phead { background: #fff !important; }
 #person .pav { background: #efefef; color: #555; }
 #person .pnotes textarea { background: #fff; }
+/* Contact card as the mockup (16/12): thin experience bubbles, a conversation with recap / call sheet buttons */
+#person .pf-h { border: 0; background: none; font: inherit; font-size: 14px; color: #6b6b6b; padding: 4px 0; cursor: pointer; font-weight: 500; }
+#person .pfold { border-top: 1px solid #ededed; border-bottom: 1px solid #ededed; padding: 10px 0; margin: 14px 0 4px; }
+#person .xbs { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+#person .xb { display: flex; gap: 14px; align-items: baseline; border: 1px solid #e6e6e6; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; }
+#person .xb.now { border-color: #1a1a1a; }
+#person .xb-y { width: 96px; flex: none; color: #8a8a8a; font-size: 12.5px; }
+#person .xb-t { min-width: 0; }
+#person .pnext-t { margin-left: auto; font-size: 12px; color: #8a8a8a; }
+#person .pnext-b .btn { background: #e8f0fb !important; color: #1f5fa8 !important; border: 0 !important; padding: 6px 18px; font-size: 13px; border-radius: 10px; }
+#person .call-docs { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; margin-top: 4px; }
+#person .call-docs details { display: contents; }
+#person .call-docs details[open] .tl-t { flex-basis: 100%; order: 9; border-top: 1px solid #ededed; padding-top: 8px; margin-top: 4px; }
+#person .doc-b { list-style: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid #dcdcdc; border-radius: 8px; background: #fff; cursor: pointer; color: #1a1a1a; }
+#person .doc-b::-webkit-details-marker { display: none; }
+#person .bub.call { align-self: center; max-width: 92%; background: #fff; border: 1px dashed #bdbdbd; }
+#person .bub.call .bub-meta { color: #6b6b6b; font-weight: 500; }
+#person .bub .bub-t { -webkit-line-clamp: 3; }
+#person .xb { border-radius: 12px; }
+#person .act-sys { background: #f4f4f4 !important; color: #6b6b6b !important; border: 0 !important; }

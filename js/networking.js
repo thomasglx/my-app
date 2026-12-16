@@ -1245,7 +1245,7 @@ const Networking = (() => {
       p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}"><i class="ic ic-mail"></i> ${esc(p.email)}${star("email")}</a>${fromMsg(p.email)}` : "",
       `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>`];
     const t = tasks().filter(x => x.pid === p.id).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
-    return `<div class="pcontact">${items.filter(Boolean).join("").replace(/\$\{star\([^)]*\)\}/g, "")}<span class="pnext-t">Next task${t ? `: <span title="${esc(t.text)}">${esc(shortTask(t.text).slice(0, 40))}</span>` : ""}</span>${mainAction(p)}</div>`;
+    return `<div class="pcontact">${items.filter(Boolean).join("").replace(/\$\{star\([^)]*\)\}/g, "")}<span class="pnext-t">${t ? `<span title="${esc(t.text)}">${esc(shortTask(t.text).slice(0, 40))}</span>` : ""}</span><span class="pnext-b">${mainAction(p)}</span></div>`;
   }
   // one main button, depending on where you are with this person
   function mainAction(p) {
@@ -1396,7 +1396,8 @@ const Networking = (() => {
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-cpanel]"); if (!b || !$("person")) return;
     e.preventDefault(); const pid = $("person").dataset.pid, k = b.dataset.cpanel;
-    st.cardPanel = st.cardPanel && st.cardPanel.pid === pid && st.cardPanel.k === k ? null : { pid, k }; openPerson(pid);
+    const same = st.cardPanel && st.cardPanel.pid === pid && st.cardPanel.k === k;
+    st.cardPanel = same ? (k === "profall" ? { pid, k: "prof" } : null) : (k === "prof" && st.cardPanel && st.cardPanel.pid === pid && st.cardPanel.k === "profall" ? null : { pid, k }); openPerson(pid);
   });
   document.addEventListener("submit", e => {
     const f = e.target.closest(".note-form"); if (!f) return;
@@ -1467,9 +1468,20 @@ const Networking = (() => {
   }
   // Profile: one line of what you have in common; the whole profile (every job, school…) opens on demand
   function profileFold(p, open) {
-    const f = profileFacts(p), links = linksOf(p, f.hooks);
-    return `<div class="pfold">${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
-      <button class="cbtn mini" data-cpanel="prof">${open ? "Hide profile" : f.pr ? "Profile ▸" : "No profile yet: add it ▸"}</button>${open ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
+    const f = profileFacts(p);
+    if (!f.pr) return `<div class="pfold"><button class="pf-h" data-cpanel="prof">${open ? "▾" : "▸"} Profile <span class="muted small">not saved yet: open their LinkedIn in Safari</span></button>${open ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
+    const S = f.pp.sections, isD = NetEngine.isDates, junk = e => !e || !e[0] || /^\+?\d+$/.test(String(e[0]).trim()) || String(e[0]).trim().length < 3;
+    const dates = e => (e.find((l, i) => i > 0 && isD(l)) || "");
+    const yrs = e => { const d = dates(e), y = (d.match(/\b(19|20)\d{2}\b/g) || []), now = /present|aujourd/i.test(d); if (!y.length) return "";
+      const a = y[0], b = now ? "now" : y[y.length - 1]; return a === b ? a : `${a} – ${b}`; };
+    const org = e => (e[1] && !isD(e[1]) ? e[1].split(" · ")[0] : "");
+    const place = e => { const l = e.find((x, i) => i > 1 && !isD(x) && /,|France|London|Paris|Genève|Geneva|Luxembourg|Remote|On-site|Hybrid/i.test(x) && x.length < 60); return l ? l.split(" · ")[0] : ""; };
+    const bub = (e, school) => `<div class="xb ${/present|aujourd/i.test(dates(e)) ? "now" : ""}"><span class="xb-y">${esc(yrs(e))}</span><span class="xb-t">${esc(e[0])}${org(e) ? ` · ${esc(org(e))}` : ""}${!school && place(e) ? `<span class="muted">, ${esc(place(e))}</span>` : ""}</span></div>`;
+    const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
+    const links = linksOf(p, f.hooks);
+    return `<div class="pfold"><button class="pf-h" data-cpanel="prof">${open ? "▾" : "▸"} Profile</button>
+      ${open ? `<div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
+        <button class="linkbtn" data-cpanel="profall">Full details</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}` : ""}</div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
   function fullProfile(p, f) {
@@ -1496,7 +1508,7 @@ const Networking = (() => {
         return items.push({ at: e.at, html: callBub(e, rc, sh) });
       }
       if (e.kind === "recap") return items.push({ at: e.at, html: callBub(null, e, null) });
-      if (e.kind === "call_sheet") { if (!evs.some(c => c.type === "call_done" && c.at >= e.at)) items.push({ at: e.at, html: `<div class="bub call plan"><div class="bub-meta"><i class="ic ic-phone"></i> Call prepared · ${esc(fmtT(e.at))}</div><details><summary>Prep sheet</summary><div class="tl-t">${recapHtml(e.text)}</div></details></div>` }); return; }
+      if (e.kind === "call_sheet") { if (!evs.some(c => c.type === "call_done" && c.at >= e.at)) items.push({ at: e.at, html: `<div class="bub call plan"><div class="bub-meta"><i class="ic ic-phone"></i> Call prepared · ${esc(fmtT(e.at))}</div><div class="call-docs"><details><summary class="doc-b"><i class="ic ic-file"></i> Call sheet</summary><div class="tl-t">${recapHtml(e.text)}</div></details></div></div>` }); return; }
       if (e.type === "call_booked") { const later = evs.some(c => (c.type === "call_booked" || c.type === "call_done") && c.at > e.at); if (!later && e.call_at) items.push({ at: e.at, html: `<div class="act-sys"><i class="ic ic-cal"></i> Call booked for ${esc(fmtT(e.call_at))}</div>` }); return; }
       if (e.type === "note") return items.push({ at: e.at, html: `<div class="act-sys note"><i class="ic ic-note"></i> ${esc(String(e.text || "").slice(0, 300))}${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>` });
       if (SYS[e.type] || e.type === "skipped") items.push({ at: e.at, html: `<div class="act-sys">${SYS[e.type] || "No need"} · ${esc(fmt(e.at))}${e.reason ? " · " + esc(e.reason) : ""}${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>` });
@@ -1511,10 +1523,10 @@ const Networking = (() => {
     const when = c ? fmtT(c.at) : rc ? recapWhen(sub, rc).replace(/^Call /, "") : "";
     const keys = rc ? recapKeys(rc.text).slice(0, 4) : [];
     const open = rc && st.openRecap === rc.id;
+    void keys;
     return `<div class="bub call act-call${open ? " open" : ""}"><div class="bub-meta"><i class="ic ic-phone"></i> Call · ${esc(when)}${rc && recapMin(sub) ? " · " + esc(recapMin(sub)) : c && c.duration ? " · " + Math.round(c.duration / 60) + " min" : ""}</div>
-      ${keys.length ? `<ul class="rc-keys">${keys.map(k => `<li>${esc(short(k))}</li>`).join("")}</ul>` : rc ? "" : `<div class="bub-t muted">No recap yet. <button class="cbtn mini" data-pact="paste-transcript">Paste a transcript or your notes</button></div>`}
-      <div class="call-docs">${sh ? `<details><summary>Prep notes</summary><div class="tl-t">${recapHtml(sh.text)}</div></details>` : ""}
-      ${rc ? (rc.file ? `<button class="cbtn mini" data-pdfprev="${esc(rc.file)}"><i class="ic ic-file"></i> Recap</button>` : "") + `<details ${open ? "open" : ""}><summary>Recap notes</summary><div class="tl-t">${recapHtml(rc.text)}</div></details>` : ""}</div></div>`;
+      <div class="call-docs">${rc ? (rc.file ? `<button class="doc-b" data-pdfprev="${esc(rc.file)}"><i class="ic ic-file"></i> Recap</button>` : `<details ${open ? "open" : ""}><summary class="doc-b"><i class="ic ic-file"></i> Recap</summary><div class="tl-t">${recapHtml(rc.text)}</div></details>`) : `<button class="doc-b muted" data-pact="paste-transcript">Add the recap</button>`}
+      ${sh ? `<details><summary class="doc-b"><i class="ic ic-file"></i> Call sheet</summary><div class="tl-t">${recapHtml(sh.text)}</div></details>` : ""}</div></div>`;
   }
   document.addEventListener("click", e => {
     const bt = e.target.closest("#person .bub-t"); if (bt && !e.target.closest("a, button")) bt.classList.toggle("open");
@@ -1601,7 +1613,7 @@ const Networking = (() => {
           <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
           ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
       ${contactStrip(p)}
-      ${profileFold(p, panel === "prof")}
+      ${profileFold(p, panel === "prof" || panel === "profall")}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
       ${notesBlock(p)}
       <div class="psec" style="display:flex;align-items:center;gap:8px">History ${(() => { const th = (st.threads || {})[p.id]; return th && th.thread ? `<a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">conversation on LinkedIn ↗</a>` : ""; })()}<span class="grow"></span>${pbtn("edit", "Edit")}</div>
