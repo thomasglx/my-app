@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 90
+VERSION = 91
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -44,7 +44,7 @@ def secret(service):
     v = os.environ.get("MYAPP_SECRET_" + service.upper().replace("-", "_"))
     if v: return v
     try:
-        v = subprocess.run(["security", "find-generic-password", "-s", service, "-w"], capture_output=True, text=True, check=True).stdout.strip()
+        v = subprocess.run(["security", "find-generic-password", "-s", service, "-w"], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
     except Exception:
         return ""
     # the Keychain prints values containing invisible characters (e.g. from a paste) as hex: decode, then clean
@@ -1295,7 +1295,7 @@ def cached(system):
 def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choice=None, model=None):
     """One answer from Claude. With web search, Claude may pause mid-way (pause_turn): send its partial answer back so it finishes."""
     messages = list(messages); usage = {"input_tokens": 0, "output_tokens": 0}
-    for _ in range(4):
+    for _ in range(5):
         payload = {"model": model or CL_MODEL, "max_tokens": max_tokens, "system": cached(system), "messages": messages}
         if tools: payload["tools"] = tools
         if tool_choice: payload["tool_choice"] = tool_choice
@@ -1309,6 +1309,8 @@ def anthropic_msg(key, system, messages, max_tokens=4000, tools=None, tool_choic
         forms = [b.get("input") for b in d.get("content", []) if b.get("type") == "tool_use" and isinstance(b.get("input"), dict)]
         if forms: return json.dumps(forms[0], ensure_ascii=False), usage, d.get("stop_reason") or "?"
         text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        if not text.strip() and d.get("stop_reason") == "max_tokens" and payload["max_tokens"] < 16000:
+            log("answer cut by thinking, asking again with more room"); max_tokens = 16000; continue
         if not text.strip():
             log("empty answer:", d.get("stop_reason"), [b.get("type") for b in d.get("content", [])][:12])
         return text, usage, d.get("stop_reason") or "?"
@@ -3098,13 +3100,19 @@ Réponds uniquement par un objet JSON : {"text": "le message prêt à envoyer", 
 
 
 def anthropic_call(key, system, user, max_tokens=1200, model=None):
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
-                                 data=json.dumps({"model": model or DRAFT_MODEL, "max_tokens": max_tokens, "system": cached(system),
-                                                  "messages": [{"role": "user", "content": user}]}).encode())
-    req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
-    with urllib.request.urlopen(req, timeout=90) as r:
-        d = json.loads(r.read())
-    return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+    # the model may think before writing: if its thinking uses the whole budget, no text comes back ("empty answer:
+    # max_tokens ['thinking']"). Then it is asked again with much more room (only the tokens used are paid).
+    for mt in (max(max_tokens, 4000), 16000):
+        req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
+                                     data=json.dumps({"model": model or DRAFT_MODEL, "max_tokens": mt, "system": cached(system),
+                                                      "messages": [{"role": "user", "content": user}]}).encode())
+        req.add_header("x-api-key", key); req.add_header("anthropic-version", "2023-06-01"); req.add_header("content-type", "application/json")
+        with urllib.request.urlopen(req, timeout=180) as r:
+            d = json.loads(r.read())
+        text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        if text.strip() or d.get("stop_reason") != "max_tokens": return text
+        log("answer cut by thinking, asking again with more room")
+    return text
 
 
 def process_draft_requests(state):
@@ -4390,6 +4398,13 @@ if __name__ == "__main__":
     if "--open" in sys.argv:                 # a myapp:// link (MyApp Opener): open the file and stop
         handle_open(sys.argv[sys.argv.index("--open") + 1]); sys.exit(0)
     self_update()
+    # watchdog: a run that hangs (an app that never answers an AppleScript, a stuck download…) blocked every later run,
+    # since launchd starts no new one while this one lives (16/12, 16:00 → 21:40). After 20 min it stops itself and
+    # launchd starts a fresh one a minute later.
+    import signal
+    def _stuck(*_):
+        log("run stuck for 20 min: stopped, a new one starts in a minute"); os._exit(3)
+    signal.signal(signal.SIGALRM, _stuck); signal.alarm(20 * 60)
     try:
         main()
     except Exception as e:
