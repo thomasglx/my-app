@@ -718,8 +718,12 @@ const Networking = (() => {
   P.today = () => {
     const D = deckState(), { ready, prep, firms } = D;
     const warn = st.m.device && Date.now() - new Date(st.m.device.last_run) > 3 * 3600e3 ? `<div class="deck-warn">Your Mac hasn't synced since ${esc(fmtT(st.m.device.last_run))}: new replies may be missing</div>` : "";
-    const prepBar = prep.length ? `<div class="dk-prepbar"><span>${prep.length} message${prep.length > 1 ? "s" : ""} wait${prep.length > 1 ? "" : "s"} for a LinkedIn page</span>
-      <button class="dk-pill" data-openall="${esc(JSON.stringify(prep.slice(0, 5).map(x => x.r.need.some(n => /profile/.test(n.what)) ? profileUrl(x.p) : liUrl(x.p, "reply"))))}">Open ${prep.length > 5 ? "the first 5" : prep.length > 1 ? "them" : "it"}</button></div>` : "";
+    // pages you just opened: your Mac files them within a minute or two; meanwhile they leave the bar (no asking twice)
+    let op = {}; try { op = JSON.parse(localStorage.getItem("myapp.prepOpened") || "{}"); } catch {}
+    const fresh = id => op[id] && Date.now() - op[id] < 15 * 6e4, saving = prep.filter(x => fresh(x.p.id)), todo = prep.filter(x => !fresh(x.p.id));
+    const prepBar = todo.length ? `<div class="dk-prepbar"><span>${todo.length} message${todo.length > 1 ? "s" : ""} wait${todo.length > 1 ? "" : "s"} for a LinkedIn page</span>
+      <button class="dk-pill" data-prepids="${esc(todo.slice(0, 5).map(x => x.p.id).join(","))}" data-openall="${esc(JSON.stringify(todo.slice(0, 5).map(x => x.r.need.some(n => /profile/.test(n.what)) ? profileUrl(x.p) : liUrl(x.p, "reply"))))}">Open ${todo.length > 5 ? "the first 5" : todo.length > 1 ? "them" : "it"}</button></div>`
+      : saving.length ? `<div class="dk-prepbar"><span class="muted">Saving ${saving.length} profile${saving.length > 1 ? "s" : ""}… (about a minute)</span></div>` : "";
     const cnt = k => ready.filter(x => x.b === k).length + (k === "requests" && firms.length ? 1 : 0);
     if (st.deckBlock && !cnt(st.deckBlock === "all" ? "" : st.deckBlock) && !(st.deckBlock === "all" && (ready.length || firms.length))) st.deckBlock = null;
     if (st.deckBlock) return deckView(D);
@@ -2020,6 +2024,8 @@ const Networking = (() => {
     if (dl && dl.dataset.deck === "prep-later") { st.prepLater = true; return render(); }
     const oa = t.closest("[data-openall]");
     if (oa && oa.dataset.reqopen) st.reqOpened = todayIso();
+    if (oa && oa.dataset.prepids) { let op = {}; try { op = JSON.parse(localStorage.getItem("myapp.prepOpened") || "{}"); } catch {}
+      oa.dataset.prepids.split(",").forEach(id => op[id] = Date.now()); try { localStorage.setItem("myapp.prepOpened", JSON.stringify(op)); } catch {} }
     if (oa) { JSON.parse(oa.dataset.openall).forEach((u, i) => setTimeout(() => openOut(u), i * 2000)); st.prepLater = true; render(); return toast(oa.dataset.reqopen ? "1 senior + 1 analyst per firm: open their profile, then Connect. MyApp ticks each firm by itself." : "Scroll each page once: Claude writes the messages in a few minutes", true); }
     const ic = t.closest("[data-introfor]");
     if (ic && t.closest("[data-deckgo], [data-introskip]")) setOv("intro_asked", ic.dataset.introfor, nowIso(), "introduction asked");
