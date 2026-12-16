@@ -1528,3 +1528,4 @@ details.dk-send { margin: 0; } details.dk-send > summary { list-style: none; } d
 .dk-firm-row b { font-weight: 600; flex: 1; } .dk-firm-row i { font-style: normal; color: #9a9a9a; } .dk-firm-row:hover b { text-decoration: underline; }
 .dk-av.sq { width: 34px; height: 34px; border-radius: 9px; font-size: 13px; }
 .dk-team { font-weight: 400; color: #8a8a8a; margin-left: 4px; }
+.dk-fn { color: #8a8a8a; font-size: 14px; font-variant-numeric: tabular-nums; } .dk-firm-row.ok b { color: #9a9a9a; font-weight: 400; } .dk-firm-row.ok .dk-fn { color: #1a1a1a; font-weight: 600; }

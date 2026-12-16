@@ -701,7 +701,18 @@ const Networking = (() => {
     const prep = all.filter(x => !x.r.ok && x.r.need && x.r.need.some(n => /profile|message/.test(n.what)));
     const recap = all.filter(x => !x.r.ok && x.r.need && x.r.need.some(n => /recap/.test(n.what))), writing = all.filter(x => !x.r.ok && x.r.writing);
     const T = todayIso(), fdone = st.ov.firm_done || {}, reqLater = (st.ov.deck_later || {})["requests"];
-    const firms = reqLater && reqLater > T ? [] : (st.m.today.firms || []).filter(f => fdone[f.firm_id || f.firm] !== T);
+    // today's firms are kept as they were this morning, each with its count of requests sent today (your Connect clicks):
+    // a firm shows 0 / 2, 1 / 2, then ✓; the card ends when they're all ✓
+    let snap = null; try { snap = JSON.parse(localStorage.getItem("myapp.reqday") || "null"); } catch {}
+    if (!snap || snap.day !== T) { snap = { day: T, firms: (st.m.today.firms || []).map(f => ({ id: f.firm_id || f.firm, firm: f.firm, brand: f.brand || "", aliases: f.aliases || [], url: peopleUrl(f) })) };
+      try { localStorage.setItem("myapp.reqday", JSON.stringify(snap)); } catch {} }
+    const sentAt = f => st.m.P.filter(p => p.firm && p.st.s.req && NetEngine.day(p.st.s.req.at) === T
+      && firmLike(p.firm, f)).length;
+    // "CA Indosuez Wealth Management" is CA Indosuez: the firm's name (or an alias) starting their employer's name
+    const firmLike = (x, f) => { const n = " " + NetEngine.norm(x) + " ";
+      return [String(f.firm).split(" · ")[0], f.brand, ...(f.aliases || [])].filter(Boolean).map(a => NetEngine.norm(a)).some(a => a.length >= 3 && (n.startsWith(" " + a + " ") || NetEngine.firmMatch(x, a))); };
+    const allFirms = snap.firms.map(f => ({ ...f, n: fdone[f.id] === T ? 2 : Math.min(2, sentAt(f)) }));
+    const firms = reqLater && reqLater > T ? [] : allFirms.some(f => f.n < 2) ? allFirms : [];
     return { all, ready, prep, recap, writing, firms };
   }
   P.today = () => {
@@ -741,12 +752,13 @@ const Networking = (() => {
   // Requests: one card, the firms of the day; → opens their LinkedIn searches (one tab each, spaced). Your script records each
   // Connect you click, and a firm leaves the list once its requests are sent: nothing to tick here.
   function reqCard(firms) {
-    const urls = firms.map(peopleUrl);
+    const left = firms.filter(f => f.n < 2), urls = left.map(f => f.url), opened = st.reqOpened === todayIso();
+    const dup = f => firms.filter(g => String(g.firm).split(" · ")[0] === String(f.firm).split(" · ")[0]).length > 1;
     return `<div class="dk-card" data-k="requests"><div class="dk-type">Requests</div>
-      <div class="dk-firms">${firms.map(f => `<div class="dk-firm-row"><span class="dk-av sq">${esc(String(f.firm).charAt(0))}</span><b>${esc(String(f.firm).split(" · ")[0])}${String(f.firm).split(" · ")[1] && firms.filter(g => String(g.firm).split(" · ")[0] === String(f.firm).split(" · ")[0]).length > 1 ? ` <span class="dk-team">${esc(String(f.firm).split(" · ").slice(1).join(" · "))}</span>` : ""}</b></div>`).join("")}</div>
+      <div class="dk-firms">${firms.map(f => `<div class="dk-firm-row ${f.n >= 2 ? "ok" : ""}"><span class="dk-av sq">${esc(String(f.firm).charAt(0))}</span><b>${esc(String(f.firm).split(" · ")[0])}${dup(f) ? ` <span class="dk-team">${esc(String(f.firm).split(" · ").slice(1).join(" · "))}</span>` : ""}</b><span class="dk-fn">${f.n >= 2 ? "✓" : f.n + " / 2"}</span></div>`).join("")}</div>
       <div class="dk-why" style="margin-top:12px">1 senior + 1 analyst at each</div><div class="grow"></div>
-      ${roundBtns(`<button class="dk-r" data-deck="later" data-k="requests"><b>←</b><small>Later</small></button>`, `<button class="dk-r" data-deck="later" data-k="requests"><b>✕</b><small>Skip</small></button>`,
-        st.reqOpened === todayIso() ? `<button class="dk-r go" data-block=""><b>→</b><small>Done</small></button>` : `<button class="dk-r go" data-openall="${esc(JSON.stringify(urls))}" data-reqopen="1"><b>→</b><small>Open</small></button>`)}</div>`;
+      ${roundBtns(`<button class="dk-r" data-deck="later" data-k="requests"><b>←</b><small>Later</small></button>`, `<button class="dk-r" data-deck="later" data-k="requests"><b>✕</b><small>${opened ? "Stop" : "Skip"}</small></button>`,
+        `<button class="dk-r go" data-openall="${esc(JSON.stringify(urls))}" data-reqopen="1"><b>${opened ? "↻" : "→"}</b><small>${opened ? "Reopen" : "Open"}</small></button>`)}</div>`;
   }
   const roundBtns = (a, b, c) => `<div class="dk-rb">${a}${b}${c}</div>`;
   // "DNCA FINANCE" → "DNCA Finance", "MARKET SECURITIES (FRANCE) SA" → "Market Securities (France) SA": short words (acronyms) stay in capitals
