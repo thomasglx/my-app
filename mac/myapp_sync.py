@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 89
+VERSION = 90
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -4134,9 +4134,15 @@ def process_captures(state, people, conns=()):
                 threads[pid] = {"text": text[-40000:], "at": c.get("at"), "thread": c.get("thread") or prev.get("thread", ""), "name": c.get("n", "")}
                 conv += 1
         elif pid and c.get("t"):
-            profiles[pid] = {"text": c["t"][:15000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",
-                             "tried": (profiles.get(pid) or {}).get("tried", [])}
-            saved += 1
+            # a capture taken before the page finished loading (no Experience, or much shorter) never replaces a fuller one
+            old = (profiles.get(pid) or {}).get("text", "")
+            has = lambda t: sum(("\n" + h + "\n") in t for h in ("Experience", "Education", "Expérience", "Formation"))
+            if old and (has(c["t"]) < has(old) or len(c["t"]) < 0.6 * len(old)):
+                log("capture kept the fuller profile for", c.get("n", pid))
+            else:
+                profiles[pid] = {"text": c["t"][:40000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",
+                                 "tried": (profiles.get(pid) or {}).get("tried", [])}
+                saved += 1
         filed.append(f)
     # write first (merged into the latest file, retried if something else wrote meanwhile: no more 409), then remove the captures
     if saved and not DRY:

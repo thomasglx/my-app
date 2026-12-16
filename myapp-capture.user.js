@@ -10,7 +10,7 @@
 // @connect      api.github.com
 // @run-at       document-idle
 // @noframes
-// @version      26
+// @version      27
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -95,7 +95,13 @@
     const name = document.title.replace(/^\(\d+\)\s*/, "").split(" | ")[0].trim();
     let text = document.body.innerText || "";
     const i = name ? text.indexOf(name) : -1;
-    text = text.slice(i > 0 ? i : 0).slice(0, 15000);
+    text = text.slice(i > 0 ? i : 0);
+    // the posts (Activity) and LinkedIn's suggestions take room for nothing: keep the profile itself, Education and the rest included
+    const a = text.indexOf("\nActivity\n"), e = text.indexOf("\nExperience\n");
+    if (a > 0 && e > a) text = text.slice(0, a) + text.slice(e);
+    const side = text.search(/\n(More profiles for you|People you may know|Explore Premium profiles|You might like)\n/);
+    if (side > 0) text = text.slice(0, side);
+    text = text.slice(0, 40000);
     if (text.length < 300) return;                       // page not loaded yet: tried again in a moment
     lastUrl = url;
     if (force && text.length < lastLen + 400) return;    // nothing new appeared since the last save
