@@ -11,7 +11,7 @@ const Offers = (() => {
     applied:        { label: "Applied",        cls: "st-applied" },
     online_test:    { label: "Online test",    cls: "st-test" },
     interview:      { label: "Interview",      cls: "st-interview" },
-    offer:          { label: "Offer 🎉",       cls: "st-offer" },
+    offer:          { label: "Offer",       cls: "st-offer" },
     rejected:       { label: "Rejected",       cls: "st-rejected" },
     not_applicable: { label: "Not applicable", cls: "st-na" },
     closed:         { label: "Closed",         cls: "st-closed" },
@@ -24,7 +24,7 @@ const Offers = (() => {
   ];
   const BANDS = { A: "Equity & buy-side", B: "Credit & fixed income", C: "Deals & other", D: "Private banking", E: "Risk" };
   const BAND_RANGE = { A: "P1–P2", B: "P3–P4", C: "P5–P6", D: "P7", E: "P8" };
-  const SOURCE_LABEL = { gmail: "Gmail", manual: "Set by you", tracker: "Your tracker", discord: "Discord ✅", default: "MyOffers bot" };
+  const SOURCE_LABEL = { gmail: "Gmail", manual: "Set by you", tracker: "Your tracker", discord: "Discord", default: "MyOffers bot" };
 
   const state = { exp: null, overrides: {}, tab: "todo", bands: new Set(), market: "", q: "", top: false, sort: "priority" };
   const $ = id => document.getElementById(id);
@@ -254,9 +254,9 @@ const Offers = (() => {
     $("freshness").innerHTML = `Updated ${esc(fmtDateTime(e.last_successful_run || e.generated_at))}` +
       (e.sources_ok != null ? ` · ${e.sources_ok} sources read · ${e.sources_failed} failed` : "");
     let b = "";
-    if (h > STALE_HOURS) b += `<div class="banner red">⚠️ No update from the MyOffers bot for ${Math.floor(h)} h. ` +
+    if (h > STALE_HOURS) b += `<div class="banner red"><i class="ic ic-warn"></i> No update from the MyOffers bot for ${Math.floor(h)} h. ` +
       `Check Discord for an alert, or the Actions tab of the MyOffers repo on GitHub.</div>`;
-    (e.alerts || []).forEach(a => (b += `<div class="banner amber">⚠️ ${esc(a)}</div>`));
+    (e.alerts || []).forEach(a => (b += `<div class="banner amber"><i class="ic ic-warn"></i> ${esc(a)}</div>`));
     $("banners").innerHTML = b;
     $("freshness").classList.toggle("stale", h > STALE_HOURS);
   }
@@ -283,7 +283,7 @@ const Offers = (() => {
     const isNew = v.status === "apply" && isNewOffer(v);
     const posted = /^\d{4}-\d{2}-\d{2}/.test(v.posted_at || "") ? v.posted_at : "";
     const when = v.status === "apply" ? (posted ? `posted ${fmtDate(posted)}` : `found ${fmtDate(v.first_seen)}`)
-      : `${st.label.replace(" 🎉", "").toLowerCase()} ${fmtDate(v.status_at || v.first_seen)}`;
+      : `${st.label.replace("", "").toLowerCase()} ${fmtDate(v.status_at || v.first_seen)}`;
     const loc = cleanLoc(v.location) || (v.market && v.market !== "?" ? v.market : "");
     const via = viaLabel(v);
     // "Not interested" is the ✕ bubble on the card, not a menu item (still shown when an offer already has it)
@@ -294,9 +294,9 @@ const Offers = (() => {
       ${v.status === "apply" ? `<button class="card-x" data-notint="${esc(v.offer_id)}" title="Not interested: remove this offer">✕</button>` : ""}
       <div class="card-top">
         <span class="prio lvl-${esc(v.level)}" title="${esc((v.priority_label || "").replace(/^[A-E]\d · /, ""))}">P${esc(v.level)}</span>
-        ${v.tier === 1 ? `<span class="tag star" title="Top firm">★ Top firm</span>` : ""}
+        ${v.tier === 1 ? `<span class="tag star" title="Top firm">Top firm</span>` : ""}
         ${isNew ? `<span class="tag new" title="Posted in the last 5 days">New</span>` : ""}
-        ${v.republished ? `<span class="tag" title="Republished">🔁</span>` : ""}
+        ${v.republished ? `<span class="tag" title="Republished"><i class="ic ic-repeat"></i></span>` : ""}
         ${v.review ? `<span class="tag review">Needs review</span>` : ""}
         <button class="icon-btn edit" title="Edit firm / role name" data-edit="${esc(v.offer_id)}">✎</button>
         <span class="cl-slot">${clButton(v)}</span>
@@ -304,7 +304,7 @@ const Offers = (() => {
       <div class="company">${esc(v.company || "Unknown firm")}</div>
       <div class="title">${esc(cleanTitle(v.title, v.company))}</div>
       <div class="meta">${[loc, when, v.apply_url ? via : ""].filter(Boolean).map(esc).join(" · ")}</div>
-      ${v.status === "apply" && (fitOf(v.offer_id) || {}).verdict === "doubt" ? `<div class="fit-doubt" title="Checked against your Internship target">⚠ ${esc(fitOf(v.offer_id).reason)}</div>` : ""}
+      ${v.status === "apply" && (fitOf(v.offer_id) || {}).verdict === "doubt" ? `<div class="fit-doubt" title="Checked against your Internship target"><i class="ic ic-warn"></i> ${esc(fitOf(v.offer_id).reason)}</div>` : ""}
       <div class="card-bottom">
         <select class="status-pill ${st.cls}" data-status="${esc(v.offer_id)}" aria-label="Status (click to change)">${options}</select>
         <span class="info" tabindex="0" data-tip="${esc(v.offer_id)}" aria-label="Where this status comes from" title="${v.pending ? "Saved, syncing at the next bot run" : ""}">?</span>
@@ -334,7 +334,7 @@ const Offers = (() => {
     if (c.k === "writing") return `<span class="cl-chip wait" title="Your Mac is writing it with Claude (about 1–2 min)">Writing letter…</span>`;
     if (c.k === "need_text") return `<button class="cl-chip warn" data-clpaste="${id}" title="${esc(c.s.msg || "")}">Offer text needed</button>`;
     if (c.k === "error") return `<button class="cl-chip warn" data-clnew="${id}" title="${esc(c.s.msg || "")}">Retry letter</button>`;
-    if (c.k === "done") return `<button class="cl-chip done" data-clview="${id}" title="Read your cover letter">📄 Cover letter</button>`;
+    if (c.k === "done") return `<button class="cl-chip done" data-clview="${id}" title="Read your cover letter"><i class="ic ic-file"></i> Cover letter</button>`;
     return `<button class="cl-chip" data-clnew="${id}" title="Write the cover letter for this offer (about 1–2 min)">+ Cover letter</button>`;
   }
   async function clRequest(id, extra, label) {

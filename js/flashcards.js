@@ -41,7 +41,7 @@ const Flashcards = (() => {
     const rows = deck.lectures.map(l => { const cs = by(l.n); if (!cs.length) return "";
       const due = cs.filter(x => isDue(c.id, x)).length, nw = cs.filter(x => isNew(c.id, x)).length, known = cs.length - nw;
       const cov = (deck.coverage || {})[l.n], ok = cov && cov.blocks === cs.length;
-      return `<div class="row cfile"><span class="cf-n">Lecture ${l.n} · ${esc(l.title)}</span>${cov ? `<span class="pill ${ok ? "ok" : "bad"}" title="${ok ? "Every block of this lecture has its card" : esc("Missing: " + (cov.missing || []).join(" · "))}">${cov.blocks} blocks → ${cs.length} cards ${ok ? "✓" : "⚠"}</span>` : ""}<span class="grow"></span>
+      return `<div class="row cfile"><span class="cf-n">Lecture ${l.n} · ${esc(l.title)}</span>${cov ? `<span class="pill ${ok ? "ok" : "bad"}" title="${ok ? "Every block of this lecture has its card" : esc("Missing: " + (cov.missing || []).join(" · "))}">${cov.blocks} blocks → ${cs.length} cards ${ok ? "✓" : '<i class="ic ic-warn"></i>'}</span>` : ""}<span class="grow"></span>
         <span class="pill ${due ? "" : "ok"}">${due} due</span><span class="pill">${nw} new</span><span class="muted small">${known}/${cs.length} seen</span>
         <button class="btn mini" data-fcstudy="${l.n}">Study</button></div>`; }).join("");
     const due = deck.cards.filter(x => isDue(c.id, x)).length, nw = Math.min(newLeft(c.id), deck.cards.filter(x => isNew(c.id, x)).length);

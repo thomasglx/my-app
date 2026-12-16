@@ -8,7 +8,7 @@ const Todo = (() => {
         NOTES = "state/todo_notes.json", TT = "state/timetable.json", OUT = "state/calendar_out.json";
   const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const tip = text => `<span class="qtip" tabindex="0" data-tip-text="${esc(text)}">?</span>`;
-  // a SKEMA instruction for a class (from the WhatsApp groups): a small ⚠ on the class, the text on hover
+  // a SKEMA instruction for a class (from the WhatsApp groups): a small on the class, the text on hover
   const LISTS = "state/checklists.json";
   /* recruitment actions (tests, HireVue, assessment centres, interviews, offers) from MyOffers: the open ones, one per offer and kind */
   function recActions() {
@@ -26,7 +26,7 @@ const Todo = (() => {
       if (a.deadline) { const h = (new Date(a.deadline) - Date.now()) / 3.6e6;
         due = `<span class="rec-due ${h < 48 ? "urgent" : ""}">${h < 0 ? "deadline passed" : h < 24 ? Math.max(1, Math.round(h)) + " h left" : "due " + esc(fmtDay(a.deadline.slice(0, 10)))}</span>`; }
       return `<div class="rec-row"><button class="tick" data-td="recdone" data-id="${esc(a.action_id)}" title="Done">✓</button>
-        <span class="rec-t"><b>${esc(a.label)}</b> · ${esc(a.company || "")}${due}</span>${a.email_url ? `<a class="rec-mail" href="${esc(a.email_url)}" target="_blank" rel="noopener" title="Open the e-mail">✉</a>` : ""}</div>`; }).join("")}</div>`;
+        <span class="rec-t"><b>${esc(a.label)}</b> · ${esc(a.company || "")}${due}</span>${a.email_url ? `<a class="rec-mail" href="${esc(a.email_url)}" target="_blank" rel="noopener" title="Open the e-mail"><i class="ic ic-mail"></i></a>` : ""}</div>`; }).join("")}</div>`;
   }
   /* checklists (things to bring, to pack…): kept apart from the to-do, sent to someone in one click */
   const listText = l => `${l.title}\n` + (l.items || []).filter(i => !i.done).map(i => "• " + i.text).join("\n");
@@ -95,7 +95,7 @@ const Todo = (() => {
       day(d).blocks.forEach(b => { if (!Planner.inCalendar(b)) return;
         ev.push({ id: b.id, date: d, start: b.start, end: b.end, title: b.title, kind: b.kind, detail: b.detail || "" }); }); }
     (st.mis.missions || []).filter(x => x.deadline && x.deadline >= addD(t, -120) && !(st.state.mission_cancelled || {})[x.id])
-      .forEach(x => ev.push({ id: "dl-" + x.id, date: x.deadline, allday: true, title: "⚑ " + x.title, kind: "deadline" }));
+      .forEach(x => ev.push({ id: "dl-" + x.id, date: x.deadline, allday: true, title: "" + x.title, kind: "deadline" }));
     allCalls().filter(c => c.allday).forEach(c => ev.push({ id: "call-" + c.pid + "-" + c.at, date: c.at, allday: true, title: `Call ${c.name}${c.firm ? " (" + c.firm + ")" : ""}`, kind: "call" }));
     GH.updateJson(OUT, () => ({ generated_at: new Date().toISOString(), by: "app", events: ev }), "Calendar out (app)").catch(() => {});
   }
@@ -110,7 +110,7 @@ const Todo = (() => {
       `<button class="btn mini ghost" data-td="pop" data-d="${d}" data-id="${id}" title="Move, cancel, tell Claude">⋯</button>`;
   }
   const row = (b, d, cur) => `<div class="tl-row ${b.done && !b.passed ? "done" : ""} ${b.passed ? "passed" : ""} ${cur ? "cur" : ""}"><span class="tl-dot" style="background:${col(b.kind)}"></span>
-    <span class="tl-time">${esc(b.start)}–${esc(b.end)}</span><span class="tl-title">${esc(b.title)}${b.moved && !b.done ? ' <span class="tag">moved</span>' : ""}${b.postponed ? ' <span class="tag">postponed</span>' : ""}${b.clash ? ` <span class="tag clash">⚠ same time as ${esc(b.clash)}</span>` : ""}${b.detail ? tip(b.detail) : ""}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</span>
+    <span class="tl-time">${esc(b.start)}–${esc(b.end)}</span><span class="tl-title">${esc(b.title)}${b.moved && !b.done ? ' <span class="tag">moved</span>' : ""}${b.postponed ? ' <span class="tag">postponed</span>' : ""}${b.clash ? ` <span class="tag clash"><i class="ic ic-warn"></i> same time as ${esc(b.clash)}</span>` : ""}${b.detail ? tip(b.detail) : ""}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</span>
     <span class="tl-act">${actions(b, d)}</span></div>`;
 
   /* ---------- MyToDo: today's checklist + missions in 4 blocks ----------
@@ -168,7 +168,7 @@ const Todo = (() => {
     const d = today(), r = day(d);
     const fixed = r.blocks.filter(b => Planner.inCalendar(b));
     const list = todayList(d), open = list.filter(t => !isDone(t)), done = list.filter(isDone);
-    const clashes = [...Array(7)].map((_, i) => addD(d, i)).flatMap(dd => day(dd).blocks.filter(b => b.clash && b.kind === "call").map(b => `<div>⚠ <b>${esc(fmtDay(dd))} ${esc(b.start)}</b>: ${esc(b.title)} is at the same time as ${esc(b.clash)}.</div>`));
+    const clashes = [...Array(7)].map((_, i) => addD(d, i)).flatMap(dd => day(dd).blocks.filter(b => b.clash && b.kind === "call").map(b => `<div><i class="ic ic-warn"></i> <b>${esc(fmtDay(dd))} ${esc(b.start)}</b>: ${esc(b.title)} is at the same time as ${esc(b.clash)}.</div>`));
     const ms = st.state.mission_done || {}, mc = st.state.mission_cancelled || {};
     const mis = (st.mis.missions || []).filter(x => !ms[x.id] && !mc[x.id]).sort((a, b) => (a.deadline || "9999").localeCompare(b.deadline || "9999") || (a.prio || 9) - (b.prio || 9));
     const misRow = x => { const open = st.open === "m:" + x.id, late = x.deadline && x.deadline < d, prog = x.total ? ` <span class="muted small">${x.n || 0}/${x.total}</span>` : "";
@@ -207,7 +207,7 @@ const Todo = (() => {
           <span class="sc-bar" style="background:${col(b.kind)}"></span>
           <div class="sc-main"><div class="sc-title">${esc(b.title)}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</div>
           ${b.detail ? `<div class="sc-sub">${esc(b.detail)}</div>` : ""}${cur ? `<div class="sc-now">now</div>` : ""}
-          ${b.clash ? `<div class="tag clash">⚠ same time as ${esc(b.clash)}</div>` : ""}</div></div>`; }).join("") || '<div class="muted small">Nothing fixed today.</div>'}</div>`;
+          ${b.clash ? `<div class="tag clash"><i class="ic ic-warn"></i> same time as ${esc(b.clash)}</div>` : ""}</div></div>`; }).join("") || '<div class="muted small">Nothing fixed today.</div>'}</div>`;
     return `<div class="td-grid">
       <div class="td-top"><div class="net-card td-today"><h3>Today · ${esc(fmtDay(d))} <span class="count">${done.length}/${open.length + done.length}</span></h3>
         ${clashes.length ? `<div class="clash-box">${clashes.join("")}</div>` : ""}
@@ -220,7 +220,7 @@ const Todo = (() => {
       ${misBox}
       ${listsCard()}
       ${pending.length ? `<div class="net-card"><h3>Sent to Claude <span class="count">${pending.length}</span>${tip("Claude applies it within a minute (your Mac must be on).")}</h3>${pending.map(n => `<div class="mis-row"><span class="mis-t">${esc(n.text)}</span></div>`).join("")}</div>` : ""}
-      ${answered.length ? `<div class="net-card"><h3>✨ Claude did</h3>${answered.map(n => `<div class="mis-row"><span class="mis-t"><b>${esc(n.answer)}</b>${tip("You wrote: " + n.text)}</span></div>`).join("")}</div>` : ""}
+      ${answered.length ? `<div class="net-card"><h3>Claude did</h3>${answered.map(n => `<div class="mis-row"><span class="mis-t"><b>${esc(n.answer)}</b>${tip("You wrote: " + n.text)}</span></div>`).join("")}</div>` : ""}
       <details class="net-card"><summary><b>Your rules</b>${tip("The planner follows these. Edit anything and save.")}</summary><textarea id="td-rules" rows="24">${esc(st.rules.rules || "")}</textarea><button class="btn mini primary" data-td="rules">Save rules</button></details>
     </div>`;
   }
@@ -251,8 +251,8 @@ const Todo = (() => {
         const tk = false && d <= today() && b.kind !== "busy" ? `<span class="cal-tk">${no ? `<span class="tk-st no">✗</span>` : yes ? `<span class="tk-st yes">✓</span>` : `<button class="tkb" data-td="notdone" data-d="${d}" data-id="${esc(bid)}" title="Not done">✕</button><button class="tkb" data-td="tick" data-d="${d}" data-id="${esc(bid)}" title="Done">✓</button>`}</span>` : "";
         return `<div class="cal-b ${yes ? "done" : ""} ${no ? "notdone" : ""} ${b.passed && !no ? "passed" : ""} ${b.clash ? "clash" : ""} ${h < 30 ? "short" : ""}" style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);right:auto;background:${col(b.kind)}" data-td="pop" data-d="${d}" data-id="${esc(bid)}">
           ${tk}<b>${esc(b.start)}</b> ${esc(b.title)}${(w => w.length ? warn(w.join(" · ")) : "")(noticesFor(b, d))}</div>`; }).join("");
-      const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}">⚑ ${esc(x.title)}</div>`).join("")
-        + dayCalls(d).map(c => `<div class="cal-dl call" title="${esc(c.name + (c.firm ? " · " + c.firm : ""))}">📞 ${esc(c.name)}</div>`).join("");
+      const dd = dl.filter(x => x.deadline === d).map(x => `<div class="cal-dl" title="${esc(x.title)}"><i class="ic ic-flag"></i> ${esc(x.title)}</div>`).join("")
+        + dayCalls(d).map(c => `<div class="cal-dl call" title="${esc(c.name + (c.firm ? " · " + c.firm : ""))}"><i class="ic ic-phone"></i> ${esc(c.name)}</div>`).join("");
       return `<div class="cal-col"><div class="cal-h ${d === today() ? "today" : ""}">${esc(fmtDay(d))}</div><div class="cal-all" style="height:${allH}px">${dd}</div><div class="cal-body" style="height:${(H1 - H0) * px}px">${blocks}</div></div>`;
     }).join("");
     const hours = [...Array(H1 - H0)].map((_, i) => `<div class="cal-hr" style="top:${i * px}px">${String(H0 + i).padStart(2, "0")}:00</div>`).join("");
@@ -276,7 +276,7 @@ const Todo = (() => {
       <div class="pop-btns">${Planner.isFixed(b) && b.kind !== "event" ? "" : `<button class="btn mini primary" data-td="tick" data-d="${d}" data-id="${esc(id)}">✓ Done</button>`}
         ${past && !Planner.isFixed(b) ? `<button class="btn mini" data-td="notdone" data-d="${d}" data-id="${esc(id)}">✗ Not done</button>` : ""}
         <button class="btn mini" data-td="move">Move…</button>
-        <button class="btn mini ghost" data-td="claude" data-target="${esc("block:" + d + ":" + id + ":" + b.title)}">✨ Tell Claude</button>
+        <button class="btn mini ghost" data-td="claude" data-target="${esc("block:" + d + ":" + id + ":" + b.title)}">Tell Claude</button>
         <button class="btn mini ghost danger" data-td="bcancel" data-d="${d}" data-id="${esc(id)}">✕ Cancel</button></div>
       ${st.pop.move ? `<form class="busy-form" data-form="move"><input type="date" name="date" value="${d}" required><input type="time" name="start" value="${esc(b.start)}"><input type="time" name="end" value="${esc(b.end)}"><button class="btn mini primary">Move</button>${tip("Keep the times to let the planner place it that day; change them to fix the time.")}</form>` : ""}
       <button class="btn mini ghost pop-x" data-td="popclose">Close</button></div></div>`;
@@ -284,7 +284,7 @@ const Todo = (() => {
   /* ---------- Tell Claude box ---------- */
   function askHtml() {
     if (!st.ask) return "";
-    return `<div class="pop-wrap" data-td="askclose"><div class="pop" data-stop="1"><h3>✨ Tell Claude</h3>
+    return `<div class="pop-wrap" data-td="askclose"><div class="pop" data-stop="1"><h3>Tell Claude</h3>
       <form data-form="ask"><textarea name="text" rows="4" required></textarea><div class="pop-btns"><button class="btn mini primary">Send</button><button type="button" class="btn mini ghost" data-td="askclose">Cancel</button></div></form></div></div>`;
   }
 

@@ -14,14 +14,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=202612161030">
+  <link rel="stylesheet" href="css/app.css?v=202612161115">
 </head>
 <body>
   <div id="app">
     <aside class="sidebar">
       <div class="brand"><span class="brand-mark">M</span><span>MyApp</span></div>
       <nav>
-        <a class="nav-item" data-section="news" href="#news"><span class="nav-ico">✦</span><span>News</span><span class="nav-badge gold" id="nav-news"></span></a>
+        <a class="nav-item" data-section="news" href="#news"><span class="nav-ico"><i class="ic ic-news"></i></span><span>News</span><span class="nav-badge gold" id="nav-news"></span></a>
         <a class="nav-item" data-section="todo" href="#todo"><span class="nav-ico">✓</span><span>To do</span></a>
         <a class="nav-item nav-folder" data-section="courses" href="#courses"><span class="nav-ico">✎</span><span>Courses</span><span class="nav-caret">▾</span></a>
         <div class="nav-sub" id="nav-sub-c"></div>
@@ -38,7 +38,7 @@
           <a href="#networking/calls" data-page="calls">Calls<span class="nav-badge" id="nb-calls"></span></a>
           <a href="#networking/tasks" data-page="tasks">Tasks<span class="nav-badge" id="nb-tasks"></span></a>
           <a href="#networking/network" data-page="network">People</a>
-          <a href="#networking/claude" data-page="claude">✨ Claude's changes<span class="nav-badge ai" id="nb-claude"></span></a>
+          <a href="#networking/claude" data-page="claude">Claude's changes<span class="nav-badge ai" id="nb-claude"></span></a>
           <button class="nav-more-t" id="nav-more-t" type="button"><span>More</span><span class="nav-caret" id="nav-more-c">▸</span></button>
           <div class="nav-more" id="nav-more" hidden>
             <a href="#networking/interview" data-page="interview">Interview questions</a>
@@ -76,7 +76,7 @@
       <section id="news" hidden>
         <header class="page-head"><div><h1>News<span class="qtip" tabindex="0" data-tip-text="Your morning brief, its 20-question quiz, and every past brief. Search finds a word in all of them.">?</span></h1></div>
           <button class="btn ghost refresh" id="btn-news-refresh">↻ Refresh</button></header>
-        <div class="searchbar"><span class="sb-ico">🔍</span><input id="news-search" type="search" placeholder="Search every brief" autocomplete="off"></div>
+        <div class="searchbar"><span class="sb-ico"><i class="ic ic-search"></i></span><input id="news-search" type="search" placeholder="Search every brief" autocomplete="off"></div>
         <div id="news-body"></div>
       </section>
 
@@ -106,7 +106,7 @@
         <header class="page-head">
           <div><h1 id="net-title">Today</h1><div class="freshness" id="net-fresh"></div></div>
         </header>
-        <div id="net-searchbar" class="searchbar" hidden><span class="sb-ico">🔍</span><input id="net-search" type="search" placeholder="Search a name, a firm or a role…" autocomplete="off">
+        <div id="net-searchbar" class="searchbar" hidden><span class="sb-ico"><i class="ic ic-search"></i></span><input id="net-search" type="search" placeholder="Search a name, a firm or a role…" autocomplete="off">
           <div id="net-qdrop" class="sb-drop" hidden></div></div>
         <div id="net-body"></div>
       </section>
@@ -128,7 +128,7 @@
           <div class="filters">
             <input id="search" type="search" placeholder="Search firm or role…">
             <select id="market"><option value="">All locations</option></select>
-            <label class="toggle"><input type="checkbox" id="top-only"> ★ Top firms</label>
+            <label class="toggle"><input type="checkbox" id="top-only"> Top firms</label>
             <select id="sort" aria-label="Sort"><option value="priority">Sort: Priority</option><option value="newest">Sort: Newest first</option></select>
             <button class="btn primary add-offer" id="add-offer" title="Add an offer you saw yourself (e.g. a paused LinkedIn offer)">+ Add an offer</button>
           </div>
@@ -157,14 +157,14 @@
   </dialog>
 
   <script src="js/github.js?v=202612061622"></script>
-  <script src="js/offers.js?v=202612152110"></script>
+  <script src="js/offers.js?v=202612161115"></script>
   <script src="js/net-engine.js?v=202612061622"></script>
-  <script src="js/networking.js?v=202612061622"></script>
+  <script src="js/networking.js?v=202612161115"></script>
   <script src="js/planner.js?v=202612152030"></script>
-  <script src="js/todo.js?v=202612161000"></script>
-  <script src="js/flashcards.js?v=202612152200b"></script>
-  <script src="js/courses.js?v=202612161100"></script>
-  <script src="js/news.js?v=202612061622"></script>
-  <script src="js/app.js?v=202612160930"></script>
+  <script src="js/todo.js?v=202612161115"></script>
+  <script src="js/flashcards.js?v=202612161115"></script>
+  <script src="js/courses.js?v=202612161115"></script>
+  <script src="js/news.js?v=202612161115"></script>
+  <script src="js/app.js?v=202612161115"></script>
 </body>
 </html>

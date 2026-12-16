@@ -188,7 +188,7 @@ const Courses = (() => {
     const rec = (st.sess[c.id] || []).find(z => z.date === x.date && z.start && mins(z.start) >= s - 20 && mins(z.start) < e && z.kind !== "day");
     if (rec) return { k: "wait", t: "transcribing on your Mac" };
     if (x.date === today() && nowM() < e) return { k: "later", t: nowM() >= s ? "now" : "to come" };
-    return { k: "miss", t: "⚠ no audio yet" };
+    return { k: "miss", t: "no audio yet" };
   }
   function dayStatus(c, cls, day) {
     if (day.status === "done") return { k: "ok", t: `✓ Notes written${day.lecture ? " · lecture " + day.lecture : ""}` };
@@ -217,7 +217,7 @@ const Courses = (() => {
       return `<div class="cbox cday"><div class="cday-h"><span class="cdot" style="background:${colOf(c)}"></span><a class="cday-t" href="#courses/${esc(c.id)}">${esc(c.name)}</a>${cur ? recBtn(c, cur) : ""}</div>
         <div class="cday-cls">${cls.map(x => { const a = audioOf(c, x); return `<div class="cday-row"><b>${esc(x.start)}–${esc(x.end)}</b><span class="muted small">${esc(x.room || "")}</span><span class="st st-${a.k}">${esc(a.t)}</span>${a.k === "miss" ? `<button class="btn mini ghost" data-cnoaudio="${esc(c.id)}|${esc(x.start)}" title="The class happened without a recording: the notes will use the slides and your notes">No audio</button>` : ""}</div>`; }).join("")}</div>
         <div class="cday-row"><b>Paper notes</b><span class="st ${day.paper ? "st-ok" : ""}">${day.paper === "none" ? "none" : ph - (day.board || 0) ? `✓ ${ph - (day.board || 0)} photo${ph - (day.board || 0) > 1 ? "s" : ""}` : "—"}${day.board ? ` · ${day.board} from your camera in class` : ""}</span>
-          <label class="btn mini">📷 Add photos<input type="file" accept="image/*" multiple hidden data-cphoto="${esc(c.id)}"></label>${day.paper ? "" : `<button class="btn mini ghost" data-cnopaper="${esc(c.id)}">No paper notes</button>`}</div>
+          <label class="btn mini"><i class="ic ic-camera"></i> Add photos<input type="file" accept="image/*" multiple hidden data-cphoto="${esc(c.id)}"></label>${day.paper ? "" : `<button class="btn mini ghost" data-cnopaper="${esc(c.id)}">No paper notes</button>`}</div>
         <div class="cday-row"><b>K2</b><span class="muted small">${k2.checked_at ? `checked ${esc(new Date(k2.checked_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}${k2n ? ` · ${k2n} new file${k2n > 1 ? "s" : ""} today` : " · nothing new today"}` : "your Mac checks it when the class ends"}</span></div>
         <div class="cday-st st-${ds.k}">${esc(ds.t)}${ds.ask ? ` <button class="btn mini ghost" data-cforce="${esc(c.id)}|${esc(T)}">Write without it</button>` : ""}</div></div>`;
     }).join("");
@@ -283,7 +283,7 @@ const Courses = (() => {
   function resPanel(c, x) {
     return `<div class="cbox res-panel"><div class="card-h"><h3>Add resources · class of ${esc(fmtD(x.date))} · ${esc(x.start)}</h3></div>
       <div class="hint">Everything the notes must be built from: the slides, your handwritten notes and schemes (photos), any code or exercise. You can add more at any time, until you press Make the notes.${x.manual ? "" : ` The transcript is saved on your Mac (SKEMA S3 › ${esc(c.folder || c.name)} › 3 Transcripts), whatever you choose.`}</div>
-      <div class="res-files">${(x.files || []).map(f => `<span class="pchip">${/\.(jpe?g|png|heic)$/i.test(f) ? "🖼" : "📄"} ${esc(f.split("/").pop())}</span>`).join("") || `<span class="muted small">No file yet</span>`}</div>
+      <div class="res-files">${(x.files || []).map(f => `<span class="pchip">${/\.(jpe?g|png|heic)$/i.test(f) ? '<i class="ic ic-image"></i>' : '<i class="ic ic-file"></i>'} ${esc(f.split("/").pop())}</span>`).join("") || `<span class="muted small">No file yet</span>`}</div>
       <div class="comp-btns"><label class="btn mini">+ Slides / files<input type="file" data-resup="${esc(x.id)}" multiple accept=".pdf,.pptx,.ppt,.docx,.xlsx,.py,.ipynb,.md,.txt" hidden></label>
         <label class="btn mini">+ Photos of my notes / schemes<input type="file" data-resup="${esc(x.id)}" multiple accept="image/*" hidden></label></div>
       <textarea id="res-note" rows="2" placeholder="Anything else? (what the teacher stressed, exam hints, what to skip…)">${esc(x.note || "")}</textarea>

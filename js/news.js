@@ -1,5 +1,5 @@
 /* MyNews: the morning brief written by the 6:00 run (state/news/<date>.json), its quiz (20 questions, one or more
-   right answers), a search across every past brief, 👍/👎 per story and a Tell Claude box. */
+   right answers), a search across every past brief, /per story and a Tell Claude box. */
 const News = (() => {
   const $ = id => document.getElementById(id);
   const IDX = "state/news/index.json", FB = "state/news_feedback.json", QR = "state/news_quiz.json", NOTES = "state/news_notes.json", CM = "state/news_comments.json";
@@ -37,7 +37,7 @@ const News = (() => {
     });
   }
 
-  function vote(id) { const v = st.fb[`${st.date}:${id}`]; return `<span class="nw-vote"><button class="${v === 1 ? "on" : ""}" data-nw="up" data-id="${esc(id)}" title="More like this">👍</button><button class="${v === -1 ? "on" : ""}" data-nw="down" data-id="${esc(id)}" title="Less like this">👎</button></span>`; }
+  function vote(id) { const v = st.fb[`${st.date}:${id}`]; return `<span class="nw-vote"><button class="${v === 1 ? "on" : ""}" data-nw="up" data-id="${esc(id)}" title="More like this"><i class="ic ic-up"></i></button><button class="${v === -1 ? "on" : ""}" data-nw="down" data-id="${esc(id)}" title="Less like this"><i class="ic ic-down"></i></button></span>`; }
 
   /* ---------- comments: select a passage you don't understand → Comment; then "Ask Claude" sends them all at once.
      They are answered by a scheduled Claude run (Opus, on your subscription: no API), then show under the passage. */
@@ -104,7 +104,7 @@ const News = (() => {
   function pastList() {
     const brs = st.idx.briefs.slice(0, 30);
     return `<details class="net-card nw-past"><summary><b>Past briefs</b> <span class="count">${st.idx.briefs.length}</span></summary>${brs.map(b => `<div class="nw-hit" data-nw="open" data-d="${b.date}"><b>${esc(fmtDay(b.date))}</b>${st.qr.results[b.date] ? ` <span class="tag">quiz ${st.qr.results[b.date].score}/20</span>` : ""}</div>`).join("")}</details>
-      <details class="net-card"><summary><b>✨ Tell Claude about MyNews</b></summary><textarea id="nw-note" rows="3"></textarea><button class="btn mini primary" data-nw="note">Send</button></details>`;
+      <details class="net-card"><summary><b>Tell Claude about MyNews</b></summary><textarea id="nw-note" rows="3"></textarea><button class="btn mini primary" data-nw="note">Send</button></details>`;
   }
 
   function render() {
@@ -169,7 +169,7 @@ const News = (() => {
     const inside = node && node.closest && node.closest(".nw");
     if (!t || t.length < 3 || t.length > 600 || !inside) { if (btn) btn.hidden = true; return; }
     const r = sel.getRangeAt(0).getBoundingClientRect();
-    let x = btn; if (!x) { x = document.createElement("button"); x.id = "nw-cmbtn"; x.className = "btn mini primary nw-cmbtn"; x.textContent = "💬 Comment"; document.body.appendChild(x);
+    let x = btn; if (!x) { x = document.createElement("button"); x.id = "nw-cmbtn"; x.className = "btn mini primary nw-cmbtn"; x.textContent = "Comment"; document.body.appendChild(x);
       x.addEventListener("mousedown", ev => ev.preventDefault()); x.addEventListener("click", openComment); }
     x.hidden = false; x.style.top = (window.scrollY + r.bottom + 6) + "px"; x.style.left = (window.scrollX + Math.max(8, r.left)) + "px";
     x.dataset.quote = t.replace(/\s+/g, " "); const story = node.closest(".nw-story"); x.dataset.story = story ? story.id.replace(/^nw-/, "") : "";

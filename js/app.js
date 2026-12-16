@@ -75,7 +75,7 @@
       label = changed ? "✓ Updated" : "✓ Up to date"; cls = "ok";
       msg = changed ? "Refreshed: new data loaded" : "Checked GitHub: nothing new since the last load";
     } catch (e) {
-      label = "⚠ Failed"; cls = "bad"; msg = "Refresh failed: " + (e.message || "connection problem") + ". The data shown is the last one loaded.";
+      label = "Failed"; cls = "bad"; msg = "Refresh failed: " + (e.message || "connection problem") + ". The data shown is the last one loaded.";
       if (e.status === 401 || e.status === 403) { GH.setToken(null); showSetup(e.message); }
     }
     btn.className = "btn ghost refresh " + cls; btn.innerHTML = `${label} <span class="rtime">${hhmm()}</span>`;

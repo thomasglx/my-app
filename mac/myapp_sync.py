@@ -2721,7 +2721,7 @@ def class_days(state):
         if now >= end and k not in done:
             done[k] = now; state["k2_now"] = True; state.setdefault("k2_for", []).append(cid)
             name = next((x.get("title") for x in _today_classes(state) if x.get("course") == cid), cid)
-            notify("Class over: " + re.sub(r"\s*·.*$", "", name), "Add your paper notes in MyApp (📷), or tap “No paper notes”. Your notes are written at the next run (13:15 or 18:30).")
+            notify("Class over: " + re.sub(r"\s*·.*$", "", name), "Add your paper notes in MyApp (Add photos), or tap “No paper notes”. Your notes are written at the next run (13:15 or 18:30).")
     state["cd_status"] = f"ok ({n_down} photos to the Mac, {n_up} Word notes sent)"
     return state["cd_status"]
 
