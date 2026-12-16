@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 91
+VERSION = 92
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -4145,7 +4145,9 @@ def process_captures(state, people, conns=()):
             # a capture taken before the page finished loading (no Experience, or much shorter) never replaces a fuller one
             old = (profiles.get(pid) or {}).get("text", "")
             has = lambda t: sum(("\n" + h + "\n") in t for h in ("Experience", "Education", "Expérience", "Formation"))
-            if old and (has(c["t"]) < has(old) or len(c["t"]) < 0.6 * len(old)):
+            # compare without the posts (Activity), which older captures kept and v27 drops: a shorter capture is often the better one
+            core = lambda t: (lambda a, e: t[:a] + t[e:] if 0 < a < e else t)(t.find("\nActivity\n"), t.find("\nExperience\n"))
+            if old and (has(c["t"]) < has(old) or (has(c["t"]) == has(old) and len(c["t"]) < 0.5 * len(core(old)))):
                 log("capture kept the fuller profile for", c.get("n", pid))
             else:
                 profiles[pid] = {"text": c["t"][:40000], "at": c.get("at") or iso(datetime.now(timezone.utc)), "source": "bookmark",
