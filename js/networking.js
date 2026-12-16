@@ -1240,10 +1240,10 @@ const Networking = (() => {
     const mobile = ph && !/^\+33[1-59]/.test(ph);
     const fromMsg = v => { const a = suggs().find(x => x.pid === p.id && x.value === v); return a ? ` <button class="pmini" data-sugg-no="${esc(a.id)}" title="Taken from their message of ${esc(fmtT(a.at))}. Wrong? Remove it">✕</button>` : ""; };
     const items = [
-      p.phone ? `<a class="pc ${star("sms") || star("imessage") || star("phone") ? "best" : ""}" href="tel:${esc(ph)}" title="Call from your iPhone"><i class="ic ic-phone"></i> Call</a>` : `<span class="pc off" title="No number yet"><i class="ic ic-phone"></i> Call</span>`,
-      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}"><i class="ic ic-chat"></i> WhatsApp</a>` : "",
-      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}" title="${esc(p.email)}"><i class="ic ic-mail"></i> Email</a>` : `<span class="pc off" title="No e-mail yet: add it with Edit"><i class="ic ic-mail"></i> Email</span>`,
-      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>`];
+      p.phone ? `<a class="pc ${star("sms") || star("imessage") || star("phone") ? "best" : ""}" href="tel:${esc(ph)}" title="Call from your iPhone"><i class="ic ic-phone"></i></a>` : `<span class="pc off" title="No number yet"><i class="ic ic-phone"></i></span>`,
+      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}" title="WhatsApp"><i class="ic ic-chat"></i></a>` : "",
+      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}" title="${esc(p.email)}"><i class="ic ic-mail"></i></a>` : `<span class="pc off" title="No e-mail yet: add it with Edit"><i class="ic ic-mail"></i></span>`,
+      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener" title="LinkedIn profile"><b class="li">in</b></a>`];
     void fromMsg;
     const t = tasks().filter(x => x.pid === p.id).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
     return `<div class="pcontact">${items.filter(Boolean).join("").replace(/\$\{star\([^)]*\)\}/g, "")}<span class="pnext-t">${t ? `<span title="${esc(t.text)}">${esc(shortTask(t.text).slice(0, 40))}</span>` : ""}</span><span class="pnext-b">${mainAction(p)}</span></div>`;
@@ -1478,11 +1478,13 @@ const Networking = (() => {
     const org = e => (e[1] && !isD(e[1]) ? e[1].split(" · ")[0] : "");
     const place = e => { const l = e.find((x, i) => i > 1 && !isD(x) && /,|France|London|Paris|Genève|Geneva|Luxembourg|Remote|On-site|Hybrid/i.test(x) && x.length < 60); if (!l) return ""; const c = l.split(" · ")[0].split(",")[0].replace(/^Greater\s+|\s+(Area|Metropolitan Area|Region)$/gi, "").trim();
       return /^(France|United Kingdom|Switzerland|Belgium|Luxembourg|Germany|Spain|Italy|United States|Remote|On-site|Hybrid)$/i.test(c) ? "" : c; };
-    const bub = (e, school) => `<div class="xb ${/present|aujourd/i.test(dates(e)) ? "now" : ""}"><span class="xb-y">${esc(yrs(e))}</span><span class="xb-t">${esc(e[0])}${org(e) ? ` · ${esc(org(e))}` : ""}${!school && place(e) ? `<span class="muted"> · ${esc(place(e))}</span>` : ""}</span></div>`;
+    void place;
+    const bub = (e, school) => { const firm = school ? e[0] : org(e) || e[0], role = school ? (org(e) || "") : org(e) ? e[0] : "";
+      return `<div class="xp ${/present|aujourd/i.test(dates(e)) ? "now" : ""}" title="${esc([e[0], org(e), place(e)].filter(Boolean).join(" · "))}"><b>${esc(firm.replace(/\s+(Bank|Group|SA|S\.A\.|plc|Inc\.?|Ltd)$/i, ""))}</b><span class="xp-r">${esc(role)}</span><span class="xp-y">${esc(yrs(e))}</span></div>`; };
     const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
     const links = linksOf(p, f.hooks);
     void open;
-    return `<div class="pfold"><div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
+    return `<div class="pfold"><div class="psec">Career</div><div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
         <button class="linkbtn" data-cpanel="profall">${st.cardPanel && st.cardPanel.k === "profall" ? "Hide details" : "Full details"}</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
@@ -1495,29 +1497,38 @@ const Networking = (() => {
       .replace(/<div class="pheadline">[\s\S]*?<\/div>/, "").replace(/<div class="phooks[\s\S]*?<\/div>\s*(?=<div class="psec"|$)/, "");
     return html.replace(/<div class="pchips">(?:(?!<\/div>)[\s\S])*<\/div>/, "");                          // chips are above already
   }
+  // History as one vertical line, newest first: who wrote is shown by the initials on the line (theirs white, yours black),
+  // a call has its own mark with Recap and Call sheet, small events are a grey line. Messages are cut to 2 lines (click = all).
+  const ME = "TG";
+  const ini = p => String(p.name || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
   function activity(p, all) {
     const evs = p.evs.slice().sort((a, b) => a.at.localeCompare(b.at)), items = [], used = new Set();
     const sheets = evs.filter(e => e.kind === "call_sheet"), recs = evs.filter(e => e.kind === "recap");
-    const SYS = { request_sent: "Request sent", accepted: "Accepted your request", withdrawn: "Request withdrawn", handled: "No reply needed", closed: "Closed", reopened: "Reopened", call_missed: "Call didn't happen", contact_logged: "Contact logged" };
+    const SYS = { request_sent: "Request sent", accepted: "Connected", withdrawn: "Request withdrawn", handled: "No reply needed", closed: "Closed", reopened: "Reopened", call_missed: "Call didn't happen", contact_logged: "Contact logged" };
+    const undo = e => e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : "";
+    const doc = (label, inner, pdf) => pdf ? `<button class="doc-b" data-pdfprev="${esc(pdf)}"><i class="ic ic-file"></i> ${label}</button>` : `<details class="doc-d"><summary class="doc-b"><i class="ic ic-file"></i> ${label}</summary><div class="tl-t">${inner}</div></details>`;
     evs.forEach(e => {
       if (used.has(e.id)) return;
-      if (e.type === "message_sent" || e.type === "message_received") return items.push({ at: e.at, html: `<div class="bub ${e.type === "message_sent" ? "me" : "them"}"><div class="bub-meta">${chan(e.channel)} ${esc(fmtT(e.at))}</div>${e.text ? `<div class="bub-t">${esc(e.text)}</div>` : `<div class="bub-t muted">${e.digest ? "LinkedIn notice: open the conversation once to load the text" : "(sent, no text kept)"}</div>`}</div>` });
-      if (e.type === "call_done") {
-        // the same call can be logged twice (phone log + recording): one bubble per call (3 h window)
-        evs.filter(c => c.type === "call_done" && c !== e && c.at > e.at && (new Date(c.at) - new Date(e.at)) < 3 * 36e5).forEach(c => used.add(c.id));
-        const rc = recs.find(r => !used.has(r.id) && r.at >= e.at.slice(0, 10)), sh = sheets.filter(x => !used.has(x.id) && x.at <= e.at).pop();
-        [rc, sh].forEach(x => x && used.add(x.id));
-        return items.push({ at: e.at, html: callBub(e, rc, sh) });
+      if (e.type === "message_sent" || e.type === "message_received") { const me = e.type === "message_sent";
+        return items.push({ at: e.at, html: `<div class="hv"><span class="hv-av ${me ? "me" : ""}">${me ? ME : esc(ini(p))}</span><div class="hv-m">${esc(fmt(e.at))} · ${esc(CH[e.channel] || "LinkedIn")}</div>
+          ${e.text ? `<div class="hv-q bub-t">${esc(e.text.trim().replace(/\n\s*\n+/g, "\n"))}</div>` : `<div class="hv-q muted">${e.digest ? "Open the conversation once to load the text" : "No text kept"}</div>`}</div>` }); }
+      if (e.type === "call_done" || e.kind === "recap") {
+        let c = e.type === "call_done" ? e : null, rc = e.kind === "recap" ? e : null;
+        if (c) { evs.filter(x => x.type === "call_done" && x !== c && x.at > c.at && (new Date(x.at) - new Date(c.at)) < 3 * 36e5).forEach(x => used.add(x.id)); rc = recs.find(r => !used.has(r.id) && r.at >= c.at.slice(0, 10)); }
+        const sh = sheets.filter(x => !used.has(x.id) && x.at <= (c || rc).at).pop(); [rc, sh].forEach(x => x && used.add(x.id));
+        const sub = rc ? (rc.text.split("\n").find(x => x.trim() && !x.startsWith("#") && x.trim() !== "!legend") || "").replace(/\{\/?[rgb]\}/g, "") : "";
+        const min = rc && recapMin(sub) ? recapMin(sub) : c && c.duration ? Math.round(c.duration / 60) + " min" : "";
+        return items.push({ at: (c || rc).at, html: `<div class="hv"><span class="hv-av call"><i class="ic ic-phone"></i></span><div class="hv-m">${esc(fmt((c || rc).at))} · Call${min ? " · " + esc(min) : ""}</div>
+          <div class="hv-docs">${rc ? doc("Recap", recapHtml(rc.text), rc.file) : `<button class="doc-b muted" data-pact="paste-transcript">Add the recap</button>`}${sh ? doc("Call sheet", recapHtml(sh.text)) : ""}</div></div>` });
       }
-      if (e.kind === "recap") return items.push({ at: e.at, html: callBub(null, e, null) });
-      if (e.kind === "call_sheet") { if (!evs.some(c => c.type === "call_done" && c.at >= e.at)) items.push({ at: e.at, html: `<div class="bub call plan"><div class="bub-meta"><i class="ic ic-phone"></i> Call prepared · ${esc(fmtT(e.at))}</div><div class="call-docs"><details><summary class="doc-b"><i class="ic ic-file"></i> Call sheet</summary><div class="tl-t">${recapHtml(e.text)}</div></details></div></div>` }); return; }
-      if (e.type === "call_booked") { const later = evs.some(c => (c.type === "call_booked" || c.type === "call_done") && c.at > e.at); if (!later && e.call_at) items.push({ at: e.at, html: `<div class="act-sys"><i class="ic ic-cal"></i> Call booked for ${esc(fmtT(e.call_at))}</div>` }); return; }
-      if (e.type === "note") return items.push({ at: e.at, html: `<div class="act-sys note"><i class="ic ic-note"></i> ${esc(String(e.text || "").slice(0, 300))}${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>` });
-      if (SYS[e.type] || e.type === "skipped") items.push({ at: e.at, html: `<div class="act-sys">${SYS[e.type] || "No need"} · ${esc(fmt(e.at))}${e.reason ? " · " + esc(e.reason) : ""}${e.source === "app" ? `<button class="tl-x" title="Undo" data-undo="${esc(e.id)}">×</button>` : ""}</div>` });
+      if (e.kind === "call_sheet") { if (!evs.some(c => c.type === "call_done" && c.at >= e.at)) items.push({ at: e.at, html: `<div class="hv"><span class="hv-av call"><i class="ic ic-phone"></i></span><div class="hv-m">${esc(fmt(e.at))} · Call prepared</div><div class="hv-docs">${doc("Call sheet", recapHtml(e.text))}</div></div>` }); return; }
+      if (e.type === "call_booked") { const later = evs.some(c => (c.type === "call_booked" || c.type === "call_done") && c.at > e.at); if (!later && e.call_at) items.push({ at: e.at, html: `<div class="hv sys"><span class="hv-av dot"></span><div class="hv-s">${esc(fmt(e.at))} · call booked for ${esc(fmtT(e.call_at))}</div></div>` }); return; }
+      if (e.type === "note") return items.push({ at: e.at, html: `<div class="hv sys"><span class="hv-av dot"></span><div class="hv-s">${esc(fmt(e.at))} · note: ${esc(String(e.text || "").slice(0, 200))}${undo(e)}</div></div>` });
+      if (SYS[e.type] || e.type === "skipped") items.push({ at: e.at, html: `<div class="hv sys"><span class="hv-av dot"></span><div class="hv-s">${esc(fmt(e.at))} · ${SYS[e.type] || "No need"}${e.reason ? " · " + esc(e.reason) : ""}${undo(e)}</div></div>` });
     });
     if (!items.length) return empty("Nothing yet.");
-    const N = 6, shown = all ? items : items.slice(-N), hidden = items.length - shown.length;
-    return `<div class="feed">${hidden ? `<button class="cbtn mini feed-more" data-feedall="${esc(p.id)}">See earlier (${hidden})</button>` : ""}${shown.map(x => x.html).join("")}</div>
+    const N = 6, rev = items.slice().reverse(), shown = all ? rev : rev.slice(0, N), hidden = rev.length - shown.length;
+    return `<div class="hvl">${shown.map(x => x.html).join("")}</div>${hidden ? `<button class="linkbtn hv-more" data-feedall="${esc(p.id)}">See earlier (${hidden})</button>` : ""}
       ${(p.notes || []).length && all ? `<div class="psec">Notes from the Excel</div>` + p.notes.map(s => `<div class="pnote">${esc(s)}</div>`).join("") : ""}`;
   }
   function callBub(c, rc, sh) {
@@ -1531,7 +1542,7 @@ const Networking = (() => {
       ${sh ? `<details><summary class="doc-b"><i class="ic ic-file"></i> Call sheet</summary><div class="tl-t">${recapHtml(sh.text)}</div></details>` : ""}</div></div>`;
   }
   document.addEventListener("click", e => {
-    const bt = e.target.closest("#person .bub-t"); if (bt && !e.target.closest("a, button")) bt.classList.toggle("open");
+    const bt = e.target.closest("#person .bub-t, #person .hv-q"); if (bt && !e.target.closest("a, button")) bt.classList.toggle("open");
     const a = e.target.closest("[data-feedall]"); if (a) { e.preventDefault(); st.feedAll = a.dataset.feedall; return openPerson(a.dataset.feedall); }
     const o = e.target.closest("[data-open-person]"); if (o && $("person") && !$("person-wrap").hidden) { e.preventDefault(); e.stopPropagation(); st.feedAll = null; return openPerson(o.dataset.openPerson); }
   }, true);
@@ -1609,7 +1620,7 @@ const Networking = (() => {
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
-      <div class="phead">${avatar(p)}<div class="phead-t"><div class="ptitle">${esc(p.name)}</div>${(f0 => f0.role || f0.firm ? `<div class="prole">${esc(f0.role || "")}${f0.firm && !String(f0.role).includes(f0.firm) ? `${f0.role ? " · " : ""}${esc(f0.firm)}` : ""}</div>` : "")(profileFacts(p))}</div>
+      <div class="phead">${avatar(p)}<div class="phead-t"><div class="ptitle">${esc(p.name)}</div>${(f0 => f0.role || f0.firm ? `<div class="prole">${esc(String(f0.role || "").split(/\s+[-–|]\s+/)[0])}${f0.firm && !String(f0.role).includes(f0.firm) ? `${f0.role ? " · " : ""}${esc(f0.firm)}` : ""}</div>` : "")(profileFacts(p))}</div>
         <div class="pmain"><details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="paste-transcript">Paste a call transcript</button><button data-pact="note">Add a note or recap</button>
           <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
