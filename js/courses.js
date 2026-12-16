@@ -159,7 +159,8 @@ const Courses = (() => {
     const miss = [];
     cls.forEach(x => { const a = audioOf(c, x); if (a.k === "miss") miss.push(`audio of ${x.start}`); });
     if (!day.paper) miss.push("your paper notes (photos or “No paper notes”)");
-    if (day.missing && day.missing.length && day.status === "waiting") return { k: "miss", t: "Waiting for: " + day.missing.join(", ") };
+    if (day.force) return { k: "wait", t: "Notes at the next run, with what is there" };
+    if (day.status === "waiting" && (day.missing || []).length) return { k: "miss", t: "Waiting for: " + day.missing.join(", ") + (day.error ? " · " + day.error : ""), ask: day.ask };
     if (nowM() < end && cls[0].date === today()) return { k: "later", t: `Notes at ${run}, after the last class (${cls[cls.length - 1].end})` + (miss.length ? "" : "") };
     return miss.length ? { k: "miss", t: "Still needed: " + miss.join(", ") } : { k: "ok", t: `Ready · notes at ${run}` };
   }
@@ -167,8 +168,10 @@ const Courses = (() => {
     const T = today(), all = ((st.tt || {}).classes || []).filter(x => x.date === T && !(x.exam || /exam/i.test(x.title)));
     const by = new Map();
     all.sort((a, b) => a.start.localeCompare(b.start)).forEach(x => { const c = courseOfClass(x); if (!c) return; if (!by.has(c)) by.set(c, []); by.get(c).push(x); });
-    if (!by.size) return `<div class="cbox ct-classes"><div class="card-h"><h3>Today's classes</h3></div><div class="empty">No class today.</div></div>`;
-    return [...by].map(([c, cls]) => {
+    const late = active().flatMap(c => (st.sess[c.id] || []).filter(x => x.kind === "day" && x.date < T && x.status === "waiting").map(x => ({ c, x })));
+    const lateBox = late.length ? `<div class="cbox cday"><div class="card-h"><h3>Notes waiting</h3></div>${late.map(({ c, x }) => `<div class="cday-row"><span class="cdot" style="background:${colOf(c)}"></span><b>${esc(c.name)}</b><span class="muted small">${esc(fmtD(x.date))}</span><span class="st st-miss">${esc((x.missing || []).join(", ") || x.error || "")}</span>${x.ask && !x.force ? `<button class="btn mini ghost" data-cforce="${esc(c.id)}|${esc(x.date)}">Write without it</button>` : ""}</div>`).join("")}</div>` : "";
+    if (!by.size) return lateBox + `<div class="cbox ct-classes"><div class="card-h"><h3>Today's classes</h3></div><div class="empty">No class today.</div></div>`;
+    return lateBox + [...by].map(([c, cls]) => {
       const day = dayOf(c, T), cur = cls.find(x => nowM() >= mins(x.start) - RECORD_BEFORE && nowM() <= mins(x.end)) || cls.find(x => mins(x.end) >= nowM());
       const ds = dayStatus(c, cls, day), k2 = st.k2[c.id] || {}, k2n = (k2.files || []).filter(f => (f.at || "") >= T).length;
       const ph = (day.photos || []).length;
@@ -177,7 +180,7 @@ const Courses = (() => {
         <div class="cday-row"><b>Paper notes</b><span class="st ${day.paper ? "st-ok" : ""}">${day.paper === "none" ? "none" : ph ? `✓ ${ph} photo${ph > 1 ? "s" : ""}` : "—"}</span>
           <label class="btn mini">📷 Add photos<input type="file" accept="image/*" multiple hidden data-cphoto="${esc(c.id)}"></label>${day.paper ? "" : `<button class="btn mini ghost" data-cnopaper="${esc(c.id)}">No paper notes</button>`}</div>
         <div class="cday-row"><b>K2</b><span class="muted small">${k2.checked_at ? `checked ${esc(new Date(k2.checked_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}${k2n ? ` · ${k2n} new file${k2n > 1 ? "s" : ""} today` : " · nothing new today"}` : "your Mac checks it when the class ends"}</span></div>
-        <div class="cday-st st-${ds.k}">${esc(ds.t)}</div></div>`;
+        <div class="cday-st st-${ds.k}">${esc(ds.t)}${ds.ask ? ` <button class="btn mini ghost" data-cforce="${esc(c.id)}|${esc(T)}">Write without it</button>` : ""}</div></div>`;
     }).join("");
   }
   // photos are made smaller on the phone first (2,000 px, JPEG): faster to send, still sharp for the notes
@@ -362,6 +365,8 @@ const Courses = (() => {
     const wo = e.target.closest("[data-cword]"); if (wo) { try { localStorage.setItem("myapp.opener.tried", "1"); } catch {} return; }   // myapp:// link: your Mac opens the file in Word
     const co = e.target.closest("[data-copen]"); if (co) { st.open = co.dataset.copen; return; }
     if (e.target.closest("#fc-area")) return Flashcards.click(e, st.cur, render);
+    const fo = e.target.closest("[data-cforce]"); if (fo) { const [cid, d] = fo.dataset.cforce.split("|"), c = st.cfg.courses.find(x => x.id === cid);
+      await saveSess(c, "day-" + d, { force: true }); toast("OK: the notes are written at the next run with what is there.", true); return render(); }
     const np = e.target.closest("[data-cnopaper]"); if (np) { const c = st.cfg.courses.find(x => x.id === np.dataset.cnopaper), T = today();
       await saveSess(c, "day-" + T, { kind: "day", date: T, paper: "none" }); toast("OK: no paper notes today.", true); return render(); }
     const na = e.target.closest("[data-cnoaudio]"); if (na) { const [cid, t] = na.dataset.cnoaudio.split("|"), c = st.cfg.courses.find(x => x.id === cid), T = today(), d = dayOf(c, T);
