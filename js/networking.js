@@ -1481,7 +1481,9 @@ const Networking = (() => {
     void place;
     const bub = (e, school) => { const firm = school ? e[0] : org(e) || e[0], role = school ? (org(e) || "") : org(e) ? e[0] : "";
       return `<div class="xp ${/present|aujourd/i.test(dates(e)) ? "now" : ""}" title="${esc([e[0], org(e), place(e)].filter(Boolean).join(" · "))}"><b>${esc(firm.replace(/\s+(Bank|Group|SA|S\.A\.|plc|Inc\.?|Ltd)$/i, ""))}</b><span class="xp-r">${esc(role)}</span><span class="xp-y">${(y => `<span>${esc(y[0] || "")}</span><span>${y[1] ? "– " + esc(y[1]) : ""}</span>`)(yrs(e).split(/\s+–\s+/))}</span></div>`; };
-    const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
+    // a real job / school has dates; description lines ("- Contribution to…", "• Writing…") are never a line of their own
+    const real = e => !junk(e) && !/^\s*[-–•·*]/.test(e[0]) && String(e[0]).length <= 90 && !!yrs(e);
+    const jobs = (S.EXPERIENCE || []).filter(real), schools = (S.EDUCATION || []).filter(real);
     const links = linksOf(p, f.hooks);
     void open;
     return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs">${jobs.map(e => bub(e)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs">${schools.map(e => bub(e, true)).join("")}</div>` : ""}

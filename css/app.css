@@ -1396,3 +1396,5 @@ a { color: inherit; }
 .card .prio { display: none !important; }
 .band-head .range, .bandchip small, .band-chip .range { display: none !important; }
 .band-chip i { display: none !important; }
+#person .xp { overflow: hidden; }
+#person .xp b { max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
