@@ -1240,10 +1240,10 @@ const Networking = (() => {
     const mobile = ph && !/^\+33[1-59]/.test(ph);
     const fromMsg = v => { const a = suggs().find(x => x.pid === p.id && x.value === v); return a ? ` <button class="pmini" data-sugg-no="${esc(a.id)}" title="Taken from their message of ${esc(fmtT(a.at))}. Wrong? Remove it">✕</button>` : ""; };
     const items = [
-      p.phone ? `<a class="pc ${star("sms") || star("imessage") || star("phone") ? "best" : ""}" href="tel:${esc(ph)}" title="Call from your iPhone"><i class="ic ic-phone"></i></a>` : `<span class="pc off" title="No number yet"><i class="ic ic-phone"></i></span>`,
-      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}" title="WhatsApp"><i class="ic ic-chat"></i></a>` : "",
-      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}" title="${esc(p.email)}"><i class="ic ic-mail"></i></a>` : `<span class="pc off" title="No e-mail yet: add it with Edit"><i class="ic ic-mail"></i></span>`,
-      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener" title="LinkedIn profile"><b class="li">in</b></a>`];
+      p.phone ? `<a class="pc ${star("sms") || star("imessage") || star("phone") ? "best" : ""}" href="tel:${esc(ph)}" title="Call from your iPhone"><i class="ic ic-phone"></i> Call</a>` : `<span class="pc off" title="No number yet"><i class="ic ic-phone"></i> Call</span>`,
+      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}" title="WhatsApp"><i class="ic ic-chat"></i> WhatsApp</a>` : "",
+      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}" title="${esc(p.email)}"><i class="ic ic-mail"></i> Email</a>` : `<span class="pc off" title="No e-mail yet: add it with Edit details"><i class="ic ic-mail"></i> Email</span>`,
+      `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener" title="LinkedIn profile"><b class="li">in</b> LinkedIn</a>`];
     void fromMsg;
     const t = tasks().filter(x => x.pid === p.id).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
     return `<div class="pcontact">${items.filter(Boolean).join("").replace(/\$\{star\([^)]*\)\}/g, "")}<span class="pnext-t">${t ? `<span title="${esc(t.text)}">${esc(shortTask(t.text).slice(0, 40))}</span>` : ""}</span><span class="pnext-b">${mainAction(p)}</span></div>`;
@@ -1484,7 +1484,7 @@ const Networking = (() => {
     const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
     const links = linksOf(p, f.hooks);
     void open;
-    return `<div class="pfold"><div class="psec">Career</div><div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
+    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}<div class="pc5-h">Career</div><div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>
         <button class="linkbtn" data-cpanel="profall">${st.cardPanel && st.cardPanel.k === "profall" ? "Hide details" : "Full details"}</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
@@ -1619,19 +1619,20 @@ const Networking = (() => {
     const nMsg = p.evs.filter(e => ["message_sent", "message_received"].includes(e.type)).length;
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
-    $("person").innerHTML = `<button class="pclose" data-close>×</button>
-      <div class="phead">${avatar(p)}<div class="phead-t"><div class="ptitle">${esc(p.name)}</div>${(f0 => f0.role || f0.firm ? `<div class="prole">${esc(String(f0.role || "").split(/\s+[-–|]\s+/)[0])}${f0.firm && !String(f0.role).includes(f0.firm) ? `${f0.role ? " · " : ""}${esc(f0.firm)}` : ""}</div>` : "")(profileFacts(p))}</div>
-        <div class="pmain"><details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
-          <button data-pact="book">Book a call</button><button data-pact="paste-transcript">Paste a call transcript</button><button data-pact="note">Add a note or recap</button>
-          <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
-          ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details></div></div>
+    const th = (st.threads || {})[p.id], f0 = profileFacts(p);
+    const role = String(f0.role || "").split(/\s+[-–|]\s+/)[0], firm = f0.firm && !String(f0.role).includes(f0.firm) ? f0.firm : "";
+    $("person").innerHTML = `<div class="pc5">
+      <div class="pc5-top"><details class="pmenu"><summary class="pc5-dots" title="More">···</summary><div class="pmenu-list">
+          <button data-pact="book">Book a call</button><button data-pact="logged">Log a call / meeting</button><button data-pact="paste-transcript">Paste a call transcript</button>
+          <button data-pact="claudenote">Note for Claude</button><button data-pact="note">Add a note or recap</button><button data-pact="replied">They replied elsewhere</button>
+          <button data-cpanel="edit">Edit details</button>${th && th.thread ? `<a href="${esc(th.thread)}" target="_blank" rel="noopener">LinkedIn conversation ↗</a>` : ""}
+          ${p.st.stage === "closed" ? `<button data-pact="reopen">Reopen</button>` : `<button data-pact="close">Stop following</button>`}</div></details><button class="pclose" data-close title="Close">×</button></div>
+      <div class="pc5-head">${avatar(p)}<div><div class="pc5-name">${esc(p.name)}</div>${role || firm ? `<div class="pc5-role">${esc(role)}${role && firm ? " · " : ""}${esc(firm)}</div>` : ""}</div></div>
       ${contactStrip(p)}
-      ${profileFold(p, panel === "prof" || panel === "profall")}
       <div id="pact-box">${st.cardWrite && st.cardWrite.startsWith(p.id + ":") ? composer(p, st.cardWrite.split(":")[1]) : ""}</div>
-      ${notesBlock(p)}
-      <div class="psec" style="display:flex;align-items:center;gap:8px">History ${(() => { const th = (st.threads || {})[p.id]; return th && th.thread ? `<a class="psrc" href="${esc(th.thread)}" target="_blank" rel="noopener">conversation on LinkedIn ↗</a>` : ""; })()}<span class="grow"></span>${pbtn("edit", "Edit")}</div>
       ${panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}
-      ${activity(p, st.feedAll === p.id)}`;
+      <div class="pc5-sec">${profileFold(p, panel === "prof" || panel === "profall")}</div>
+      <div class="pc5-sec"><div class="pc5-h">History</div>${activity(p, st.feedAll === p.id)}</div></div>`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
     loadPdfs(); loadAvatars();
     if (st.profiles === null && !preview()) GH.readJson(PROFILES).then(x => { st.profiles = x || {}; if ($("person").dataset.pid === id) openPerson(id); }).catch(() => {});
@@ -1648,6 +1649,7 @@ const Networking = (() => {
         <select name="lang"><option value="fr">Français</option><option value="en">English</option></select></div>
         <label class="small"><input type="checkbox" name="self" checked> This is my own recap after the call (not the call itself)</label>
         <textarea name="text" rows="8" placeholder="Paste the transcript here" required></textarea><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Send to Claude</button></div></form>`,
+      claudenote: notesBlock(p),
       note: `<form class="pact" data-do="note"><textarea name="text" rows="3" placeholder="Note" required></textarea><label class="small"><input type="checkbox" name="recap"> This is a call recap</label><div class="comp-btns"><span class="grow"></span><button class="btn mini primary">Save</button></div></form>`,
     };
     if (forms[act]) { box.innerHTML = forms[act]; return; }
