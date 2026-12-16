@@ -172,6 +172,7 @@ const NetEngine = (() => {
       for (let i = events.length - 1; i >= 0; i--) {
         const e = events[i];
         if (e.type !== "message_sent" || e.source !== "excel" || e.text || day(e.at) > day(archUntil)) continue;
+        if (e.channel && e.channel !== "linkedin") continue;          // an e-mail / WhatsApp is not in the LinkedIn archive: keep it
         if (!real.some(r => r.person === e.person && Math.abs(diff(day(r.at), day(e.at))) <= 3)) events.splice(i, 1);
       }
     }
@@ -484,6 +485,8 @@ const NetEngine = (() => {
       network: [],
       referred: by(p => p.st.stage === "to_contact" && p.introduced_by && !p.st.paused),
       cooling: by(p => p.st.stage === "withdrawn" && p.introduced_by && p.st.due > today, (a, b) => a.st.due.localeCompare(b.st.due)),
+      // referred, but LinkedIn didn't work (withdrawn, or not accepted after 3 weeks): ask the person who referred them for an introduction
+      introAsk: by(p => p.introduced_by && !(ov.intro_asked || {})[p.id] && (["withdrawn", "withdraw"].includes(p.st.stage) || (p.st.stage === "pending" && p.st.s.req && diff(day(p.st.s.req.at), today) >= 21))),
       firms: firmsToday.slice(0, firmSlots), firmsPerDay, firmsDoneToday: doneToday,
       firmsWaiting: firms.filter(waitingFirm).map(f => ({ ...f, sentOn: sentOn(f) })),
       withdraw: by(p => p.st.stage === "withdraw").slice(0, 10),

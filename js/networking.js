@@ -48,7 +48,7 @@ const Networking = (() => {
     return S + "keywords=" + encodeURIComponent(words) + (geo ? "&origin=FACETED_SEARCH" + facet("geoUrn", geo) : "");
   };
   const peopleTip = f => companyOf(f) ? `Opens already filtered: ${firmRole(f)} · current company · ${f.city}` : `Search: ${[f.brand, f.section, geoOf(f.city) ? "" : f.city].filter(Boolean).join(" ")}${geoOf(f.city) ? " · location " + f.city : ""}. Filter once by Current company: MyApp remembers it.`;
-  const profileUrl = p => p.linkedin || searchUrl(p.name + (p.firm ? " " + p.firm : ""));
+  const profileUrl = p => p.linkedin || searchUrl(p.name.replace(/\(.*?\)/g, "").trim() + (p.firm ? " " + p.firm : ""));
   const CH = { linkedin: "LinkedIn", whatsapp: "WhatsApp", sms: "SMS", imessage: "iMessage", email: "E-mail", phone: "Phone" };
 
   // ------------------------------------------------------------ data
@@ -641,7 +641,7 @@ const Networking = (() => {
      One card = one person = one action, in the order to do things. Only ready cards are in the deck:
      what Claude still lacks (a profile, their full message) becomes one "Prep" card first, fixed in one click.
      → Send · ← Later (tomorrow) · ✕ Skip. Keyboard: → ← ↓, Enter edits. */
-  const DECK_T = { reply: "Reply", thanks: "Thank-you note", followup: "Follow-up", first: "First message", keep_warm: "Keep in touch", task: "Task", copied: "Did you send it?", other: "New message", reschedule: "Find another moment" };
+  const DECK_T = { referred: "Recommended to you", intro: "Ask for an introduction", reply: "Reply", thanks: "Thank-you note", followup: "Follow-up", first: "First message", keep_warm: "Keep in touch", task: "Task", copied: "Did you send it?", other: "New message", reschedule: "Find another moment" };
   const deckLaterKey = it => it.p.id + ":" + it.kind;
   const deckGone = () => { try { const x = JSON.parse(localStorage.getItem("myapp.deckgone") || "{}"); return x.day === todayIso() ? x.k : []; } catch { return []; } };
   const deckGoneAdd = k => { try { localStorage.setItem("myapp.deckgone", JSON.stringify({ day: todayIso(), k: [...deckGone(), k] })); } catch {} };
@@ -670,16 +670,18 @@ const Networking = (() => {
     (t.reschedule || []).filter(free).forEach(p => it.push({ p, kind: "keep_warm", label: "reschedule", why: p.st.info }));
     t.thanks.filter(free).forEach(p => it.push({ p, kind: "thanks", why: "Your call " + (p.st.s.callDone ? fmt(p.st.s.callDone.at) : "") }));
     const cold = [...t.followups.filter(ok).map(p => ({ p, kind: "followup", why: p.st.info })), ...t.first.filter(ok).filter(p => !lp.has(p.id)).map(p => ({ p, kind: "first", why: p.st.info })),
-                  ...t.dormant.filter(ok).map(p => ({ p, kind: "first", why: p.st.info }))].slice(0, st.m.counters.msgLeft);
+                  ...t.dormant.filter(ok).map(p => ({ p, kind: "first", why: p.st.info }))].sort((a, b) => !!b.p.introduced_by - !!a.p.introduced_by).slice(0, st.m.counters.msgLeft);
     it.push(...cold);
     t.keepWarm.filter(ok).filter(p => !lp.has(p.id)).forEach(p => it.push({ p, kind: "keep_warm", why: p.st.info }));
+    (t.referred || []).forEach(p => it.push({ p, kind: "referred", why: "" }));
+    (t.introAsk || []).forEach(p => it.push({ p, kind: "intro", why: "" }));
     otherMsgs().forEach(p => it.push({ p, kind: "other", why: p.st.s.lastRecv && p.st.s.lastRecv.text ? "“" + p.st.s.lastRecv.text.replace(/\s+/g, " ").slice(0, 140) + "”" : "" }));
     const seen = new Set(deckGone());
     return it.filter(x => { const k = deckLaterKey(x); if (seen.has(k) || (later[k] && later[k] > T)) return false; seen.add(k); return true; });
   }
   // a card is ready when its message is: no missing profile / message / recap, Claude not rewriting it, nothing left to fill
   function deckReady(x) {
-    if (["copied", "other"].includes(x.kind)) return { ok: true };
+    if (["copied", "other", "referred", "intro"].includes(x.kind)) return { ok: true };
     if (x.kind === "task" && !["message", "email"].includes(x.task.kind)) return { ok: true };
     const kind = x.kind === "task" ? tkind(x.task) : x.kind, nd = x.kind === "task" ? [] : needs(x.p, x.kind);
     if (nd.length) return { ok: false, need: nd };
@@ -690,7 +692,7 @@ const Networking = (() => {
   }
   // Today: blocks (Replies, Thank-you notes, Tasks, Follow-ups, Cold messages, Requests), hottest first; a block opens its deck of cards
   const BLOCKS = [["reply", "Replies"], ["thanks", "Thank-you notes"], ["task", "Tasks"], ["follow", "Follow-ups"], ["cold", "Cold messages"], ["requests", "Requests"]];
-  const blockOf = x => x.kind === "reply" || x.kind === "other" ? "reply" : x.kind === "thanks" ? "thanks" : x.kind === "task" || x.kind === "copied" ? "task"
+  const blockOf = x => x.kind === "referred" || x.kind === "intro" ? "requests" : x.kind === "reply" || x.kind === "other" ? "reply" : x.kind === "thanks" ? "thanks" : x.kind === "task" || x.kind === "copied" ? "task"
     : x.kind === "followup" || x.kind === "keep_warm" ? "follow" : "cold";
   function deckState() {
     const all = deckItems().map(x => ({ ...x, r: deckReady(x), b: blockOf(x) })), ready = all.filter(x => x.r.ok);
@@ -705,11 +707,11 @@ const Networking = (() => {
     const warn = st.m.device && Date.now() - new Date(st.m.device.last_run) > 3 * 3600e3 ? `<div class="deck-warn">Your Mac hasn't synced since ${esc(fmtT(st.m.device.last_run))}: new replies may be missing</div>` : "";
     const prepBar = prep.length ? `<div class="dk-prepbar"><span>${prep.length} message${prep.length > 1 ? "s" : ""} wait${prep.length > 1 ? "" : "s"} for a LinkedIn page</span>
       <button class="dk-pill" data-openall="${esc(JSON.stringify(prep.slice(0, 5).map(x => x.r.need.some(n => /profile/.test(n.what)) ? profileUrl(x.p) : liUrl(x.p, "reply"))))}">Open ${prep.length > 5 ? "the first 5" : prep.length > 1 ? "them" : "it"}</button></div>` : "";
-    const cnt = k => k === "requests" ? firms.length : ready.filter(x => x.b === k).length;
+    const cnt = k => ready.filter(x => x.b === k).length + (k === "requests" && firms.length ? 1 : 0);
     if (st.deckBlock && !cnt(st.deckBlock === "all" ? "" : st.deckBlock) && !(st.deckBlock === "all" && (ready.length || firms.length))) st.deckBlock = null;
     if (st.deckBlock) return deckView(D);
     const sub = k => { const xs = ready.filter(x => x.b === k);
-      if (k === "requests") return firms.length ? firms.slice(0, 3).map(f => esc(String(f.firm).split(" · ")[0])).join(", ") + (firms.length > 3 ? "…" : "") : "Done";
+      if (k === "requests") { const names = [...xs.map(x => x.p.name.split(" ")[0]), ...firms.map(f => String(f.firm).split(" · ")[0])]; return names.length ? names.slice(0, 3).map(esc).join(", ") + (names.length > 3 ? "…" : "") : "Done"; }
       return xs.length ? xs.slice(0, 2).map(x => esc(x.p.name.split(" ")[0])).join(", ") + (xs.length > 2 ? "…" : "") : "Done"; };
     const hot = BLOCKS.find(([k]) => cnt(k))?.[0];
     const tiles = BLOCKS.map(([k, label]) => { const n = cnt(k);
@@ -721,9 +723,10 @@ const Networking = (() => {
   function deckView(D) {
     const k = st.deckBlock, order = BLOCKS.map(b => b[0]);
     const list = (k === "all" ? D.ready.slice().sort((a, b) => order.indexOf(a.b) - order.indexOf(b.b)) : D.ready.filter(x => x.b === k));
-    const showReq = (k === "requests" || (k === "all" && !list.length)) && D.firms.length;
-    const total = (st.deckTotal && st.deckTotal.k === k) ? st.deckTotal.n : (st.deckTotal = { k, n: list.length + (showReq ? 1 : 0) }).n;
-    const left = list.length + (showReq ? 1 : 0), pos = Math.max(1, total - left + 1);
+    const showReq = (k === "requests" || k === "all") && D.firms.length && !list.length ? true : false;
+    const reqLeft = (k === "requests" || k === "all") && D.firms.length ? 1 : 0;
+    const total = (st.deckTotal && st.deckTotal.k === k) ? st.deckTotal.n : (st.deckTotal = { k, n: list.length + reqLeft }).n;
+    const left = list.length + reqLeft, pos = Math.max(1, total - left + 1);
     const cardHtml = list.length ? deckCard(list[0]) : reqCard(D.firms);
     const ck = list.length ? deckLaterKey(list[0]) : "requests";
     let html = cardHtml;
@@ -746,7 +749,7 @@ const Networking = (() => {
   const roundBtns = (a, b, c) => `<div class="dk-rb">${a}${b}${c}</div>`;
   // "DNCA FINANCE" → "DNCA Finance", "MARKET SECURITIES (FRANCE) SA" → "Market Securities (France) SA": short words (acronyms) stay in capitals
   const firmCase = f => f === f.toUpperCase() && /[A-Z]{4}/.test(f) ? f.replace(/[A-ZÀ-Ý]+/g, w => /^(DE|LA|LE|DU|OF|THE|AND|ET|DES|LES|D|L)$/.test(w) ? w.toLowerCase() : w.length <= 4 ? w : w.charAt(0) + w.slice(1).toLowerCase()) : f;
-  const avatarSmall = p => `<span class="dk-av">${esc(p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase())}</span>`;
+  const avatarSmall = p => `<span class="dk-av">${esc(p.name.replace(/\(.*?\)/g, "").split(/\s+/).filter(w => /^\p{L}/u.test(w)).map(w => w[0]).slice(0, 2).join("").toUpperCase())}</span>`;
   function deckCard(x) {
     const p = x.p, title = x.label === "reschedule" ? DECK_T.reschedule : DECK_T[x.kind] || "Message";
     return deckCardInner(x, p, title).replace('<div class="dk-card"', `<div class="dk-card" data-k="${esc(deckLaterKey(x))}"`);
@@ -763,6 +766,10 @@ const Networking = (() => {
       const m = raw.filter((e, j) => !raw.some((o, l) => l !== j && k(o).length > k(e).length && k(o).includes(k(e)))).slice(-3); if (!m.length) return "";   // a notice repeating a message: once
       const ini = esc(p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase());
       return `<div class="dk-thread">${m.map((e, j) => `<div class="dk-tm">${j < m.length - 1 ? `<i class="dk-tl"></i>` : ""}<span class="dk-tb">${ini}</span><div><div class="dk-td">${esc(fmt(e.at))} · ${esc(CH[e.channel] || "LinkedIn")}</div><div class="dk-tx">${esc(e.text.replace(/\n{2,}/g, "\n").trim().slice(0, 400))}</div></div></div>`).join("")}</div>`; };
+    if (x.kind === "referred") { const by = p.introduced_by;
+      return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-why">Recommended by <b>${esc(by)}</b>${p.introduced_why ? ` · ${esc(p.introduced_why)}` : ""}</div><div class="grow"></div>
+      ${roundBtns(later, skipB(`data-open="${esc(p.id + ":referral:skip")}"`), go(`data-out="${esc(profileUrl(p))}"`, "Open"))}${st.open === p.id + ":referral:skip" ? refForm(p) : ""}</div>`; }
+    if (x.kind === "intro") return introCard(x, p, title, later, skipB);
     if (x.kind === "copied") return `<div class="dk-card"><div class="dk-type">${title}</div>${who}<div class="dk-why">You copied a message ${esc(fmt(p.st.s.copied.at))}: MyApp didn't see it leave</div><div class="grow"></div>
       ${roundBtns(later, skipB(`data-act="notsent" data-pid="${esc(p.id)}"`, "No"), go(`data-act="confirm" data-pid="${esc(p.id)}"`, "Sent"))}</div>`;
     if (x.kind === "other") return `<div class="dk-card"><div class="dk-type">${title}</div>${who}${theirs() || `<div class="dk-why">Open the conversation to read it</div>`}<div class="grow"></div>
@@ -782,6 +789,23 @@ const Networking = (() => {
         <textarea class="comp-text dk-msg" rows="${Math.max(7, Math.min(20, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 62)), 1)))}">${esc(d.text)}</textarea>
         ${st.open === skipKey ? needForm(p, skipKey.split(":")[1]) : ""}
         ${roundBtns(later, skip, send)}</div></div>`;
+  }
+  // referred, LinkedIn didn't work: a message to the person who referred them, asking for an introduction (sent on their usual channel)
+  function introCard(x, p, title, later, skipB) {
+    const r = person(p.introduced_by_id) || st.m.P.find(q => NetEngine.nameKey(q.name) === NetEngine.nameKey(p.introduced_by));
+    if (!r) return `<div class="dk-card"><div class="dk-type">${title}</div><div class="dk-why">${esc(p.name)}: ${esc(p.introduced_by)} isn't in your contacts</div></div>`;
+    // tu or vous: what you actually wrote to them last (a call recap or a message), else the usual rule
+    const mine = (r.evs || []).filter(e => e.type === "message_sent" && e.text).map(e => e.text).pop() || "";
+    const f = /\bvous\b/i.test(mine) ? "vous" : /\b(toi|ton|ta|tes|tu|te)\b/i.test(mine) ? "tu" : /^[A-Za-z ,.'!?]+$/.test(mine.slice(0, 60)) && mine ? "en" : NetEngine.form(r), first = r.name.split(" ")[0], last = r.name.split(" ").slice(-1)[0], tp = p.name.replace(/\s*\(.*\)\s*/, "");
+    const text = f === "en" ? `Hello ${first},\n\nFollowing your advice, I tried to reach ${tp} on LinkedIn, but my request went unanswered.\n\nWould you be open to introducing us? A word from you would make all the difference.\n\nThank you again,\n\nThomas Galoux`
+      : f === "vous" ? `Bonjour ${/^(Mme|Madame)/.test(r.civility || "") ? "Madame" : "Monsieur"} ${last},\n\nSuite à votre conseil, j'ai essayé de contacter ${tp} sur LinkedIn, mais ma demande est restée sans réponse.\n\nAccepteriez-vous de nous mettre en relation ? Un mot de votre part ferait sûrement la différence.\n\nMerci encore,\n\nThomas Galoux`
+      : `Bonjour ${first},\n\nSuite à ton conseil, j'ai essayé de contacter ${tp} sur LinkedIn, mais ma demande est restée sans réponse.\n\nSerait-ce possible que tu nous mettes en relation ? Un mot de ta part ferait sûrement la différence.\n\nMerci encore,\n\nThomas Galoux`;
+    const key = r.id + ":intro", d = st.drafts[key] && st.drafts[key].for === p.id ? st.drafts[key] : (st.drafts[key] = { text, for: p.id });
+    return `<div class="dk-card" data-introfor="${esc(p.id)}"><div class="dk-type">${title}</div>
+      <div class="dk-who" data-person="${esc(r.id)}">${avatarSmall(r)}<div><div class="dk-name">${esc(r.name)}</div><div class="dk-firm">${esc(firmCase(r.firm || ""))}</div></div></div>
+      <div class="dk-why">To meet <b>${esc(tp)}</b>${p.firm ? ` (${esc(firmCase(p.firm))})` : ""}: your LinkedIn request didn't work</div>
+      <div class="composer dk-comp" data-pid="${esc(r.id)}" data-kind="intro"><textarea class="comp-text dk-msg" rows="12">${esc(d.text)}</textarea>
+      ${roundBtns(later, skipB(`data-introskip="${esc(p.id)}"`), deckSendMenu(r, deckChannel(r, "keep_warm").ch))}</div></div>`;
   }
   function deckSendMenu(p, rec) {
     const mob = mobileOf(p), opts = [["linkedin", "send-li", "LinkedIn", true], ["whatsapp", "send-wa", "WhatsApp", !!mob], ["imessage", "send-im", "iMessage", !!mob], ["email", "send-em", "E-mail", !!p.email]];
@@ -1983,6 +2007,8 @@ const Networking = (() => {
     const oa = t.closest("[data-openall]");
     if (oa && oa.dataset.reqopen) st.reqOpened = todayIso();
     if (oa) { JSON.parse(oa.dataset.openall).forEach((u, i) => setTimeout(() => openOut(u), i * 2000)); st.prepLater = true; render(); return toast(oa.dataset.reqopen ? "1 senior + 1 analyst per firm: open their profile, then Connect. MyApp ticks each firm by itself." : "Scroll each page once: Claude writes the messages in a few minutes", true); }
+    const ic = t.closest("[data-introfor]");
+    if (ic && t.closest("[data-deckgo], [data-introskip]")) setOv("intro_asked", ic.dataset.introfor, nowIso(), "introduction asked");
     if (t.closest("[data-deckgo], [data-deckskip]:not([data-open])")) { deckBump(); st.deckAnim = true; const kc = t.closest(".dk-card")?.dataset.k; if (kc) { deckGoneAdd(kc); setTimeout(render, 50); } }
     if (dl || t.closest("[data-openall]")) st.deckAnim = true;
     // "No need": one click on a reason saves it
@@ -2381,7 +2407,7 @@ const Networking = (() => {
       const th = (st.threads || {})[p.id];
       items[key] = { key, kind: "reply", prompt_id: "reply", form: NetEngine.form(p), channel: p.st.bestChannel, reason: p.st.info, at: nowIso(),
         person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
-                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "" },
+                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", introduced_by: p.introduced_by || "", introduced_firm: p.introduced_firm || "", introduced_why: p.introduced_why || "", introduced_call: p.introduced_call || "" },
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "",
         agenda: st.m.P.filter(x => x.st.stage === "call" && x.st.s.callBooked).map(x => `${x.name}: call ${x.st.s.callBooked.call_at}`).slice(0, 10) };
     }
@@ -2398,7 +2424,7 @@ const Networking = (() => {
         .map(e => ({ at: e.at, type: e.type, kind: e.kind, text: (e.text || "").slice(0, 1500) }));
       items[key] = { key, kind, prompt_id: KIND[kind], form: NetEngine.form(p), channel: "linkedin", reason: p.st.info, at: nowIso(),
         person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
-                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", introduced_by: p.introduced_by || "" },
+                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", introduced_by: p.introduced_by || "", introduced_firm: p.introduced_firm || "", introduced_why: p.introduced_why || "", introduced_call: p.introduced_call || "" },
         profile: clean.slice(0, 6000), in_common: NetEngine.hooksFor(NetEngine.parseProfile(clean), (st.ov.settings || {}).hooks).map(h => h.label + " (" + h.where.join(", ") + ")"), conversation: conv, agenda: [] };
     }
     // planned tasks due today: their message, written from the task, the conversation, the recaps and the profile
@@ -2414,7 +2440,7 @@ const Networking = (() => {
         task: { text: tk.text, why: tk.why, from: tk.src, due: tk.due, type: tk.kind, event: tk.trigger ? tk.trigger.on : "", referrer: refP ? { name: refP.name, firm: refP.firm, title: refP.title,
           how: recapsOf(refP).slice(0, 1).map(r => String(r.text || "").slice(0, 3000))[0] || "" } : null },
         person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
-                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", email: p.email || "" },
+                  how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", email: p.email || "", introduced_by: p.introduced_by || "", introduced_firm: p.introduced_firm || "", introduced_why: p.introduced_why || "", introduced_call: p.introduced_call || "" },
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "", agenda: [] };
     }
     const keys = Object.keys(items); if (!keys.length) return;
