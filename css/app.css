@@ -1392,3 +1392,7 @@ a { color: inherit; }
 .card .tag.star, .card.lvl-1 .tag.star, .card.lvl-2 .tag.star, .card.lvl-3 .tag.star { color: #1A1A1A !important; font-weight: 600; }
 .card.lvl-1 .st-apply, .card.lvl-2 .st-apply, .card.lvl-3 .st-apply, .card .st-apply { background-color: #F2F2F2 !important; color: #1A1A1A !important; }
 .card.lvl-1 .status-pill, .card.lvl-2 .status-pill, .card.lvl-3 .status-pill { box-shadow: none !important; }
+/* Offers (16/12): no priority badge; the order is the priority, the top targets have a black outline */
+.card .prio { display: none !important; }
+.band-head .range, .bandchip small, .band-chip .range { display: none !important; }
+.band-chip i { display: none !important; }
