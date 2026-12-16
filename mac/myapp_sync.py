@@ -2764,6 +2764,68 @@ def k2_for_notes(state, man):
                   f"MyCourses: K2 checked ({cid})")
 
 
+PHOTOS_LIB = os.path.expanduser("~/Pictures/Photos Library.photoslibrary")
+BOARD_SUB = "Board photos"           # <course>/1 Notes/Board photos/<date>/  (photos taken with the iPhone camera during the class)
+
+
+def board_photos(state):
+    """Photos you take with your iPhone camera during a class (the board, a slide, your notes) reach the Mac through
+       iCloud Photos. Every photo taken between the start and the end of a class goes to that course: in the Finder
+       (<course>/1 Notes/Board photos/<date>/) and to MyApp for the notes of that day. Screenshots are left out.
+       Read-only: nothing is changed in your Photos library."""
+    if time.time() - state.get("bp_at", 0) < 900: return state.get("bp_status", "ok")
+    state["bp_at"] = time.time()
+    db = os.path.join(PHOTOS_LIB, "database", "Photos.sqlite")
+    if not os.path.exists(db): state["bp_status"] = "no Photos library found"; return state["bp_status"]
+    T = datetime.now(); days = {(T - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(3)}
+    mm = lambda t: int(t[:2]) * 60 + int(t[3:5])
+    wins = []                                            # (course, date, start dt, end dt) of each class that has ended
+    for x in _today_classes(state):
+        if x.get("date") in days and x.get("course") and not x.get("exam"):
+            d0 = datetime.strptime(x["date"] + " " + x["start"], "%Y-%m-%d %H:%M") - timedelta(minutes=10)
+            d1 = datetime.strptime(x["date"] + " " + x["end"], "%Y-%m-%d %H:%M") + timedelta(minutes=15)
+            if d1 < T: wins.append((x["course"], x["date"], d0, d1))
+    if not wins: state["bp_status"] = "ok (no class ended in the last 3 days)"; return state["bp_status"]
+    try:
+        c = ro(db); cols = {r[1] for r in c.execute("PRAGMA table_info(ZASSET)")}
+        extra = ", ZUNIFORMTYPEIDENTIFIER" if "ZUNIFORMTYPEIDENTIFIER" in cols else ", ''"
+        shot = ", ZISDETECTEDSCREENSHOT" if "ZISDETECTEDSCREENSHOT" in cols else ", 0"
+        a0 = (min(w[2] for w in wins).astimezone() - APPLE_EPOCH).total_seconds(); a1 = (max(w[3] for w in wins).astimezone() - APPLE_EPOCH).total_seconds()
+        rows = c.execute(f"SELECT ZUUID, ZDATECREATED, ZFILENAME{extra}{shot} FROM ZASSET WHERE ZKIND = 0 AND ZTRASHEDSTATE = 0 AND ZDATECREATED BETWEEN ? AND ?", (a0, a1)).fetchall()
+        c.close()
+    except Exception as e:
+        state["bp_status"] = "error: " + str(e)[:100] + " (System Settings › Privacy › Full Disk Access for python3?)"; return state["bp_status"]
+    seen = state.setdefault("board", {}); n = 0; folders = state.get("course_folders") or {}
+    for uuid, ts, fname, uti, is_shot in rows:
+        if uuid in seen or is_shot or str(fname or "").lower().endswith(".png") or "png" in str(uti or ""): continue
+        when = (APPLE_EPOCH + timedelta(seconds=ts)).astimezone().replace(tzinfo=None)
+        w = next((w for w in wins if w[2] <= when <= w[3]), None)
+        if not w: continue
+        cid, day = w[0], w[1]
+        src = (glob.glob(os.path.join(PHOTOS_LIB, "originals", uuid[0], uuid + ".*")) or
+               sorted(glob.glob(os.path.join(PHOTOS_LIB, "resources", "derivatives", uuid[0], uuid + "_1_*")), key=os.path.getsize, reverse=True))
+        if not src:                                       # not downloaded yet from iCloud: try again at the next pass (for 2 days)
+            if T - when > timedelta(days=2): seen[uuid] = "not on the Mac"
+            continue
+        folder = folders.get(cid)
+        dest_dir = os.path.join(SKEMA_ROOT, folder, "1 Notes", BOARD_SUB, day) if folder else os.path.join(DIR, "board")
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, f"{when:%Hh%M%S}_{uuid[:6]}.jpg")
+        r = subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "2200", src[0], "--out", dest], capture_output=True, timeout=60)
+        if r.returncode != 0 or not os.path.exists(dest): log("board photo convert failed:", uuid, r.stderr[:200]); continue
+        rp = f"state/courses/{cid}/sessions/day-{day}/board_{when:%H%M%S}_{uuid[:6]}.jpg"
+        try:
+            gh_put(rp, None, f"MyCourses: board photo {day} {when:%H:%M}", raw_bytes=open(dest, "rb").read())
+            gh_update(f"state/courses/{cid}/sessions.json", lambda doc, day=day, rp=rp: _day_patch(doc, day, lambda x: x.update(
+                {"kind": "day", "date": day, "photos": sorted(set((x.get("photos") or []) + [rp])), "board": len([p for p in set((x.get("photos") or []) + [rp]) if "/board_" in p])})),
+                f"MyCourses: board photo {day}")
+            seen[uuid] = rp; n += 1
+        except Exception as e: log("board photo upload failed:", repr(e)[:150])
+    if n: notify("Class photos", f"{n} photo{'s' if n > 1 else ''} taken in class added to your notes.")
+    state["bp_status"] = f"ok ({n} new, {len([v for v in seen.values() if str(v).startswith('state/')])} in total)"
+    return state["bp_status"]
+
+
 def course_files(state):
     """What's in each course folder on the Mac (1 Notes … 6 Flashcards), for the overview in MyApp → Courses.
        Names, sizes and dates only: the files themselves stay on the Mac. Written when something changed (every 20 min)."""
@@ -4141,6 +4203,7 @@ def main():
         sources["notes_skill"] = skill_sync(state)
         sources["class_days"] = class_days(state)
         sources["course_files"] = course_files(state)
+        sources["board_photos"] = board_photos(state)
     except Exception as e:
         sources["notes_word"] = "error: " + str(e)[:120]; log("notes sync failed:", repr(e)[:300])
     try:
