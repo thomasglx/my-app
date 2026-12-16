@@ -6,9 +6,11 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM.getValue
 // @grant        GM.setValue
+// @connect      media.licdn.com
+// @connect      api.github.com
 // @run-at       document-idle
 // @noframes
-// @version      25
+// @version      26
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -107,6 +109,24 @@
       data: JSON.stringify({ message: "Capture: " + name, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { if (r.status === 401) GM.setValue("token", ""); },        // a refused key is asked again on the next profile
     });
+    savePhoto(s, name, t);
+  }
+
+  /* The profile photo shown at the top of the page → MyApp (state/networking_photos/<slug>.jpg), once per person.
+     It is the image LinkedIn already displays (its image server, usually from Safari's cache): nothing is clicked or opened. */
+  async function savePhoto(s, name, t) {
+    if (await GM.getValue("photo:" + s, "")) return;
+    const img = [...document.querySelectorAll("main img")].find(i => /profile-displayphoto/.test(i.src) && (i.naturalWidth || i.width) >= 100 && (!name || !i.alt || i.alt.includes(name.split(" ")[0])));
+    if (!img) return;
+    GM.xmlHttpRequest({ method: "GET", url: img.src, responseType: "arraybuffer", onload: r => {
+      if (r.status !== 200 || !r.response) return;
+      const u8 = new Uint8Array(r.response); let bin = ""; for (let i = 0; i < u8.length; i += 8192) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 8192));
+      const path = `state/networking_photos/${s.replace(/[^a-z0-9-]/gi, "").slice(0, 80)}.jpg`;
+      GM.xmlHttpRequest({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/${path}`,
+        headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        data: JSON.stringify({ message: "Photo: " + name, content: btoa(bin), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+        onload: x => { if (x.status < 300 || x.status === 422) GM.setValue("photo:" + s, "1"); } });
+    } });
   }
 
   // LinkedIn changes pages without reloading: check the address every 2 s, capture 6 s after a new profile opens
@@ -155,7 +175,7 @@
     const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v25: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v26: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };

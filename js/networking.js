@@ -1552,6 +1552,18 @@ const Networking = (() => {
       ${rc ? `<div class="psum-r"><span class="psum-k">Last call</span><span class="psum-v">${esc(recapWhen(sub, rc).replace(/^Call /, ""))}${recapMin(sub) ? " · " + esc(recapMin(sub)) : ""}
         ${rc.file ? ` <button class="cbtn mini" data-pdfprev="${esc(rc.file)}"><i class="ic ic-file"></i> Recap</button>` : ""}</span></div>` : ""}</div>`;
   }
+  // the LinkedIn photo saved by your Safari script (state/networking_photos/<slug>.jpg); initials until there is one
+  const avSlug = p => ((String(p.linkedin || "").match(/\/in\/([^/?#]+)/) || [])[1] || "").replace(/[^a-z0-9-]/gi, "").slice(0, 80);
+  const avatar = p => `<div class="pav" data-av="${esc(avSlug(p))}">${esc(String(p.name || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase())}</div>`;
+  const avCache = {};
+  function loadAvatars() {
+    if (preview()) return;
+    document.querySelectorAll(".pav[data-av]").forEach(el => { const sl = el.dataset.av; if (!sl) return;
+      const put = u => { if (u) el.innerHTML = `<img src="${u}" alt="">`; };
+      if (sl in avCache) return Promise.resolve(avCache[sl]).then(put);
+      avCache[sl] = GH.readBlob(`state/networking_photos/${sl}.jpg`).then(b => URL.createObjectURL(b)).catch(() => null);
+      avCache[sl].then(put); });
+  }
   function openPerson(id) {
     const p = person(id); if (!p) return;
     const T = todayIso();
@@ -1582,7 +1594,7 @@ const Networking = (() => {
     const panel = st.cardPanel && st.cardPanel.pid === id ? st.cardPanel.k : "";
     const pbtn = (k, label) => `<button class="cbtn ${panel === k ? "on" : ""}" data-cpanel="${k}">${label}</button>`;
     $("person").innerHTML = `<button class="pclose" data-close>×</button>
-      <div class="phead"><div><div class="ptitle">${esc(p.name)}</div>${(f0 => f0.role || f0.firm ? `<div class="prole">${esc(f0.role || "")}${f0.firm && !String(f0.role).includes(f0.firm) ? `${f0.role ? " · " : ""}${esc(f0.firm)}` : ""}</div>` : "")(profileFacts(p))}</div>
+      <div class="phead">${avatar(p)}<div class="phead-t"><div class="ptitle">${esc(p.name)}</div>${(f0 => f0.role || f0.firm ? `<div class="prole">${esc(f0.role || "")}${f0.firm && !String(f0.role).includes(f0.firm) ? `${f0.role ? " · " : ""}${esc(f0.firm)}` : ""}</div>` : "")(profileFacts(p))}</div>
         <div class="pmain"><details class="pmenu"><summary class="btn mini ghost" title="More actions">More ▾</summary><div class="pmenu-list">
           <button data-pact="book">Book a call</button><button data-pact="paste-transcript">Paste a call transcript</button><button data-pact="note">Add a note or recap</button>
           <button data-pact="logged">Log a call / meeting</button><button data-pact="replied">They replied elsewhere</button>
@@ -1595,7 +1607,7 @@ const Networking = (() => {
       ${panel === "edit" ? `<div class="cpanel">${edit}</div>` : ""}
       ${activity(p, st.feedAll === p.id)}`;
     $("person-wrap").hidden = false; $("person").dataset.pid = id;
-    loadPdfs();
+    loadPdfs(); loadAvatars();
     if (st.profiles === null && !preview()) GH.readJson(PROFILES).then(x => { st.profiles = x || {}; if ($("person").dataset.pid === id) openPerson(id); }).catch(() => {});
   }
   function personAction(act) {
