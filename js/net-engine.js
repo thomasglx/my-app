@@ -858,7 +858,7 @@ const NetEngine = (() => {
     const lines = String(text || "").split("\n").map(x => x.trim());
     const head = [], sections = {}; let cur = null, entry = null;
     for (const l of lines) {
-      if (SECTION_NAMES.includes(l)) { cur = sections[l] = []; entry = null; continue; }
+      if (SECTION_NAMES.includes(l)) { cur = sections[l] ? [] : (sections[l] = []); entry = null; continue; }   // a section met twice (LinkedIn repeats some lower down): the first one is the real one
       if (!cur) { if (l) head.push(l); continue; }
       if (!l) { entry = null; continue; }
       if (!entry) { entry = []; cur.push(entry); }

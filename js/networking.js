@@ -1549,11 +1549,12 @@ const Networking = (() => {
         .map(clean).filter(l => l && l.length > 2 && !/^skills?:|^compétences/i.test(l));
       return pl || lines.length ? `<div class="xp-det">${pl ? `<div class="xp-pl">${esc(pl)}</div>` : ""}${lines.map(l => `<div class="xp-l">${esc(l)}</div>`).join("")}</div>` : ""; };
     const jobs = groups(S.EXPERIENCE), schools = groups(S.EDUCATION);
-    const other = det ? ["CERTIFICATIONS", "LANGUAGES", "AWARDS", "VOLUNTEERING", "PROJECTS"].filter(k => (S[k] || []).length).map(k =>
-      `<div class="pc5-h sub">${k.charAt(0) + k.slice(1).toLowerCase()}</div><div class="xbs">${S[k].filter(e => !junk(e)).slice(0, 8).map(e => `<div class="xo"><b>${esc(e[0])}</b>${e[1] ? `<span class="xp-r">${esc(e[1])}</span>` : ""}</div>`).join("")}</div>`).join("") : "";
+    // extracurricular only (associations, volunteering), one line each: what they do outside work, nothing else
+    const extra = ["VOLUNTEERING", "ORGANIZATIONS"].flatMap(k => (S[k] || []).filter(e => !junk(e) && e[0] && e[0].length < 80)).slice(0, 3);
+    const other = extra.length ? `<div class="pc5-h sub">Extracurricular</div><div class="xbs">${extra.map(e => bub(e)).join("")}</div>` : "";
     const links = linksOf(p, f.hooks);
     void open;
-    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs ${det ? "det" : ""}">${jobs.map(g => bub(g.e) + detail(g)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs ${det ? "det" : ""}">${schools.map(g => bub(g.e, true) + detail(g, true)).join("")}</div>` : ""}${other}
+    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs ${det ? "det" : ""}">${jobs.map(g => bub(g.e) + detail(g)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs ${det ? "det" : ""}">${schools.slice(0, 3).map(g => bub(g.e, true)).join("")}</div>` : ""}${other}
         <button class="linkbtn" data-cpanel="profall">${det ? "Hide details" : "Full details"}</button></div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
