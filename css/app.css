@@ -1416,3 +1416,27 @@ a { color: inherit; }
 #person .fchip-tick:hover { border-color: #1a1a1a; }
 #person .fchip.sent { color: #8a8a8a; background: #f4f4f4; border-color: #ececec; padding-right: 11px; }
 #person .fchip.sent .ic { width: 12px; height: 12px; }
+/* composer: one Send button, channels in a menu */
+.composer .comp-btns { align-items: center; }
+.composer details.sendm, .composer details.cmore { position: relative; }
+.composer .sendm > summary, .composer .cmore > summary { list-style: none; cursor: pointer; } .composer .sendm > summary::-webkit-details-marker, .composer .cmore > summary::-webkit-details-marker { display: none; }
+.composer .sendm > summary.btn { background: #1a1a1a; color: #fff; border: 1px solid #1a1a1a; border-radius: 8px; padding: 7px 18px; font-size: 14px; }
+.composer .sendm-list { position: absolute; right: 0; bottom: calc(100% + 8px); width: 320px; background: #fff; border: 1px solid #e2e2e2; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 6px; z-index: 30; display: flex; flex-direction: column; }
+.composer .sm-o { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 9px 12px; border-radius: 8px; font-size: 15px; background: none; border: 0; color: #1a1a1a; cursor: pointer; font-family: inherit; }
+.composer button.sm-o:hover { background: #f2f2f2; }
+.composer .sm-o span { font-size: 12px; color: #8a8a8a; margin-top: 2px; }
+.composer .sm-o.rec { background: #1a1a1a; color: #fff; } .composer .sm-o.rec span { color: #cfcfcf; } .composer button.sm-o.rec:hover { background: #333; }
+.composer .sm-o.off { color: #c4c4c4; cursor: default; } .composer .sm-o.off span { color: #d0d0d0; }
+.composer .cmore > summary { color: #8a8a8a; font-size: 18px; padding: 0 8px; letter-spacing: 1px; }
+.composer .cmore-list { position: absolute; left: 0; bottom: calc(100% + 6px); background: #fff; border: 1px solid #e2e2e2; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 5px; z-index: 30; display: flex; flex-direction: column; min-width: 220px; }
+.composer .cmore-list button { text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 14px; color: #1a1a1a; cursor: pointer; }
+.composer .cmore-list button:hover { background: #f2f2f2; } .composer .cmore-list button.on { font-weight: 600; }
+.composer .comp-wait { font-size: 12px; color: #8a8a8a; margin-bottom: 6px; }
+.composer .comp-subj { width: 100%; border: 1px solid #e2e2e2; border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; margin-bottom: 8px; box-sizing: border-box; }
+#person .ptk-ck { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #bdbdbd; background: #fff; padding: 0; cursor: pointer; flex: none; }
+#person .ptk-ck:hover { border-color: #1a1a1a; background: #1a1a1a; }
+#person .ptk-go { background: none; border: 0; border-bottom: 1px solid #1a1a1a; padding: 0 0 1px; font: inherit; font-size: 14px; color: #1a1a1a; cursor: pointer; }
+#person .ptk-x { background: none; border: 0; color: #9a9a9a; font-size: 17px; cursor: pointer; visibility: hidden; padding: 0 2px; }
+#person .ptk:hover .ptk-x { visibility: visible; } @media (hover: none) { #person .ptk-x { visibility: visible; } }
+#person .ptk.open .ptk-t { font-weight: 600; }
+#person .ptk-firms, #person .ptk + .composer { margin-left: 30px; }

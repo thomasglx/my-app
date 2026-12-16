@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 88
+VERSION = 89
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -3596,6 +3596,28 @@ def process_todo_notes(state):
     return f"ok ({done} applied)" if done else "ok"
 
 
+MAIL_SCRIPT = """on run argv
+  set {a, subj, b} to {item 1 of argv, item 2 of argv, item 3 of argv}
+  tell application "Mail"
+    set m to make new outgoing message with properties {subject:subj, content:b, visible:false}
+    tell m to make new to recipient at end of to recipients with properties {address:a}
+    send m
+  end tell
+end run"""
+# WhatsApp has no sending API for a personal account: the Mac opens the chat with your text, then presses Enter
+# (needs System Settings > Privacy > Accessibility for the app that runs this script, once)
+WA_SCRIPT = """on run argv
+  set u to item 1 of argv
+  tell application "WhatsApp" to activate
+  delay 1
+  open location u
+  delay 4
+  tell application "System Events" to tell process "WhatsApp" to set frontmost to true
+  delay 0.5
+  tell application "System Events" to key code 36
+end run"""
+
+
 def process_outbox(state):
     """iMessages you clicked "Send by iMessage" for in MyApp (state/networking_outbox.json). Sent 20 s after the click,
        so the Cancel button has time to work. The sent message then comes back by itself from Messages' history."""
@@ -3610,12 +3632,19 @@ def process_outbox(state):
         except Exception:
             age = 999
         if age < 20: keep.append(it); continue
-        if DRY: log("would send iMessage to", it.get("name")); keep.append(it); continue
-        r = subprocess.run(["/usr/bin/osascript", "-e", SEND_SCRIPT, it.get("text", ""), it.get("to", "")], capture_output=True, text=True, timeout=60)
-        if r.returncode == 0:
-            sent += 1; notify("MyApp: iMessage sent ✓", f"to {it.get('name', '')}")
+        ch = it.get("channel") or "imessage"; lab = {"imessage": "iMessage", "whatsapp": "WhatsApp", "email": "E-mail"}.get(ch, ch)
+        if DRY: log("would send", lab, "to", it.get("name")); keep.append(it); continue
+        if ch == "email":
+            args = [MAIL_SCRIPT, it.get("to", ""), it.get("subject") or "Thomas Galoux", it.get("text", "")]
+        elif ch == "whatsapp":
+            args = [WA_SCRIPT, "whatsapp://send?phone=" + re.sub(r"\D", "", it.get("to", "")) + "&text=" + urllib.parse.quote(it.get("text", ""))]
         else:
-            notify("MyApp: iMessage NOT sent", f"to {it.get('name', '')}: {r.stderr.strip()[:100]}"); log("iMessage failed:", r.stderr.strip())
+            args = [SEND_SCRIPT, it.get("text", ""), it.get("to", "")]
+        r = subprocess.run(["/usr/bin/osascript", "-e", args[0], *args[1:]], capture_output=True, text=True, timeout=90)
+        if r.returncode == 0:
+            sent += 1; notify(f"MyApp: {lab} sent ✓", f"to {it.get('name', '')}")
+        else:
+            notify(f"MyApp: {lab} NOT sent", f"to {it.get('name', '')}: {r.stderr.strip()[:100]}"); log(lab, "failed:", r.stderr.strip())
     if len(keep) != len(items):
         body = {"message": f"Outbox: {sent} sent", "content": base64.b64encode(json.dumps({"items": keep}, ensure_ascii=False, indent=1).encode()).decode(),
                 "sha": cur["sha"], "committer": {"name": "MyApp Mac", "email": "myapp@users.noreply.github.com"}}

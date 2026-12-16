@@ -264,18 +264,33 @@ const Networking = (() => {
     const th = (st.threads || {})[p.id], lr = p.st.s.lastRecv;
     return (th && th.thread) || (lr && lr.thread_url) || (["first", "followup"].includes(kind) ? profileUrl(p) : "https://www.linkedin.com/messaging/");
   }
-  function sendBtns(p, kind, ch) {
-    const b = [];
-    const li = `<button class="btn mini ${ch === "linkedin" ? "primary" : "ghost"}" data-act="send-li">Copy & open LinkedIn ↗</button>`;
-    const ph0 = intl(p.phone), ph = ph0 && !/^\+33[1-59]/.test(ph0) ? ph0 : "";   // landlines: no WhatsApp / iMessage
-    const wa = ph ? `<button class="btn mini ${ch === "whatsapp" ? "primary" : "ghost"}" data-act="send-wa">WhatsApp ↗</button>` : "";
-    const im = ph ? `<button class="btn mini ${["imessage", "sms"].includes(ch) ? "primary" : "ghost"}" data-act="send-im">Send by iMessage</button>` : "";
-    const em = p.email ? `<button class="btn mini ${ch === "email" ? "primary" : "ghost"}" data-act="send-em">E-mail ↗</button>` : "";
-    // the person's usual channel first
-    const order = { linkedin: [li, wa, im, em], whatsapp: [wa, li, im, em], imessage: [im, wa, li, em], sms: [im, wa, li, em], email: [em, li, wa, im] }[ch] || [li, wa, im, em];
-    return order.filter(Boolean).reverse().join("");
+  // one Send button: the channels, the recommended one first (the one you use most with them); a channel you can't use is greyed
+  // WhatsApp / iMessage / e-mail: your Mac sends it (20 s to cancel). LinkedIn: copied + the conversation opens (you paste, nothing automatic)
+  const mobileOf = p => { const ph0 = intl(p.phone); return ph0 && !/^\+33[1-59]/.test(ph0) ? ph0 : ""; };
+  const defSubject = (p, kind) => kind === "thanks" ? "Merci · Thomas Galoux" : "Thomas Galoux · MSc FMI SKEMA";
+  function sendMenu(p, ch) {
+    const ph = mobileOf(p), rec = ch === "sms" ? "imessage" : ch;
+    const opts = [
+      { k: "whatsapp", act: "send-wa", label: "WhatsApp", ok: !!ph, how: "sent at once", no: "no mobile number" },
+      { k: "imessage", act: "send-im", label: "iMessage", ok: !!ph, how: "sent at once", no: "no mobile number" },
+      { k: "email", act: "send-em", label: "E-mail", ok: !!p.email, how: "sent at once", no: "no address yet" },
+      { k: "linkedin", act: "send-li", label: "LinkedIn", ok: true, how: "copies and opens your conversation", no: "" }];
+    const r = opts.find(o => o.k === rec && o.ok) || opts.find(o => o.k === "linkedin");
+    const list = [r, ...opts.filter(o => o !== r)];
+    return `<details class="sendm"><summary class="btn primary">Send</summary><div class="sendm-list">${list.map(o => o.ok
+      ? `<button class="sm-o ${o === r ? "rec" : ""}" data-act="${o.act}"><b>${o.label}</b><span>${o === r ? "Recommended · " : ""}${o.how}</span></button>`
+      : `<div class="sm-o off"><b>${o.label}</b><span>${o.no}</span></div>`).join("")}</div></details>`;
   }
-  function queueIMessage(p, text, kind) {
+  function queueOut(p, text, kind, channel, subject) {
+    const to = channel === "email" ? p.email : intl(p.phone), lab = { imessage: "iMessage", whatsapp: "WhatsApp", email: "E-mail" }[channel];
+    const item = { id: uid(), channel, person: p.id, name: p.name, to, text, kind, at: nowIso(), ...(subject ? { subject } : {}) };
+    save(OUTBOX, d => ({ ...(d || {}), items: [...((d && d.items) || []), item] }), lab + " to " + p.name);
+    addEvents([ev(p.id, "copied", { kind, text, channel })], "queued " + lab);
+    showUndo(lab + " to " + p.name + " leaves in 20 s");
+    const b = document.getElementById("undo-bar");
+    b.querySelector("[data-undo]").outerHTML = `<button class="btn mini" data-cancelsend="${esc(item.id)}" style="background:#fff;color:#22313f">Cancel sending</button>`;
+  }
+  function queueIMessage(p, text, kind) { return queueOut(p, text, kind, "imessage");
     const item = { id: uid(), person: p.id, name: p.name, to: intl(p.phone), text, kind, at: nowIso() };
     save(OUTBOX, d => ({ ...(d || {}), items: [...((d && d.items) || []), item] }), "iMessage to " + p.name);
     addEvents([ev(p.id, "copied", { kind, text, channel: "imessage" })], "queued iMessage");
@@ -300,28 +315,27 @@ const Networking = (() => {
     const theirs = kind !== "reply" || !lr ? "" : lr.text ? `<div class="their"><span>${esc(CH[lr.channel] || "")} · ${fmtT(lr.at)}</span>${esc(lr.text)}</div>`
       : lr.digest ? `<div class="their"><span>LinkedIn · ${fmtT(lr.at)}</span>LinkedIn's e-mail doesn't include the text. <a href="${esc(lr.thread_url || "https://www.linkedin.com/messaging/")}" target="_blank" rel="noopener">Open the conversation ↗</a></div>` : "";
     const rc = kind === "thanks" ? recapsOf(p)[0] : null;
-    const recapBox = rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
-    const taskBox = task ? `<div class="their"><span>Task${task.src === "call" ? " from your call" : task.src === "conversation" ? " from your conversation" : ""}</span>${esc(task.text)}${task.why ? `<br><span class="muted">${esc(task.why)}</span>` : ""}</div>` : "";
+    void recapThanks; const recapBox = "" && rc ? `<div class="their rc-remind"><span>From the call recap · ${fmt(rc.at)}</span>${recapKeys(rc.text).slice(0, 3).map(k => "• " + esc(k)).join("<br>")}${recapThanks(rc.text) ? `<details><summary>Thank-you in the recap (section B)</summary><div class="rc-p" style="white-space:pre-wrap">${esc(recapThanks(rc.text))}</div></details>` : ""}</div>` : "";
+    const taskBox = "" && task ? `<div class="their"><span>Task${task.src === "call" ? " from your call" : task.src === "conversation" ? " from your conversation" : ""}</span>${esc(task.text)}${task.why ? `<br><span class="muted">${esc(task.why)}</span>` : ""}</div>` : "";
     const dk0 = NetEngine.draftKey(p), noRep = kind === "reply" && dk0 && (st.ai || {})[dk0] && (st.ai || {})[dk0].no_reply ? (st.ai || {})[dk0] : null;
     const noRepBox = noRep ? `<div class="their rc-remind"><span>Claude · no reply needed</span>${esc(noRep.why || "Their message closes the exchange.")}<div class="comp-btns"><span class="grow"></span><button class="btn mini primary" data-act="handled">No reply needed ✓</button></div></div>` : "";
     const coldAsk = ["first", "followup"].includes(kind) && asked.has(dk0 || "");
     return `<div class="composer" data-pid="${esc(p.id)}" data-kind="${kind}"${task ? ` data-task-id="${esc(task.id)}"` : ""}>${theirs}${noRepBox}${recapBox}${taskBox}
-      <div class="comp-top"><div class="seg small">${["tu", "vous", "en"].map(f => `<button class="seg-b ${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f}</button>`).join("")}</div>
-        <span class="muted small">${task && !d.ai ? "Claude is writing this message (about a minute)…" : d.ai ? `Claude's draft · ${fmtT(d.ai.at)}${d.ai.why ? ` · <span title="${esc(d.ai.why)}">why?</span>` : ""}` : (kind === "thanks" && !p.st.basis ? "Template only · add the call recap (card → Note → This is a call recap) to get Claude's draft" : kind === "first" && !(st.profiles || {})[p.id]?.text ? "Template only · open their LinkedIn profile and click → MyApp to get Claude's draft at the next run" : kind === "reply" && asked.has(NetEngine.draftKey(p) || "") ? "Claude is writing your reply (about a minute)…" : coldAsk ? "Claude is writing this message from their profile (about a minute)…"
-        : kind === "reply" && lr && (lr.partial || !lr.text) ? "Open the conversation once (LinkedIn) so Claude gets their full message and writes your reply" : "Draft from your template · Claude's draft comes at the next run (8:00, 12:00, 16:00, 20:00)")}</span></div>
+      ${(task && !d.ai) || noteWaiting(p, kind) || asked.has(dk0 || "") ? `<div class="comp-wait">Claude is writing this message (about a minute)…</div>` : ""}
+      ${ch === "email" || (task && task.kind === "email") ? `<input class="comp-subj" placeholder="Subject" value="${esc(d.subject || defSubject(p, kind))}">` : ""}
       <textarea class="comp-text" rows="${Math.min(22, d.text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 1))}">${esc(d.text)}</textarea>
       ${miss.length ? `<div class="comp-miss">To fill: ${miss.map(esc).join(" · ")}</div>` : ""}
       ${noteWaiting(p, kind) ? `<div class="note-wait">Claude is rewriting this message from your comment…</div>` : ""}
       <form class="note-form comment" data-notefor="${esc(p.id)}" data-notekind="${kind}" hidden><textarea name="text" rows="2" placeholder="What's wrong? e.g. He speaks English, write it in English · Mention that we met at his presentation in Mr. Wuh's course" required></textarea>
         <div class="comp-btns"><span class="muted small">Claude rewrites the message and updates the card (about a minute)</span><span class="grow"></span><button class="btn mini primary">Send to Claude</button></div></form>
       <div class="comp-btns">
-        <a class="btn mini ghost" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">Open profile ↗</a>
-        <span class="muted small">via ${esc(CH[ch] || ch)}</span><span class="grow"></span>
-        <button class="btn mini ghost" data-notecomment="${esc(p.id)}:${kind}" title="Tell Claude what's wrong with this message: it rewrites it and updates the card">Tell Claude</button>
-        <button class="btn mini ghost" data-act="close-comp">Cancel</button>
-        ${kind === "reply" ? `<button class="btn mini ghost" data-act="handled">No reply needed</button>` : ""}
-        ${sendBtns(p, kind, ch)}
-        <button class="btn mini ghost" data-act="sent" data-ch="${esc(ch)}" title="Mark as sent by hand">Sent ✓</button>
+        <details class="cmore"><summary title="More">···</summary><div class="cmore-list">
+          ${["tu", "vous", "en"].map(f => `<button class="${form === f ? "on" : ""}" data-form="${f}">${f === "en" ? "English" : f === "tu" ? "Tutoyer" : "Vouvoyer"}</button>`).join("")}
+          <button data-notecomment="${esc(p.id)}:${kind}">Tell Claude what to change</button>
+          ${kind === "reply" ? `<button data-act="handled">No reply needed</button>` : ""}
+          <button data-act="sent" data-ch="${esc(ch)}">Already sent</button></div></details>
+        <span class="grow"></span>
+        ${sendMenu(p, ch)}
       </div></div>`;
   }
 
@@ -1487,17 +1501,16 @@ const Networking = (() => {
     const row = t => {
       if (t.kind === "apply") {
         const fs = firmsOf(t), n = fs.filter(f => firmSent(t, f)).length;
-        return `<div class="ptk"><span class="ptk-t">Spontaneous applications <span class="muted">${n}/${fs.length} sent</span></span>${due(t)}
-          <button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more">Not needed</button><button class="btn mini ${n === fs.length ? "primary" : ""}" data-promise="${esc(t.id)}">Done</button></div>
+        return `<div class="ptk"><button class="ptk-ck" data-promise="${esc(t.id)}" title="Done"></button><span class="ptk-t">Spontaneous applications <span class="muted">${n}/${fs.length}</span></span>${due(t)}
+          <button class="ptk-x" data-promisex="${esc(t.id)}" title="Not needed">×</button></div>
           <div class="ptk-firms">${fs.map(f => firmSent(t, f) ? `<span class="fchip sent"><i class="ic ic-check"></i>${esc(f)}</span>`
             : `<span class="fchip"><a href="${esc(careersOf(f))}" target="_blank" rel="noopener" title="Careers page">${esc(f)} ↗</a><button class="fchip-tick" data-firmsent="${esc(t.id)}|${esc(f)}" title="Sent"></button></span>`).join("")}</div>`;
       }
       const w = st.cardWrite === p.id + ":" + tkind(t);
       // on their own card their name is useless: "Send Edouard Picot your Lectra note" → "Send your Lectra note"
       const nm = p.name.split(" ")[0], txt = shortTask(t.text).replace(new RegExp("\\s*\\b(" + [p.name, nm].map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "g"), "").replace(/^\s+/, "");
-      return `<div class="ptk"><span class="ptk-t" title="${esc(t.text)}">${esc(txt.charAt(0).toUpperCase() + txt.slice(1))}</span>${due(t)}
-        <button class="btn mini ghost" data-promisex="${esc(t.id)}" title="Not needed any more">Not needed</button><button class="btn mini" data-promise="${esc(t.id)}">Done</button>
-        ${["message", "email"].includes(t.kind) ? `<button class="btn mini primary" data-gowrite="${esc(p.id)}:${esc(tkind(t))}">${w ? "Close" : t.kind === "email" ? "E-mail" : "Write"}</button>` : ""}</div>${w ? composer(p, tkind(t), t) : ""}`;
+      return `<div class="ptk ${w ? "open" : ""}"><button class="ptk-ck" data-promise="${esc(t.id)}" title="Done"></button><span class="ptk-t" title="${esc(t.text)}">${esc(txt.charAt(0).toUpperCase() + txt.slice(1))}</span>${due(t)}
+        ${["message", "email"].includes(t.kind) ? `<button class="ptk-go" data-gowrite="${esc(p.id)}:${esc(tkind(t))}">${w ? "Close" : "Write"}</button>` : ""}<button class="ptk-x" data-promisex="${esc(t.id)}" title="Not needed">×</button></div>${w ? composer(p, tkind(t), t) : ""}`;
     };
     return `<div class="pc5-sec"><div class="pc5-h">Tasks</div>${ts.map(row).join("")}</div>`;
   }
@@ -1735,15 +1748,9 @@ const Networking = (() => {
         addEvents([ev(pid, "copied", { kind, text, channel: "linkedin" })], "copied message");
         return toast("Text copied. In LinkedIn: click the message box, ⌘V, then Enter. MyApp will see it was sent.", true);
       }
-      if (btn.dataset.act === "send-wa") {
-        window.open(`whatsapp://send?phone=${intl(p.phone).replace("+", "")}&text=${encodeURIComponent(text)}`, "_blank");
-        addEvents([ev(pid, "copied", { kind, text, channel: "whatsapp" })], "opened WhatsApp");
-        return toast("WhatsApp opened with your text: press Enter to send.", true);
-      }
-      if (btn.dataset.act === "send-em") {
-        location.href = `mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent("Thomas Galoux")}&body=${encodeURIComponent(text)}`;
-        addEvents([ev(pid, "copied", { kind, text, channel: "email" })], "opened e-mail");
-        return toast("Your e-mail app opened with the text: check the subject, then Send.", true);
+      if (btn.dataset.act === "send-wa" || btn.dataset.act === "send-em") {
+        const ch2 = btn.dataset.act === "send-wa" ? "whatsapp" : "email", subj = ch2 === "email" ? (box.querySelector(".comp-subj")?.value || defSubject(p, kind)) : "";
+        queueOut(p, text, kind, ch2, subj); st.open = null; st.cardWrite = null; render(); if (!$("person-wrap").hidden) openPerson(p.id); return;
       }
     }
     if (btn.dataset.act === "copy") {
@@ -2109,7 +2116,7 @@ const Networking = (() => {
       const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
       if (typing) {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          const box = document.activeElement.closest(".composer"); const b = box && box.querySelector('.comp-btns [data-act^="send-"].primary, .comp-btns [data-act^="send-"]');
+          const box = document.activeElement.closest(".composer"); const b = box && box.querySelector(".sm-o.rec");
           if (b) { e.preventDefault(); b.click(); }
         }
         return;
