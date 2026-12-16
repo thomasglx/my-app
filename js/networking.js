@@ -1240,10 +1240,11 @@ const Networking = (() => {
     const mobile = ph && !/^\+33[1-59]/.test(ph);
     const fromMsg = v => { const a = suggs().find(x => x.pid === p.id && x.value === v); return a ? ` <button class="pmini" data-sugg-no="${esc(a.id)}" title="Taken from their message of ${esc(fmtT(a.at))}. Wrong? Remove it">✕</button>` : ""; };
     const items = [
-      p.phone ? `<a class="pc ${star("sms") || star("imessage") ? "best" : ""}" href="tel:${esc(ph)}"><i class="ic ic-phone"></i> <b>${esc(p.phone)}</b>${star("sms") || star("imessage")}</a>${fromMsg(p.phone)}` : `<span class="pc muted"><i class="ic ic-phone"></i> no number</span>`,
-      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}"><i class="ic ic-chat"></i> WhatsApp${star("whatsapp")}</a>` : "",
-      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}"><i class="ic ic-mail"></i> ${esc(p.email)}${star("email")}</a>${fromMsg(p.email)}` : "",
+      p.phone ? `<a class="pc ${star("sms") || star("imessage") || star("phone") ? "best" : ""}" href="tel:${esc(ph)}" title="Call from your iPhone"><i class="ic ic-phone"></i> Call</a>` : `<span class="pc off" title="No number yet"><i class="ic ic-phone"></i> Call</span>`,
+      mobile ? `<a class="pc ${star("whatsapp") ? "best" : ""}" href="whatsapp://send?phone=${esc(ph.replace("+", ""))}"><i class="ic ic-chat"></i> WhatsApp</a>` : "",
+      p.email ? `<a class="pc ${star("email") ? "best" : ""}" href="mailto:${esc(p.email)}" title="${esc(p.email)}"><i class="ic ic-mail"></i> Email</a>` : `<span class="pc off" title="No e-mail yet: add it with Edit"><i class="ic ic-mail"></i> Email</span>`,
       `<a class="pc ${star("linkedin") ? "best" : ""}" href="${esc(profileUrl(p))}" target="_blank" rel="noopener">LinkedIn ↗</a>`];
+    void fromMsg;
     const t = tasks().filter(x => x.pid === p.id).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
     return `<div class="pcontact">${items.filter(Boolean).join("").replace(/\$\{star\([^)]*\)\}/g, "")}<span class="pnext-t">${t ? `<span title="${esc(t.text)}">${esc(shortTask(t.text).slice(0, 40))}</span>` : ""}</span><span class="pnext-b">${mainAction(p)}</span></div>`;
   }
@@ -1475,13 +1476,14 @@ const Networking = (() => {
     const yrs = e => { const d = dates(e), y = (d.match(/\b(19|20)\d{2}\b/g) || []), now = /present|aujourd/i.test(d); if (!y.length) return "";
       const a = y[0], b = now ? "now" : y[y.length - 1]; return a === b ? a : `${a} – ${b}`; };
     const org = e => (e[1] && !isD(e[1]) ? e[1].split(" · ")[0] : "");
-    const place = e => { const l = e.find((x, i) => i > 1 && !isD(x) && /,|France|London|Paris|Genève|Geneva|Luxembourg|Remote|On-site|Hybrid/i.test(x) && x.length < 60); return l ? l.split(" · ")[0] : ""; };
-    const bub = (e, school) => `<div class="xb ${/present|aujourd/i.test(dates(e)) ? "now" : ""}"><span class="xb-y">${esc(yrs(e))}</span><span class="xb-t">${esc(e[0])}${org(e) ? ` · ${esc(org(e))}` : ""}${!school && place(e) ? `<span class="muted">, ${esc(place(e))}</span>` : ""}</span></div>`;
+    const place = e => { const l = e.find((x, i) => i > 1 && !isD(x) && /,|France|London|Paris|Genève|Geneva|Luxembourg|Remote|On-site|Hybrid/i.test(x) && x.length < 60); if (!l) return ""; const c = l.split(" · ")[0].split(",")[0].replace(/^Greater\s+|\s+(Area|Metropolitan Area|Region)$/gi, "").trim();
+      return /^(France|United Kingdom|Switzerland|Belgium|Luxembourg|Germany|Spain|Italy|United States|Remote|On-site|Hybrid)$/i.test(c) ? "" : c; };
+    const bub = (e, school) => `<div class="xb ${/present|aujourd/i.test(dates(e)) ? "now" : ""}"><span class="xb-y">${esc(yrs(e))}</span><span class="xb-t">${esc(e[0])}${org(e) ? ` · ${esc(org(e))}` : ""}${!school && place(e) ? `<span class="muted"> · ${esc(place(e))}</span>` : ""}</span></div>`;
     const jobs = (S.EXPERIENCE || []).filter(e => !junk(e)), schools = (S.EDUCATION || []).filter(e => !junk(e));
     const links = linksOf(p, f.hooks);
-    return `<div class="pfold"><button class="pf-h" data-cpanel="prof">${open ? "▾" : "▸"} Profile</button>
-      ${open ? `<div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
-        <button class="linkbtn" data-cpanel="profall">Full details</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}` : ""}</div>`;
+    void open;
+    return `<div class="pfold"><div class="xbs">${jobs.map(e => bub(e)).join("")}${schools.map(e => bub(e, true)).join("")}</div>${links.length ? `<div class="plinks">${links.join(" ")}</div>` : ""}
+        <button class="linkbtn" data-cpanel="profall">${st.cardPanel && st.cardPanel.k === "profall" ? "Hide details" : "Full details"}</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
   function fullProfile(p, f) {

@@ -1290,3 +1290,7 @@ button.pchip { cursor: pointer; }
 #person .bub .bub-t { -webkit-line-clamp: 3; }
 #person .xb { border-radius: 12px; }
 #person .act-sys { background: #f4f4f4 !important; color: #6b6b6b !important; border: 0 !important; }
+#person .xb { align-items: center; padding: 7px 14px; }
+#person .xb-y { width: 84px; }
+#person .pfold { padding: 12px 0 8px; }
+#person .pc.off { color: #b5b5b5; cursor: default; }
