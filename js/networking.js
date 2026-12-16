@@ -1043,6 +1043,7 @@ const Networking = (() => {
 
   P.network = () => {
     const q = st.q.toLowerCase(), T0 = todayIso();
+    if (st.netTab === "firms") return tabs() + P.requests();     // the former Requests page: your firms, referrals, sync, withdrawals
     if (st.netTab === "connections") {
       // every LinkedIn connection you don't track: only the LinkedIn conversation is kept for them
       const lastAt = p => (p.st.s.lastRecv || {}).at || (p.st.s.lastSent || {}).at || "";
@@ -1075,7 +1076,7 @@ const Networking = (() => {
       list.map(p => `<tr data-person="${esc(p.id)}" class="click"><td class="b">${esc(p.name)}</td><td>${esc(p.firm || "")}</td><td><span class="stage-chip" title="${esc(p.st.label + (p.st.info ? " · " + p.st.info : ""))}">${esc(todo(p))}</span></td>
         <td>${nextAt(p) ? when(nextAt(p)) : ""}</td><td>${esc(fmt(p.st.lastContactAt))}</td><td>${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</td></tr>`).join("") + `</tbody></table>`;
   };
-  const tabs = () => `<div class="tabs net-tabs"><button class="tab ${st.netTab === "people" ? "on" : ""}" data-nettab="people">People you track <span>${trackedP().length}</span></button><button class="tab ${st.netTab === "connections" ? "on" : ""}" data-nettab="connections">LinkedIn connections <span>${passiveP().length}</span></button></div>`;
+  const tabs = () => `<div class="tabs net-tabs"><button class="tab ${st.netTab === "people" ? "on" : ""}" data-nettab="people">People you track <span>${trackedP().length}</span></button><button class="tab ${st.netTab === "firms" ? "on" : ""}" data-nettab="firms">Firms</button><button class="tab ${st.netTab === "connections" ? "on" : ""}" data-nettab="connections">LinkedIn connections <span>${passiveP().length}</span></button></div>`;
   const trackedP = () => st.m.P.filter(p => !p.passive), passiveP = () => st.m.P.filter(p => p.passive);
 
   P.prompts = () => {
@@ -1261,7 +1262,7 @@ const Networking = (() => {
     const b = e.target.closest && e.target.closest("[data-arch]"); if (!b) return;
     e.preventDefault();
     const a = b.dataset.arch;
-    if (a === "open") { openOut(ARCH_URL); st.open = "arch"; if (st.page !== "requests") { location.hash = "#networking/requests"; setTimeout(() => { st.open = "arch"; render(); }, 50); return; } }
+    if (a === "open") { openOut(ARCH_URL); st.open = "arch"; if (st.page !== "network" || st.netTab !== "firms") { st.netTab = "firms"; location.hash = "#networking/network"; setTimeout(() => { st.open = "arch"; render(); }, 50); return; } }
     if (a === "close") st.open = null;
     if (a === "later") { try { localStorage.setItem("myapp-arch-later", String(Date.now())); } catch (e2) {} toast("Reminder hidden for 3 days", true); }
     render();
