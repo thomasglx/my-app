@@ -13,7 +13,7 @@ const Courses = (() => {
   const preview = () => !!window.__MYAPP_PREVIEW__;
 
   async function load() {
-    if (preview()) { const p = window.__MYAPP_PREVIEW_COURSES__ || {}; Object.assign(st, { cfg: p.cfg, tt: p.tt, files: p.files || {}, trans: p.trans || {}, sess: p.sess || {}, k2: p.k2 || {} }); return; }
+    if (preview()) { const p = window.__MYAPP_PREVIEW_COURSES__ || {}; Object.assign(st, { cfg: p.cfg, tt: p.tt, files: p.files || {}, trans: p.trans || {}, sess: p.sess || {}, k2: p.k2 || {}, fidx: p.fidx || {} }); return; }
     const [cfg, tt] = await Promise.all([GH.readJson(CFG), GH.readJson(TT).catch(() => null)]);
     st.cfg = cfg || { courses: [] }; st.tt = tt || { classes: [] };
     await Promise.all(st.cfg.courses.map(async c => {
@@ -31,6 +31,7 @@ const Courses = (() => {
   const active = () => st.cfg.courses;
   const cheatName = c => String(c.notes_file || "").replace(/_Notes$/, "") + "_Cheat_Sheet";
   const fileOf = (c, name, ext) => (st.files[c.id] || []).find(f => f.name === name + "." + ext);
+  const IPHONE = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const RECORD_BEFORE = 120;   // minutes: Record is on from 2 h before a class until its end (Thomas, 15/12)
   const mins = t => { const [h, m] = String(t || "0:0").split(":").map(Number); return h * 60 + m; };
   const nowM = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
@@ -42,7 +43,9 @@ const Courses = (() => {
     st.cur = id && id !== "today" ? st.cfg.courses.find(c => c.id === id) || null : null;
     st.mode = parts[1] === "cards" ? "cards" : "course";
     renderNav();
-    if (st.cur) await Promise.all([Flashcards.summary(st.cur).catch(() => null), loadMeta(st.cur)]);
+    if (st.cur && st.cur.id !== st.viewFor) { st.view = null; st.viewFor = st.cur.id; }
+    if (st.cur) await Promise.all([Flashcards.summary(st.cur).catch(() => null), loadMeta(st.cur),
+      preview() ? null : GH.readJson(`state/courses/${st.cur.id}/files_index.json`).then(x => { st.fidx = st.fidx || {}; st.fidx[st.cur.id] = x || {}; }).catch(() => null)]);
     else await Promise.all(active().map(c => Promise.all([Flashcards.summary(c).catch(() => null), loadMeta(c)])));
     render();
   }
@@ -93,10 +96,10 @@ const Courses = (() => {
     const trans = st.trans[c.id] || [];
     const others = (st.files[c.id] || []).filter(f => !/\.json$/.test(f.name) && ![c.notes_file, cheatName(c)].some(n => f.name.startsWith(n + ".")));
     const waiting = sess.filter(x => ["needs_resources", "later"].includes(x.status)).length;
-    const doc = (title, docx, pdf, what, empty) => `<div class="cbox c-doc"><div class="c-doc-h">${title}</div>
-      ${docx || pdf ? `<div class="c-doc-b">${docx ? `<a class="btn primary" href="${openWord(c, what)}" data-cword="${what}">Open in Word</a>` : ""}
-        ${pdf ? `<button class="btn" data-cprint="${esc(pdf.path)}" data-what="${what}">Print</button>` : ""}
-        ${docx ? `<button class="btn ghost mini" data-cget="${esc(docx.path)}" title="Download the Word file">↓</button>` : ""}</div>` : `<div class="muted small">${empty}</div>`}</div>`;
+    const doc = (title, docx, pdf, what, empty) => `<div class="cbox c-doc ${pdf ? "clickable" : ""} ${st.view === what ? "on" : ""}" ${pdf ? `data-cprev="${what}"` : ""}><div class="c-doc-h">${title}${pdf ? `<span class="muted small">${st.view === what ? "hide" : "preview"}</span>` : ""}</div>
+      ${docx || pdf ? `<div class="c-doc-b">${docx && !IPHONE ? `<a class="btn mini" href="${openWord(c, what)}" data-cword="${what}">Edit</a>` : ""}
+        ${pdf ? `<button class="btn mini" data-cprint="${esc(pdf.path)}" data-what="${what}">Print</button>` : ""}
+        ${(st.meta || {})[c.id] && (st.meta[c.id].lectures) && what === "notes" ? `<span class="muted small">${st.meta[c.id].lectures} lectures</span>` : ""}</div>` : `<div class="muted small">${empty}</div>`}</div>`;
     $("courses-body").innerHTML = `${head}
       <div class="cbox course-head">
         <div class="ch-info">
@@ -112,26 +115,51 @@ const Courses = (() => {
           ${fc && fc.total ? `<div class="c-doc-b"><a class="btn primary" href="#courses/${esc(c.id)}/cards">Study${fc.due + fc.nw ? ` · ${fc.due + fc.nw}` : ""}</a><span class="muted small">${fc.due} to review · ${fc.nw} new · ${fc.total} cards</span></div>`
             : `<div class="muted small">Built from the notes, one card per block.</div>`}</div>
       </div>
-      ${ask ? resPanel(c, ask) : ""}
+      ${st.view ? `<div class="cbox c-prev"><div id="c-prev-pages"><div class="muted small">Loading the PDF…</div></div></div>` : ""}
       ${st.addPast ? pastForm(c) : ""}
-      <details class="cbox c-sess" ${waiting || st.open || st.addPast ? "open" : ""}><summary><b>Sessions & resources</b> <span class="muted small">${sess.length} class${sess.length === 1 ? "" : "es"}${waiting ? ` · ${waiting} waiting for resources` : ""}</span></summary>
-        <div class="card-h"><span class="grow"></span><label class="btn mini">+ Add files<input type="file" id="c-files" multiple accept=".pdf,.docx,.doc,.pptx,.xlsx,.md" hidden></label><button class="btn mini" data-cpast>+ Add a past class</button></div>
-        ${sess.length ? sess.map(x => { const tr = trans.find(t => t.name.startsWith(x.id)); return `<div class="row cfile"><span class="cf-ico">🎙</span>
-            <span class="cf-n">${esc(fmtD(x.date))} · ${esc(x.start)}${x.minutes ? ` · ${x.minutes} min` : ""}</span>
-            <span class="pill ${tr ? "ok" : ""}">${tr ? "✓ transcript" : x.manual ? "no transcript" : "⏳ transcribing on your Mac"}</span>
-            <span class="pill">${(x.files || []).length} resource${(x.files || []).length === 1 ? "" : "s"}</span>
-            <span class="pill ${x.status === "done" ? "ok" : ""}">${SLBL[x.status] || x.status}</span><span class="grow"></span>
-            ${!tr && !["done", "building"].includes(x.status) ? `<button class="btn mini" data-ctrans="${esc(x.id)}">Add transcript</button>` : ""}
-            ${!["done", "building"].includes(x.status) ? `<button class="btn mini" data-cres="${esc(x.id)}">Add resources</button>` : ""}
-            ${tr ? `<button class="btn mini" data-ccopy="${esc(tr.path)}">Copy text</button><button class="btn mini" data-ctxt="${esc(tr.path)}">.txt</button>` : ""}</div>`; }).join("")
-          : `<div class="empty">No class yet. Press ● Record at the start of the class, or add a past class.</div>`}
-        ${others.length ? `<div class="c-others">${others.map(f => `<div class="row cfile"><span class="cf-ico">${/\.pdf$/i.test(f.name) ? "📕" : "📄"}</span><span class="cf-n">${esc(f.name)}</span><span class="muted small">${kb(f.size || 0)}</span><span class="grow"></span>
-          ${/\.pdf$/i.test(f.name) ? `<button class="btn mini" data-cview="${esc(f.path)}">Open</button>` : ""}<button class="btn mini" data-cget="${esc(f.path)}">↓</button></div>`).join("")}</div>` : ""}
-      </details>`;
+      ${classesBox(c)}
+      ${folderBox(c)}`;
     if (st.rec && st.rec.course === c.id) tick();
   }
 
   // Today: what matters for school now, in one screen
+
+  /* the course's classes, one line per day: how many classes, audio, paper notes, notes written */
+  function classesBox(c) {
+    const T = today(), by = new Map();
+    classes(c).filter(x => x.date <= T && !(x.exam || /exam/i.test(x.title))).forEach(x => { if (!by.has(x.date)) by.set(x.date, []); by.get(x.date).push(x); });
+    const days = [...by].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 12);
+    if (!days.length) return "";
+    const row = ([d, cls]) => { const day = dayOf(c, d), au = cls.map(x => audioOf(c, x)), ok = au.filter(a => a.k === "ok").length;
+      const st_ = day.status === "done" ? `<span class="st st-ok">✓ lecture ${day.lecture || ""}</span>` : day.status === "waiting" ? `<span class="st st-miss">waiting: ${esc((day.missing || []).join(", "))}</span>` : day.status === "building" ? `<span class="st st-wait">being written</span>` : d === T ? `<span class="st">today</span>` : `<span class="st">not written</span>`;
+      return `<div class="cday-row"><b>${esc(fmtD(d))}</b><span class="muted small">${cls.length} class${cls.length > 1 ? "es" : ""} · audio ${ok}/${cls.length}${day.paper === "yes" ? " · paper notes" : ""}</span>${st_}</div>`; };
+    return `<details class="cbox c-sess"><summary><b>Classes</b> <span class="muted small">${days.length} day${days.length > 1 ? "s" : ""}</span></summary>${days.map(row).join("")}
+      <button class="linkbtn" data-cpast>+ Add a class recorded elsewhere</button></details>`;
+  }
+  /* what's in the course folder on the Mac (written by the Mac every 20 min): click a file to open it on the Mac */
+  const ICO = n => /\.pdf$/i.test(n) ? "PDF" : /\.(docx?|pages)$/i.test(n) ? "DOC" : /\.(pptx?|key)$/i.test(n) ? "PPT" : /\.(xlsx?|csv)$/i.test(n) ? "XLS" : /\.(py|ipynb|r)$/i.test(n) ? "PY" : /\.(jpe?g|png|heic)$/i.test(n) ? "IMG" : /\.(m4a|mp3|wav|mp4)$/i.test(n) ? "AUD" : "TXT";
+  function folderBox(c) {
+    const fx = (st.fidx || {})[c.id]; if (!fx || !fx.groups) return `<div class="cbox c-sess"><b>Your folder</b> <span class="muted small">your Mac sends the list of files within 20 minutes</span></div>`;
+    const grp = g => `<details class="c-fold"><summary>${esc(g.name)} <span class="muted small">${g.count}</span></summary>
+      ${g.files.map(f => `<a class="c-file" ${IPHONE ? "" : `href="myapp://open?course=${encodeURIComponent(c.id)}&what=file&path=${encodeURIComponent(f.path)}"`} title="${IPHONE ? "Open it on your Mac" : "Open on your Mac"}"><span class="c-ico">${ICO(f.name)}</span><span class="c-fn">${esc(f.name)}</span><span class="muted small">${esc(f.dir || "")}</span></a>`).join("") || '<div class="muted small">Empty</div>'}</details>`;
+    return `<div class="cbox c-sess"><div class="c-doc-h">Your folder <span class="muted small">${esc(fx.folder || "")} · updated ${esc(new Date(fx.updated).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}</span></div>${fx.groups.map(grp).join("")}</div>`;
+  }
+  /* the PDF shown in MyApp (pdf.js, works on iPhone too) */
+  async function paintPdf(path) {
+    const box = $("c-prev-pages"); if (!box) return;
+    try {
+      if (!window.pdfjsLib) await new Promise((ok, ko) => { const sc = document.createElement("script"); sc.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"; sc.onload = ok; sc.onerror = ko; document.head.appendChild(sc); });
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      const data = await blobOf(path), pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await data.arrayBuffer()) }).promise;
+      box.innerHTML = ""; const W = Math.min(box.clientWidth || 800, 900), dpr = Math.min(2, window.devicePixelRatio || 1);
+      for (let i = 1; i <= pdf.numPages; i++) {
+        if (!$("c-prev-pages") || st.viewPath !== path) return;
+        const pg = await pdf.getPage(i), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: W / v0.width * dpr });
+        const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height; cv.style.width = W + "px"; cv.className = "c-page";
+        box.appendChild(cv); await pg.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
+      }
+    } catch (e) { if (box) box.innerHTML = `<div class="muted small">Couldn't show the PDF (${esc(e.message || e)}). Use Print to open it.</div>`; }
+  }
 
   /* Today: one card per course that has classes today. Each class shows its audio; the day shows your paper notes, the K2 check
      and when the notes will be written. The notes are written once per course and per day, after its last class
@@ -362,6 +390,9 @@ const Courses = (() => {
       const m = (st.meta || {})[st.cur ? st.cur.id : ""] || {}, w = pr.dataset.what;
       if ((m[w + "_docx_at"] || "") > (m[w + "_pdf_at"] || "")) return toast("Your last Word changes are being turned into the PDF (about a minute). Try again in a moment.", false);
       return openPdf(pr.dataset.cprint); }
+    const pv = e.target.closest("[data-cprev]"); if (pv && !e.target.closest("a, button")) { const w = pv.dataset.cprev, c = st.cur;
+      st.view = st.view === w ? null : w; const f = fileOf(c, w === "notes" ? c.notes_file : cheatName(c), "pdf"); st.viewPath = f && st.view ? f.path : null;
+      await render(); if (st.viewPath) paintPdf(st.viewPath); return; }
     const wo = e.target.closest("[data-cword]"); if (wo) { try { localStorage.setItem("myapp.opener.tried", "1"); } catch {} return; }   // myapp:// link: your Mac opens the file in Word
     const co = e.target.closest("[data-copen]"); if (co) { st.open = co.dataset.copen; return; }
     if (e.target.closest("#fc-area")) return Flashcards.click(e, st.cur, render);

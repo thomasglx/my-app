@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 87
+VERSION = 88
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -2626,6 +2626,11 @@ def handle_open(url):
         notify("MyApp", "This course isn't on your Mac yet: wait a minute and try again."); return
     base = os.path.join(SKEMA_ROOT, c["folder"])
     if what == "folder": subprocess.run(["/usr/bin/open", base]); return
+    if what == "file":                                   # a file of the course folder (the overview in MyApp)
+        rel = (q.get("path") or [""])[0]; fp = os.path.normpath(os.path.join(base, rel))
+        if not fp.startswith(os.path.normpath(base) + os.sep) or not os.path.exists(fp):
+            notify("MyApp", "This file isn't in the course folder any more."); return
+        subprocess.run(["/usr/bin/open", fp]); return
     name = c.get("notes_file", "") if what == "notes" else c.get("cheat_file", "")
     p = os.path.join(base, "1 Notes", name + ".docx")
     if not os.path.exists(p):
@@ -2757,6 +2762,45 @@ def k2_for_notes(state, man):
         files.sort(key=lambda r: r["at"], reverse=True)
         gh_update(f"state/courses/{cid}/k2_index.json", lambda d, files=files: {"checked_at": iso(datetime.now(timezone.utc)), "files": files[:300]},
                   f"MyCourses: K2 checked ({cid})")
+
+
+def course_files(state):
+    """What's in each course folder on the Mac (1 Notes … 6 Flashcards), for the overview in MyApp → Courses.
+       Names, sizes and dates only: the files themselves stay on the Mac. Written when something changed (every 20 min)."""
+    if time.time() - state.get("cf_at", 0) < 1200: return state.get("cf_status", "ok")
+    state["cf_at"] = time.time(); sigs = state.setdefault("cf_sig", {}); n = 0
+    for cid, folder in (state.get("course_folders") or {}).items():
+        base = os.path.join(SKEMA_ROOT, folder)
+        if not os.path.isdir(base): continue
+        groups = []
+        for sub in sorted(os.listdir(base)):
+            sp = os.path.join(base, sub)
+            if sub.startswith((".", "~$")) or not os.path.isdir(sp): continue
+            files = []
+            for root, dirs, fs in os.walk(sp):
+                dirs[:] = [d for d in dirs if not d.startswith((".", "_Previous"))]
+                if root[len(sp):].count(os.sep) > 3: continue
+                for f in fs:
+                    if f.startswith((".", "~$")) or f.endswith(".webloc"): continue
+                    fp = os.path.join(root, f)
+                    try: stt = os.stat(fp)
+                    except OSError: continue
+                    files.append({"name": f, "path": os.path.relpath(fp, base), "dir": os.path.relpath(root, sp) if root != sp else "",
+                                  "size": stt.st_size, "mtime": datetime.fromtimestamp(stt.st_mtime).strftime("%Y-%m-%d")})
+            files.sort(key=lambda x: (x["dir"], x["name"].lower()))
+            groups.append({"name": sub, "files": files[:400], "count": len(files)})
+        loose = [f for f in sorted(os.listdir(base)) if os.path.isfile(os.path.join(base, f)) and not f.startswith((".", "~$"))]
+        if loose: groups.append({"name": "(in the course folder)", "files": [{"name": f, "path": f, "dir": "", "size": os.path.getsize(os.path.join(base, f)), "mtime": ""} for f in loose], "count": len(loose)})
+        sig = hashlib.sha1(json.dumps(groups).encode()).hexdigest()
+        if sigs.get(cid) == sig: continue
+        try:
+            cur = gh(f"state/courses/{cid}/files_index.json")
+            gh_put(f"state/courses/{cid}/files_index.json", {"updated": iso(datetime.now(timezone.utc)), "folder": folder, "groups": groups},
+                   f"MyCourses: your {folder} folder", sha=(cur or {}).get("sha") if isinstance(cur, dict) else None)
+            sigs[cid] = sig; n += 1
+        except Exception as e: log("course files index failed:", cid, repr(e)[:150])
+    state["cf_status"] = f"ok ({n} folders updated)"
+    return state["cf_status"]
 
 
 def notes_sync(state):
@@ -4096,6 +4140,7 @@ def main():
         sources["notes_word"] = notes_sync(state)
         sources["notes_skill"] = skill_sync(state)
         sources["class_days"] = class_days(state)
+        sources["course_files"] = course_files(state)
     except Exception as e:
         sources["notes_word"] = "error: " + str(e)[:120]; log("notes sync failed:", repr(e)[:300])
     try:
