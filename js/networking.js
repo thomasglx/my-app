@@ -1529,11 +1529,21 @@ const Networking = (() => {
       return `<div class="xp ${/present|aujourd/i.test(dates(e)) ? "now" : ""}" title="${esc([e[0], org(e), place(e)].filter(Boolean).join(" · "))}"><b>${esc(firm.replace(/\s+(Bank|Group|SA|S\.A\.|plc|Inc\.?|Ltd)$/i, ""))}</b><span class="xp-r">${esc(role)}</span><span class="xp-y">${(y => `<span>${esc(y[0] || "")}</span><span>${y[1] ? "– " + esc(y[1]) : ""}</span>`)(yrs(e).split(/\s+–\s+/))}</span></div>`; };
     // a real job / school has dates; description lines ("- Contribution to…", "• Writing…") are never a line of their own
     const real = e => !junk(e) && !/^\s*[-–•·*]/.test(e[0]) && String(e[0]).length <= 90 && !!yrs(e);
-    const jobs = (S.EXPERIENCE || []).filter(real), schools = (S.EDUCATION || []).filter(real);
+    // a job with its description lines: entries that aren't a job ("- Contribution to…") belong to the job above them
+    const groups = arr => { const g = []; (arr || []).forEach(e => { if (real(e)) g.push({ e, more: [] }); else if (g.length && !junk(e)) g[g.length - 1].more.push(...e); }); return g; };
+    const det = st.cardPanel && st.cardPanel.k === "profall";
+    const clean = l => String(l).replace(/^\s*[-–•·*]\s*/, "").replace(/\s*…\s*(more|voir plus)$/i, "…").trim();
+    const detail = (g, school) => { if (!det) return "";
+      const e = g.e, pl = place(e), lines = [...e.slice(1).filter((l, i) => i > (school ? 0 : 0) && !isD(l) && l !== e[1] && l !== (e.find((x, k) => k > 1 && !isD(x) && /,|France|London|Paris|Genève|Geneva|Luxembourg|Remote|On-site|Hybrid/i.test(x) && x.length < 60) || "") && !/^(full-time|part-time|internship|apprenticeship|cdi|cdd|stage|alternance)$/i.test(l)), ...g.more]
+        .map(clean).filter(l => l && l.length > 2 && !/^skills?:|^compétences/i.test(l));
+      return pl || lines.length ? `<div class="xp-det">${pl ? `<div class="xp-pl">${esc(pl)}</div>` : ""}${lines.map(l => `<div class="xp-l">${esc(l)}</div>`).join("")}</div>` : ""; };
+    const jobs = groups(S.EXPERIENCE), schools = groups(S.EDUCATION);
+    const other = det ? ["CERTIFICATIONS", "LANGUAGES", "AWARDS", "VOLUNTEERING", "PROJECTS"].filter(k => (S[k] || []).length).map(k =>
+      `<div class="pc5-h sub">${k.charAt(0) + k.slice(1).toLowerCase()}</div><div class="xbs">${S[k].filter(e => !junk(e)).slice(0, 8).map(e => `<div class="xo"><b>${esc(e[0])}</b>${e[1] ? `<span class="xp-r">${esc(e[1])}</span>` : ""}</div>`).join("")}</div>`).join("") : "";
     const links = linksOf(p, f.hooks);
     void open;
-    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs">${jobs.map(e => bub(e)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs">${schools.map(e => bub(e, true)).join("")}</div>` : ""}
-        <button class="linkbtn" data-cpanel="profall">${st.cardPanel && st.cardPanel.k === "profall" ? "Hide details" : "Full details"}</button>${st.cardPanel && st.cardPanel.k === "profall" ? `<div class="cpanel">${fullProfile(p, f)}</div>` : ""}</div>`;
+    return `<div class="pfold">${links.length ? `<div class="pc5-h">In common</div><div class="plinks">${links.join(" ")}</div>` : ""}${jobs.length ? `<div class="pc5-h">Experience</div><div class="xbs ${det ? "det" : ""}">${jobs.map(g => bub(g.e) + detail(g)).join("")}</div>` : ""}${schools.length ? `<div class="pc5-h sub">Education</div><div class="xbs ${det ? "det" : ""}">${schools.map(g => bub(g.e, true) + detail(g, true)).join("")}</div>` : ""}${other}
+        <button class="linkbtn" data-cpanel="profall">${det ? "Hide details" : "Full details"}</button></div>`;
   }
   // the whole LinkedIn profile at once: every job, school, certification (nothing folded, no raw text)
   function fullProfile(p, f) {
