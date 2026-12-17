@@ -54,6 +54,8 @@ const Networking = (() => {
   // ------------------------------------------------------------ data
   async function load() {
     const inj = window.__MYAPP_PREVIEW_NET__;
+    // your day (classes, exams, calls, fixed blocks), shown on the right of Today and Calls
+    [st.plan, st.tt, st.tdState] = await Promise.all(["state/day_plan.json", "state/timetable.json", "state/todo_state.json"].map(f => GH.readJson(f).catch(() => null)));
     if (inj) { Object.assign(st, { notes: inj.notes || [], advice: inj.advice || null, base: inj.base, ov: inj.ov || {}, prompts: inj.prompts, profiles: inj.profiles || {}, offers: inj.offers, inbox: inj.inbox || null, ai: inj.ai || {}, threads: inj.threads || {}, others: inj.others || {}, offerOv: inj.offerOv || {}, liFilters: inj.liFilters || {} });
       [st.appliedList, st.careers] = await Promise.all([GH.readJson("state/applied.json").catch(() => []), GH.readJson("state/detect.json").catch(() => ({}))]); return model(); }
     st.loadedAt = Date.now();
@@ -730,13 +732,53 @@ const Networking = (() => {
     const sub = k => { const xs = ready.filter(x => x.b === k);
       if (k === "requests") { const names = [...xs.map(x => x.p.name.split(" ")[0]), ...firms.map(f => String(f.firm).split(" · ")[0])]; return names.length ? names.slice(0, 3).map(esc).join(", ") + (names.length > 3 ? "…" : "") : "Done"; }
       return xs.length ? xs.slice(0, 2).map(x => esc(x.p.name.split(" ")[0])).join(", ") + (xs.length > 2 ? "…" : "") : "Done"; };
-    const hot = BLOCKS.find(([k]) => cnt(k))?.[0];
-    const tiles = BLOCKS.map(([k, label]) => { const n = cnt(k);
-      return `<button class="dk-tile ${n ? "" : "done"} ${k === hot && k === "reply" ? "hot" : ""}" ${n ? `data-block="${k}"` : "disabled"}><span class="dk-tk">${label}</span><span class="dk-tn">${n}</span><span class="dk-ts">${sub(k)}</span><span class="dk-tgo">${n ? "→" : "✓"}</span></button>`; }).join("");
-    const any = ready.length + firms.length;
-    return `<div class="deck wide">${warn}${prepBar}<div class="dk-grid">${tiles}</div>
-      ${any ? `<div class="dk-allrow"><button class="dk-all" data-block="all">Do everything in order →</button></div>` : `<div class="dk-alldone">${deckDone() ? deckDone() + " done today. " : ""}Nothing left for now.</div>`}</div>`;
+    const any = ready.length + firms.length, open = BLOCKS.filter(([k]) => cnt(k)), done = BLOCKS.filter(([k]) => !cnt(k));
+    const go = `<span class="dk-go">→</span>`;
+    const rows = open.map(([k, label]) => `<button class="dk-row" data-block="${k}"><span class="dk-rn">${cnt(k)}</span><span class="dk-rt"><b>${label}</b><span>${sub(k)}</span></span>${go}</button>`).join("");
+    const doneLine = done.length ? `<div class="dk-doneline">${done.map(([, l]) => `<span>✓ ${l}</span>`).join("")}</div>` : "";
+    return `<div class="tw">${warn}<div class="tw-main">${prepBar}${rows}${doneLine}
+      ${any ? `<button class="dk-all wide" data-block="all">Do everything in order →</button>` : `<div class="dk-alldone">${deckDone() ? deckDone() + " done today. " : ""}Nothing left for now.</div>`}</div>
+      <div class="tw-side">${daySide()}${callsSide()}${limitsSide()}${weekSide()}</div></div>`;
   };
+  // people who, in the last 10 days, wrote to you about a call ("dispo à 11h30", "je peux t'appeler", their number) and have no
+  // time booked. Your own messages asking for a call don't count (17/12: Pierre Boyer showed up from your follow-up).
+  function toSchedule() {
+    const T = todayIso(), schedX = st.ov.sched_x || {}, tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
+    const CALLW = /\b(call|calls|appel|appeler|s'appeler|t'appeler|vous appeler|s’appeler|t’appeler|dispo|disponible|créneau|téléphone|numéro|whatsapp)\b|(?:\+33|0)\s*[67](?:[\s.]*\d\d){4}/i;
+    return st.m.P.filter(p => !["call", "call_log", "thanks", "closed"].includes(p.st.stage) && !p.passive && !schedX[p.id] && !tbc.some(x => x.p.id === p.id)
+      && !(p.st.s.callDone && NetEngine.diff(NetEngine.day(p.st.s.callDone.at), T) < 10)).map(p => {
+        const m = p.evs.filter(e => e.type === "message_received" && e.text && NetEngine.diff(NetEngine.day(e.at), T) <= 10);
+        const hit = m.filter(e => CALLW.test(e.text)).slice(-1)[0];
+        return hit && { p, e: m.slice(-1)[0] };
+      }).filter(Boolean);
+  }
+  // the right column (Today, Calls): your day, your calls, your LinkedIn volume, your week
+  const hmNow = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+  function daySide() {
+    if (typeof Planner === "undefined" || !st.plan) return "";
+    let b = []; try { b = Planner.buildDay(st.plan, st.tt, calls().filter(c => !c.allday), st.tdState, todayIso(), todayIso(), hmNow()).blocks || []; } catch (e) { console.error(e); }
+    b = b.filter(x => Planner.isFixed(x) || ["class", "exam", "call"].includes(x.kind)).sort((a, c) => Planner.m(a.start) - Planner.m(c.start));
+    const now = hmNow(), rows = b.map(x => `<div class="sd-r ${Planner.m(x.end) <= now ? "past" : ""}"><span>${esc(x.start)}</span><b>${esc(String(x.title || "").replace(/\s*\(.*\)$/, ""))}</b></div>`).join("");
+    return `<a class="sd-card" href="#todo"><div class="sd-h">${esc(new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" }))}</div>${rows || `<div class="sd-e">Nothing fixed today</div>`}</a>`;
+  }
+  function callsSide() {
+    const T = todayIso(), up = calls().filter(c => !c.allday && !c.tentative && c.at.slice(0, 10) >= T).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 3);
+    const sch = st.m.P.filter(p => p.st.stage === "call" && !(p.st.s.callBooked && /T\d\d/.test(p.st.s.callBooked.call_at || ""))).length + toSchedule().length;
+    if (!up.length && !sch) return "";
+    const rows = up.map(c => `<div class="sd-r"><span>${esc(c.at.slice(0, 10) === T ? c.at.slice(11, 16) : new Date(c.at).toLocaleDateString("en-GB", { weekday: "short" }) + " " + c.at.slice(11, 16))}</span><b>${esc(c.name)}</b></div>`).join("");
+    return `<a class="sd-card" href="#networking/calls"><div class="sd-h">Calls</div>${rows}${sch ? `<div class="sd-l"><span>To schedule</span><span>${sch}</span></div>` : ""}</a>`;
+  }
+  function limitsSide() {
+    const c = st.m.counters, S = st.m.S;
+    const bar = (l, n, max) => `<div class="sd-l"><span>${l}</span><span class="${n > max ? "over" : ""}">${n} / ${max}</span></div><div class="sd-bar"><i style="width:${Math.min(100, Math.round(100 * n / Math.max(1, max)))}%"></i></div>`;
+    return `<div class="sd-card"><div class="sd-h">LinkedIn today</div>${bar("Cold messages", c.sentToday, S.messagesDayMax)}${bar("Requests", c.reqToday, S.requestsDayMax)}<div class="sd-l sm"><span>Requests · 7 days</span><span class="${c.req7d > S.requests7dMax ? "over" : ""}">${c.req7d} / ${S.requests7dMax}</span></div></div>`;
+  }
+  function weekSide() {
+    const T = todayIso(), d = new Date(T + "T12:00:00"), mon = new Date(d - ((d.getDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
+    const ev = st.m.P.flatMap(p => p.evs.map(e => ({ ...e, pid: p.id }))).filter(e => e.at && NetEngine.day(e.at) >= mon);
+    const ppl = t => new Set(ev.filter(e => e.type === t).map(e => e.pid)).size;
+    return `<div class="sd-card"><div class="sd-h">This week</div><div class="sd-l"><span>Replies received</span><span>${ppl("message_received")}</span></div><div class="sd-l"><span>Accepted requests</span><span>${ppl("accepted")}</span></div><div class="sd-l"><span>Calls done</span><span>${st.m.P.filter(p => p.st.s.callDone && NetEngine.day(p.st.s.callDone.at) >= mon && NetEngine.day(p.st.s.callDone.at) <= T).length}</span></div></div>`;
+  }
   function deckView(D) {
     const k = st.deckBlock, order = BLOCKS.map(b => b[0]);
     const list = (k === "all" ? D.ready.slice().sort((a, b) => order.indexOf(a.b) - order.indexOf(b.b)) : D.ready.filter(x => x.b === k));
@@ -1013,14 +1055,7 @@ const Networking = (() => {
       return `<div class="cl-r"><div class="cl-rt"><b>${esc(tm(at))}</b><span>${esc(dayL(NetEngine.day(at)))}</span></div><div class="cl-g"><div class="cl-rn" data-person="${esc(p.id)}">${esc(p.name)} <span>· ${esc(firmCase(p.firm || ""))}</span></div></div></div>`; }).join("")}</div>`);
     // 2. to schedule: they agreed, no time yet; times you proposed, not confirmed
     // a call talked about in the last 10 days ("dispo à 11h30", "envoie-moi ton numéro", "on s'appelle"…) with no time booked
-    const CALLW = /\b(call|calls|appel|appeler|s'appeler|t'appeler|vous appeler|s’appeler|t’appeler|dispo|disponible|créneau|téléphone|numéro|whatsapp)\b/i, schedX = st.ov.sched_x || {};
-    const talk = all.filter(p => !["call", "call_log", "thanks", "closed"].includes(p.st.stage) && !p.passive && !schedX[p.id] && !tbc.some(x => x.p.id === p.id)
-      && !(p.st.s.callDone && NetEngine.diff(NetEngine.day(p.st.s.callDone.at), T) < 10)).map(p => {
-        const m = p.evs.filter(e => /message_(sent|received)/.test(e.type) && e.text && NetEngine.diff(NetEngine.day(e.at), T) <= 10).slice(-4);
-        const hit = m.filter(e => CALLW.test(e.text)).slice(-1)[0];
-        const got = m.filter(e => e.type === "message_received").slice(-1)[0];
-        return hit && got && { p, e: got };      // only people who answered you: your own outreach asking for a call doesn't count
-      }).filter(Boolean);
+    const talk = toSchedule();
     const sched = [...noTime.map(p => ({ p, k: "set" })), ...talk.map(x => ({ p: x.p, k: "talk", e: x.e })), ...tbc.map(x => ({ p: x.p, k: "tbc", x }))];
     if (sched.length) out.push(`<div class="cl-h">To schedule</div><div class="cl-card">${sched.map(({ p, k, x, e }) => {
       const ck = "calldt:" + p.id, sub = k === "tbc" ? `You proposed ${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || x.at.slice(11))}`
