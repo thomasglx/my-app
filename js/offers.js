@@ -19,7 +19,8 @@ const Offers = (() => {
   const TABS = [
     { id: "todo",     label: "To apply",    match: s => s === "apply" },
     { id: "progress", label: "In progress", match: s => ["applied", "online_test", "interview", "offer"].includes(s) },
-    { id: "done",     label: "Closed",      match: s => ["rejected", "not_applicable", "not_interested", "closed"].includes(s) },
+    { id: "refused",  label: "Refused",     match: s => s === "rejected" },
+    { id: "done",     label: "Closed",      match: s => ["not_applicable", "not_interested", "closed"].includes(s) },
     { id: "all",      label: "All",         match: () => true },
   ];
   const BANDS = { A: "Equity & buy-side", B: "Credit & fixed income", C: "Deals & other", D: "Private banking", E: "Risk" };
@@ -475,26 +476,15 @@ const Offers = (() => {
     const acts = openActions();
     $("nav-actions").textContent = acts.length || "";
     if (!acts.length) { $("actions").innerHTML = ""; return; }
-    $("actions").innerHTML = `<h2 class="actions-head">Action needed<span class="count">${acts.length}</span></h2>` +
-      `<div class="actions-grid">` + acts.map(a => {
-        let dl = `<span class="deadline none">No deadline found, check the e-mail</span>`;
-        if (a.deadline) {
-          const h = (new Date(a.deadline) - Date.now()) / 3.6e6;
-          const left = h < 0 ? "deadline passed" : h < 24 ? `${Math.max(1, Math.round(h))} h left` : `${Math.floor(h / 24)} day${h >= 48 ? "s" : ""} left`;
-          dl = `<span class="deadline ${h < 48 ? "urgent" : ""}">Due ${esc(fmtDateTime(a.deadline))} · ${left}</span>`;
-        }
-        return `<article class="action">
-          <div class="action-type">${esc(a.label)}</div>
-          <div class="company">${esc(a.company || "Unknown firm")}</div>
-          <div class="title">${esc(cleanTitle(a.title, a.company))}</div>
-          ${dl}
-          <div class="action-btns">
-            ${a.email_url ? `<a class="btn ghost" href="${esc(a.email_url)}" target="_blank" rel="noopener">Open e-mail ↗</a>` : ""}
-            <button class="btn primary" data-done="${esc(a.action_id)}">Done ✓</button>
-          </div>
-          <button class="card-x" data-wrong="${esc(a.action_id)}" title="Wrong: this e-mail doesn't ask you to do anything (e.g. a simple application confirmation). Removes it here and in Networking → Interviews.">✕</button>
-        </article>`;
-      }).join("") + `</div>`;
+    // one line per thing to do (HireVue · J.P. Morgan · Due 19 Dec): the line opens the e-mail with the link, ○ = done, ✕ = wrong
+    $("actions").innerHTML = `<div class="acts">` + acts.map(a => {
+      const h = a.deadline ? (new Date(a.deadline) - Date.now()) / 3.6e6 : null;
+      const due = h === null ? `<span class="act-due">No deadline</span>` : `<span class="act-due ${h < 48 ? "urgent" : ""}">${h < 0 ? "Passed" : "Due " + esc(new Date(a.deadline).toLocaleDateString("en-GB", { day: "numeric", month: "short" }))}</span>`;
+      const what = `<b>${esc(String(a.label || "").split(" / ")[0].replace(/^(do|complete|finish|take)\s+(the\s+)?/i, ""))}</b> · ${esc(a.company || "")}`;
+      return `<div class="act-r"><button class="act-o" data-done="${esc(a.action_id)}" title="Done"></button>
+        ${a.email_url ? `<a class="act-l" href="${esc(a.email_url)}" target="_blank" rel="noopener">${what}<span class="act-go">↗</span></a>` : `<span class="act-l">${what}</span>`}
+        ${due}<button class="act-x" data-wrong="${esc(a.action_id)}" title="Not an action">✕</button></div>`;
+    }).join("") + `</div>`;
   }
 
   function render() { if (!state.exp) return; renderHead(); renderActions(); renderToolbar(); renderList(); }

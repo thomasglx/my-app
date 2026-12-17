@@ -742,6 +742,7 @@ const Networking = (() => {
   };
   // people who, in the last 10 days, wrote to you about a call ("dispo à 11h30", "je peux t'appeler", their number) and have no
   // time booked. Your own messages asking for a call don't count (17/12: Pierre Boyer showed up from your follow-up).
+  const CAL_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>`;
   function toSchedule() {
     const T = todayIso(), schedX = st.ov.sched_x || {}, tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
     const CALLW = /\b(call|calls|appel|appeler|s'appeler|t'appeler|vous appeler|s’appeler|t’appeler|dispo|disponible|créneau|téléphone|numéro|whatsapp)\b|(?:\+33|0)\s*[67](?:[\s.]*\d\d){4}/i;
@@ -1057,13 +1058,14 @@ const Networking = (() => {
     // a call talked about in the last 10 days ("dispo à 11h30", "envoie-moi ton numéro", "on s'appelle"…) with no time booked
     const talk = toSchedule();
     const sched = [...noTime.map(p => ({ p, k: "set" })), ...talk.map(x => ({ p: x.p, k: "talk", e: x.e })), ...tbc.map(x => ({ p: x.p, k: "tbc", x }))];
-    if (sched.length) out.push(`<div class="cl-h">To schedule</div><div class="cl-card">${sched.map(({ p, k, x, e }) => {
-      const ck = "calldt:" + p.id, sub = k === "tbc" ? `You proposed ${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || x.at.slice(11))}`
-        : k === "talk" ? `${e.type === "message_received" ? "" : "You: "}“${esc(e.text.replace(/\s+/g, " ").replace(/^(hello|bonjour|salut|hi)\s+\S+,?\s*/i, "").slice(0, 90))}” · ${esc(fmt(e.at))}` : esc(p.st.info || "Agreed to a call");
-      return `<div class="cl-r"><div class="cl-g"><div class="cl-rn" data-person="${esc(p.id)}">${esc(p.name)} <span>· ${esc(firmCase(p.firm || ""))}</span></div><div class="cl-s">${sub}</div>
-        ${st.open === ck ? `<input type="datetime-local" class="dt" data-calldt="${esc(p.id)}">` : ""}</div>
-        ${k === "tbc" ? `<button class="pill-2" data-tbcx="${esc(x.key)}">✕</button><button class="pill-2" data-tbc="${esc(x.key)}" data-pid="${esc(p.id)}" data-at="${esc(x.at)}">Confirmed</button>`
-          : `${k === "talk" ? `<button class="cl-x" data-schedx="${esc(p.id)}" title="No call to schedule">✕</button>` : ""}<button class="pill-2" data-open="${esc(ck)}">Set time</button>`}</div>`; }).join("")}</div>`);
+    // one line each: Write (Claude's message to fix the call), the calendar (you set the day and time yourself), ✕ (no call)
+    if (sched.length) out.push(`<div class="cl-h">To schedule</div><div class="cl-card">${sched.map(({ p, k, x }) => {
+      const ck = "calldt:" + p.id, wk = "schedw:" + p.id, task = { id: "sched_" + p.id, kind: "message", text: "Fix the call" };
+      const xBtn = k === "tbc" ? `<button class="cl-x" data-tbcx="${esc(x.key)}" title="Remove">✕</button>` : k === "talk" ? `<button class="cl-x" data-schedx="${esc(p.id)}" title="Remove">✕</button>` : `<button class="cl-x" data-act="call-missed" data-pid="${esc(p.id)}" title="Remove">✕</button>`;
+      return `<div class="cl-r cl-sr"><div class="cl-g"><div class="cl-rn" data-person="${esc(p.id)}">${esc(p.name)} <span>· ${esc(firmCase(p.firm || ""))}</span></div></div>
+        ${xBtn}<button class="cl-cal ${st.open === ck ? "on" : ""}" data-open="${esc(ck)}" title="Set the day and time">${CAL_SVG}</button><button class="cl-w ${st.open === wk ? "on" : ""}" data-open="${esc(wk)}">${st.open === wk ? "Close" : "Write"}</button></div>
+        ${st.open === ck ? `<div class="cl-dt"><input type="datetime-local" class="dt" data-calldt="${esc(p.id)}"></div>` : ""}
+        ${st.open === wk ? `<div class="cl-comp">${composer(p, "task_sched", task)}</div>` : ""}`; }).join("")}</div>`);
     // did it happen? / recorded, recap coming
     const chk = [...log.map(p => ({ p, t: "Did it happen? " + fmtT(p.st.s.callBooked.call_at), b: `<button class="pill-2" data-act="call-missed" data-pid="${esc(p.id)}">No</button><button class="pill-2" data-act="call-done" data-pid="${esc(p.id)}">Yes</button>` })),
       ...recd.map(({ p, e }) => ({ p, t: `Recorded ${fmtT(e.at)} · recap coming`, b: `<button class="pill-2" data-act="rec-undo" data-pid="${esc(p.id)}" data-eid="${esc(e.id)}">Didn't happen</button>` }))];
@@ -1074,7 +1076,7 @@ const Networking = (() => {
     out.push(`<div class="cl-past-h">Past</div><div class="cl-tl">${shown.map(p => { const rc = recapsOf(p)[0];
       return `<div class="cl-pr"><span class="d">${esc((p.st.s.callDone.approx ? "~" : "") + fmt(p.st.s.callDone.at))}</span><span class="x" data-person="${esc(p.id)}"><b>${esc(p.name)}</b> · ${esc(firmCase(p.firm || ""))}</span>${rc ? `<a data-recapof="${esc(p.id)}">Recap ›</a>` : `<a class="miss" data-recapof="${esc(p.id)}">No recap</a>`}</div>`; }).join("") || `<div class="cl-pr"><span class="x">${q ? "No call matches." : "None yet."}</span></div>`}</div>
       <div class="cl-foot">${list.length > 6 && st.open !== "cl-all" && !q ? `<a data-open="cl-all">${list.length - 6} more</a> · ` : ""}<input class="cl-q" data-cdq placeholder="search" value="${esc(st.cdq || "")}"></div>`);
-    return `<div class="cl">${out.join("")}</div>`;
+    return `<div class="tw"><div class="cl">${out.join("")}</div><div class="tw-side">${daySide()}</div></div>`;
   };
   // the same Record button everywhere (Calls, Courses): red pill, first in the card; Stop at the same place while recording
   const recPill = (pid, on) => on ? `<button class="rec-pill on" data-rec="${esc(pid)}"><i></i>Stop</button>` : `<button class="rec-pill" data-rec="${esc(pid)}" ${st.rec ? "disabled" : ""}><i></i>Record</button>`;
@@ -2542,6 +2544,16 @@ const Networking = (() => {
           how: recapsOf(refP).slice(0, 1).map(r => String(r.text || "").slice(0, 3000))[0] || "" } : null },
         person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "",
                   how_known: p.how_known || "", context: p.context || [], civility: p.civility || "", email: p.email || "", introduced_by: p.introduced_by || "", introduced_firm: p.introduced_firm || "", introduced_why: p.introduced_why || "", introduced_call: p.introduced_call || "" },
+        profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "", agenda: [] };
+    }
+    // calls to fix (Calls › To schedule): one message to settle the day and time
+    for (const { p } of toSchedule()) {
+      const key = p.id + ":task_sched"; if (asked.has(key) || (st.ai || {})[key]) continue;
+      const prof = (st.profiles || {})[p.id], clean = prof && prof.text ? NetEngine.cleanProfile(prof.text, p.name).text : "", th = (st.threads || {})[p.id];
+      const conv = p.evs.filter(e => ["message_sent", "message_received", "call_booked", "note"].includes(e.type)).slice(-14).map(e => ({ at: e.at, type: e.type, channel: e.channel, text: (e.text || e.note || "").slice(0, 1500) }));
+      items[key] = { key, kind: "task", prompt_id: "task", form: NetEngine.form(p), channel: p.st.bestChannel, reason: "fix the call", at: nowIso(),
+        task: { text: "Settle the call: they agreed to talk. From the conversation, write the next message that fixes the day and time (answer what they proposed; if nothing precise, ask when they are available, never propose precise slots yourself). If they gave a phone number and Thomas said he'd write on WhatsApp, write the WhatsApp message.", why: "", from: "conversation", due: todayIso(), type: "message", event: "", referrer: null },
+        person: { id: p.id, name: p.name, title: p.title, firm: p.firm, lang: p.lang, seniority: p.seniority, alumni: p.alumni, relationship: p.relationship || "", civility: p.civility || "", email: p.email || "" },
         profile: clean.slice(0, 6000), conversation: conv, linkedin_thread: th && th.text ? th.text.slice(-6000) : "", agenda: [] };
     }
     const keys = Object.keys(items); if (!keys.length) return;
