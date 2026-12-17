@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 92
+VERSION = 93
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -3134,6 +3134,16 @@ def process_draft_requests(state):
     prompts = gh("state/networking_prompts.json", raw=True) or {}
     ptext = {x["id"]: x["versions"][-1]["text"] for x in prompts.get("prompts", [])}
     tries = state.setdefault("draft_tries", {})
+    # Thomas's corrections of earlier drafts (before → after, kept by MyApp when he sends): the next drafts follow them
+    edits = ((gh("state/networking_edits.json", raw=True) or {}).get("edits") or [])[-40:]
+    def corrections(kind):
+        pick = [e for e in edits if e.get("kind") == kind][-6:]
+        pick += [e for e in edits if e.get("kind") != kind][-max(0, 8 - len(pick)):] if len(pick) < 8 else []
+        if not pick: return ""
+        return ("\n\n## Ses dernières corrections de tes brouillons (avant → après)\n"
+                "Il a modifié ces messages avant de les envoyer. Repère ce qu'il change à chaque fois (ton, longueur, formules, ce qu'il retire "
+                "ou ajoute) et écris directement comme dans « après » : il ne doit plus avoir à faire ces corrections.\n" +
+                "\n".join(f"\n[{e.get('kind')} · {e.get('person','')}]\nAVANT :\n{str(e.get('before',''))[:1200]}\nAPRÈS :\n{str(e.get('after',''))[:1200]}" for e in pick))
     done, wrote = [], 0
     for k, it in list(reqs.items())[:6]:
         if k in drafts_doc.get("drafts", {}): done.append(k); continue
@@ -3141,6 +3151,7 @@ def process_draft_requests(state):
         tries[k] = tries.get(k, 0) + 1
         rules = TASK_RULES if it.get("kind") == "task" else COLD_RULES if it.get("kind") in ("first", "followup") else DRAFT_RULES
         system = rules + "\n\n## Son prompt « " + it.get("prompt_id", "reply") + " »\n" + ptext.get(it.get("prompt_id", "reply"), "")
+        system += corrections(it.get("kind") or "reply")
         user = json.dumps({k2: it.get(k2) for k2 in ("person", "form", "channel", "reason", "task", "profile", "in_common", "conversation", "linkedin_thread", "agenda") if it.get(k2) is not None}, ensure_ascii=False)
         user += "\n\nAujourd'hui : " + datetime.now().strftime("%A %d %B %Y, %H:%M") + " (heure de Paris)."
         try:

@@ -1953,6 +1953,14 @@ const Networking = (() => {
   }
 
   // ------------------------------------------------------------ actions
+  // what you changed in Claude's draft before sending it: kept (before → after) so the next drafts follow your corrections
+  const EDITS = "state/networking_edits.json";
+  function learnEdit(p, kind, text) {
+    const ai = bestAi(p, kind), sq = x => String(x || "").replace(/\s+/g, " ").trim();
+    if (!ai || !ai.text || sq(ai.text) === sq(text)) return;
+    const e = { at: nowIso(), kind: /^task_/.test(kind) ? "task" : kind, person: p.name, form: ai.form || "", before: ai.text, after: text };
+    save(EDITS, d => ({ ...(d || {}), edits: [...((d && d.edits) || []).slice(-79), e] }), "your correction kept");
+  }
   function onComposer(btn) {
     const box = btn.closest(".composer"), pid = box.dataset.pid, kind = box.dataset.kind, key = pid + ":" + kind;
     const text = box.querySelector(".comp-text").value, d = st.drafts[key] || {};
@@ -1961,6 +1969,7 @@ const Networking = (() => {
     if (btn.dataset.act === "handled") { st.open = pid + ":reply:skip"; return render(); }
     if (["send-li", "send-wa", "send-im", "send-em"].includes(btn.dataset.act)) {
       const p = person(pid); st.drafts[key] = { ...d, text };
+      if (p) learnEdit(p, kind, text);
       if (!p) { navigator.clipboard?.writeText(text).catch(() => {}); return toast("Copied", true); }
       if (btn.dataset.act === "send-im") { queueIMessage(p, text, kind); st.open = null; return render(); }
       if (btn.dataset.act === "send-li") {
