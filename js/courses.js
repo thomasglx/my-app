@@ -434,7 +434,7 @@ const Courses = (() => {
       const x = (st.sess[st.cur.id] || []).find(s => s.id === sid);
       if (go && !(x.files || []).length && !confirm("No slides or notes added: make the notes from the recording only?")) return;
       await saveSess(st.cur, sid, { status: go ? "ready" : "skipped", note, asked_at: new Date().toISOString() });
-      st.open = null; toast(go ? "Queued ✓ Claude writes this lecture within 4 hours (runs at 7:30, 11:30, 15:30, 19:30)." : "OK, no notes for this class.", true); return render();
+      st.open = null; toast(go ? "Queued ✓ Claude writes this lecture at the next run (13:15 or 18:30)." : "OK, no notes for this class.", true); return render();
     }
     const cp = e.target.closest("[data-ccopy]"); if (cp) { try { await navigator.clipboard.writeText((await transcript(cp.dataset.ccopy)).text); toast("Transcript copied ✓", true); } catch { toast("Couldn't copy", false); } return; }
     const tx = e.target.closest("[data-ctxt]"); if (tx) { const j = await transcript(tx.dataset.ctxt);
