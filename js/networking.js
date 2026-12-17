@@ -981,49 +981,68 @@ const Networking = (() => {
   }
   document.addEventListener("click", e => { const b = e.target.closest("[data-out]"); if (!b || !b.closest("#networking")) return; e.preventDefault(); e.stopPropagation(); openOut(b.dataset.out); }, true);
   document.addEventListener("click", e => { const b = e.target.closest("[data-sheet]"); if (b) { e.preventDefault(); e.stopPropagation(); openSheet(b.dataset.sheet); } }, true);
+  // Calls: the next call big (Record + Call sheet, rare actions in ···); what's left to schedule; the past small, on a grey timeline
   P.calls = () => {
     const all = st.m.P, T = todayIso();
     const up = all.filter(p => p.st.stage === "call").sort((a, b) => (a.st.s.callBooked.call_at || "9").localeCompare(b.st.s.callBooked.call_at || "9"));
+    const timed = up.filter(p => /T\d\d:\d\d/.test(p.st.s.callBooked.call_at || "")), noTime = up.filter(p => !timed.includes(p));
     const log = all.filter(p => p.st.stage === "call_log");
-    const th = all.filter(p => p.st.stage === "thanks");
     const done = all.filter(p => p.st.s.callDone).sort((a, b) => b.st.s.callDone.at.localeCompare(a.st.s.callDone.at));
-    const time = at => /T\d\d:\d\d/.test(at || "") ? new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "time to set";
-    const callCard = p => { const at = p.st.s.callBooked.call_at, isToday = NetEngine.day(at) === T || !at, ck = "calldt:" + p.id;
-      const [sh, city] = NetEngine.tzShift(p), their = sh && /T\d\d:\d\d/.test(at || "") ? new Date(new Date(at).getTime() - sh * 36e5).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
-      return `<div class="call-card"><div class="call-time">${esc(time(at))}${their ? `<div class="call-tz">${esc(their)} ${esc(city)}</div>` : ""}</div>
-        <div class="call-main"><div class="row-title">${pname(p)}${p.firm || p.title ? ` <span class="muted">· ${esc(p.firm || p.title)}</span>` : ""}</div>
-          <div class="row-sub">${p.phone ? esc(p.phone) + " · " : ""}best channel ${esc(CH[p.st.bestChannel] || p.st.bestChannel)}</div>
-          ${sheetLine(p, at)}
-          <div class="call-btns">${st.open === ck || !at ? `<input type="datetime-local" class="dt" data-calldt="${esc(p.id)}" value="${esc((at || "").slice(0, 16))}">` : ""}
-            ${at ? `<button class="btn mini ghost" data-open="${esc(ck)}">${st.open === ck ? "Close" : "Change time"}</button>` : ""}
-            ${isToday ? `<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>` : ""}</div></div>
-        ${isToday ? recBtn(p, true) : ""}</div>`; };
-    const days = {}; up.forEach(p => { const d = NetEngine.day(p.st.s.callBooked.call_at) || "To set"; (days[d] = days[d] || []).push(p); });
-    const dayLabel = d => d === "To set" ? "Date to set" : d === T ? "Today" : NetEngine.diff(T, d) === 1 ? "Tomorrow" : new Date(d + "T12:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
+    const tm = at => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const dayL = d => d === T ? "Today" : NetEngine.diff(T, d) === 1 ? "Tomorrow" : new Date(d + "T12:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    const inH = at => { const m = Math.round((new Date(at) - Date.now()) / 6e4); return m < -5 ? "now" : m < 60 ? `in ${Math.max(0, m)} min` : m < 24 * 60 ? `in ${Math.round(m / 60)} h` : ""; };
     const recd = st.m.P.map(p => ({ p, e: p.evs.filter(e => e.type === "call_done" && e.channel === "recording" && Date.now() - new Date(e.at) < 48 * 3600e3).slice(-1)[0] }))
       .filter(x => x.e && !recapsOf(x.p).some(r => String(r.at) >= String(x.e.at).slice(0, 10)));
-    // calls you proposed at a precise time, not answered yet
     const tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
-    const tbcRow = x => prow(x.p, `<b>${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || "at " + x.at.slice(11))}</b> · you proposed it ${esc(fmt(x.msg.at))}${x.msg.channel && x.msg.channel !== "linkedin" ? " (" + esc(CH[x.msg.channel] || x.msg.channel) + ")" : ""}, waiting for their answer`,
-      `<button class="btn mini ghost" data-tbcx="${esc(x.key)}" title="Not happening">✕</button><button class="btn mini primary" data-tbc="${esc(x.key)}" data-pid="${esc(x.p.id)}" data-at="${esc(x.at)}">Confirmed ✓</button>`);
-    return `<div class="net-grid"><div class="net-col">` +
-      card("Upcoming", up.length, Object.entries(days).map(([d, ps]) => `<div class="day-bubble"><div class="day-h">${esc(dayLabel(d))}<span>${ps.length} call${ps.length > 1 ? "s" : ""}</span></div>${ps.map(callCard).join("")}</div>`).join("") || empty("No call booked.")) +
-      (tbc.length ? card("To be confirmed", tbc.length, tbc.map(tbcRow).join("")) : "") +
-      (ivList().length ? card("Interviews", ivList().length, ivList().map(x => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.type)} · ${esc(x.offer.company)}</div><div class="row-sub">${esc(String(x.offer.title || "").slice(0, 90))}</div>
-        ${x.contacts.length ? `<div class="row-sub">People you know there: ${x.contacts.map(pname).join(", ")}</div>` : ""}</div>
-        <div class="row-side">${x.at ? `<span class="due">${fmtT(x.at)}</span>` : `<input type="datetime-local" class="dt" data-iv="${esc(x.offer.offer_id)}"><button class="btn mini primary" data-act="iv-save" data-iv="${esc(x.offer.offer_id)}">Save</button>`}<button class="btn mini ghost" data-act="iv-remove" data-iv="${esc(x.offer.offer_id)}" title="Not an interview (e.g. only an application confirmation): remove it">✕</button></div></div>`).join("")) : "") +
-      // a recorded call in the last 2 days, recap not written yet: if nobody answered, say so (the call goes back to booked, no recap)
-      (recd.length ? card("Recorded calls", recd.length, `<div class="hint">Recap on its way. Nobody answered? Click "Didn't happen": the call stays booked and no recap is written.</div>` +
-        recd.map(({ p, e }) => prow(p, `Recorded ${esc(fmtT(e.at))} · ${Math.round((e.duration || 0) / 60)} min`, `<button class="btn mini ghost" data-act="rec-undo" data-pid="${esc(p.id)}" data-eid="${esc(e.id)}">Didn't happen</button>`)).join("")) : "") +
-      (log.length ? card("Did it happen?", log.length, log.map(p => prow(p, fmtT(p.st.s.callBooked.call_at), `${recBtn(p)}<button class="btn mini ghost" data-act="call-missed" data-pid="${esc(p.id)}" title="It didn't happen: they come back tomorrow on Today with a message to find another moment">Didn't happen</button><button class="btn mini ghost" data-act="call-moved" data-pid="${esc(p.id)}">New date</button><button class="btn mini primary" data-act="call-done" data-pid="${esc(p.id)}">Done ✓</button>`)).join("")) : "") +
-
-      `</div><div class="net-col">` +
-      card("Calls done", done.length, `<input class="cd-search" data-cdq placeholder="Search a call (name, firm)…" value="${esc(st.cdq || "")}">` + more("calls-done", done.filter(p => !st.cdq || (p.name + " " + (p.firm || "")).toLowerCase().includes(st.cdq.toLowerCase())).map(p => {
-        const recap = recapsOf(p)[0], keys = recap ? recapKeys(recap.text).slice(0, 1) : [];
-        return prow(p, `${p.st.s.callDone.approx ? "~" : ""}${fmt(p.st.s.callDone.at)} · ${esc(p.st.label)} · ${recap ? `<span class="rc-ok">✓ Recap</span>` : `<span class="muted">No recap</span>`}${keys.length ? `<br><span class="note">${esc(short(keys[0]))}</span>` : ""}`,
-          `<button class="btn mini ${recap ? "" : "ghost"}" data-recapof="${esc(p.id)}">${recap ? "Open recap" : "Add recap"}</button>`);
-      }), st.cdq ? 99 : 5) || empty(st.cdq ? "No call matches." : "None yet.")) + `</div></div>`;
+    const out = [];
+    // 1. the next call
+    const n = timed[0];
+    if (n) {
+      const at = n.st.s.callBooked.call_at, sh = sheetOf(n), mk = "callmore:" + n.id, ck = "calldt:" + n.id, sk = "sheet:" + n.id, recOn = st.rec && st.rec.pid === n.id;
+      out.push(`<div class="cl-hero"><details class="cl-more" ${st.open === mk ? "open" : ""}><summary data-open="${esc(mk)}">···</summary><div class="cl-menu">
+          <button data-open="${esc(ck)}">Change time</button><button data-act="call-missed" data-pid="${esc(n.id)}">Didn't happen</button><button data-act="call-done" data-pid="${esc(n.id)}">Mark as done</button></div></details>
+        <div class="cl-k">Next call</div><div class="cl-w">${esc(dayL(NetEngine.day(at)))} ${esc(tm(at))}<span>${esc(inH(at))}</span></div>
+        <div class="cl-n" data-person="${esc(n.id)}">${esc(n.name)}</div><div class="cl-f">${esc(firmCase(n.firm || n.title || ""))}</div>
+        ${st.open === ck ? `<div class="cl-dt"><input type="datetime-local" class="dt" data-calldt="${esc(n.id)}" value="${esc(at.slice(0, 16))}"></div>` : ""}
+        <div class="cl-bt">${recPill(n.id, recOn)}${sh ? `<button class="pill-2 ${st.open === sk ? "on" : ""}" data-open="${esc(sk)}">Call sheet</button>` : `<span class="cl-soon">Call sheet coming</span>`}</div></div>
+        ${sh && st.open === sk ? `<div class="cl-sheet">${sh.file ? `<button class="btn mini ghost" data-sheet="${esc(sh.file)}">Word ↓</button>` : ""}${recapHtml(sh.text)}</div>` : ""}`);
+    }
+    // later booked calls: one line each
+    const later = timed.slice(1);
+    if (later.length) out.push(`<div class="cl-h">Then</div><div class="cl-card">${later.map(p => { const at = p.st.s.callBooked.call_at;
+      return `<div class="cl-r"><div class="cl-rt"><b>${esc(tm(at))}</b><span>${esc(dayL(NetEngine.day(at)))}</span></div><div class="cl-g"><div class="cl-rn" data-person="${esc(p.id)}">${esc(p.name)} <span>· ${esc(firmCase(p.firm || ""))}</span></div></div></div>`; }).join("")}</div>`);
+    // 2. to schedule: they agreed, no time yet; times you proposed, not confirmed
+    // a call talked about in the last 10 days ("dispo à 11h30", "envoie-moi ton numéro", "on s'appelle"…) with no time booked
+    const CALLW = /\b(call|calls|appel|appeler|s'appeler|t'appeler|vous appeler|s’appeler|t’appeler|dispo|disponible|créneau|téléphone|numéro|whatsapp)\b/i, schedX = st.ov.sched_x || {};
+    const talk = all.filter(p => !["call", "call_log", "thanks", "closed"].includes(p.st.stage) && !p.passive && !schedX[p.id] && !tbc.some(x => x.p.id === p.id)
+      && !(p.st.s.callDone && NetEngine.diff(NetEngine.day(p.st.s.callDone.at), T) < 10)).map(p => {
+        const m = p.evs.filter(e => /message_(sent|received)/.test(e.type) && e.text && NetEngine.diff(NetEngine.day(e.at), T) <= 10).slice(-4);
+        const hit = m.filter(e => CALLW.test(e.text)).slice(-1)[0];
+        const got = m.filter(e => e.type === "message_received").slice(-1)[0];
+        return hit && got && { p, e: got };      // only people who answered you: your own outreach asking for a call doesn't count
+      }).filter(Boolean);
+    const sched = [...noTime.map(p => ({ p, k: "set" })), ...talk.map(x => ({ p: x.p, k: "talk", e: x.e })), ...tbc.map(x => ({ p: x.p, k: "tbc", x }))];
+    if (sched.length) out.push(`<div class="cl-h">To schedule</div><div class="cl-card">${sched.map(({ p, k, x, e }) => {
+      const ck = "calldt:" + p.id, sub = k === "tbc" ? `You proposed ${esc(new Date(x.at).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }))} ${esc(x.label || x.at.slice(11))}`
+        : k === "talk" ? `${e.type === "message_received" ? "" : "You: "}“${esc(e.text.replace(/\s+/g, " ").replace(/^(hello|bonjour|salut|hi)\s+\S+,?\s*/i, "").slice(0, 90))}” · ${esc(fmt(e.at))}` : esc(p.st.info || "Agreed to a call");
+      return `<div class="cl-r"><div class="cl-g"><div class="cl-rn" data-person="${esc(p.id)}">${esc(p.name)} <span>· ${esc(firmCase(p.firm || ""))}</span></div><div class="cl-s">${sub}</div>
+        ${st.open === ck ? `<input type="datetime-local" class="dt" data-calldt="${esc(p.id)}">` : ""}</div>
+        ${k === "tbc" ? `<button class="pill-2" data-tbcx="${esc(x.key)}">✕</button><button class="pill-2" data-tbc="${esc(x.key)}" data-pid="${esc(p.id)}" data-at="${esc(x.at)}">Confirmed</button>`
+          : `${k === "talk" ? `<button class="cl-x" data-schedx="${esc(p.id)}" title="No call to schedule">✕</button>` : ""}<button class="pill-2" data-open="${esc(ck)}">Set time</button>`}</div>`; }).join("")}</div>`);
+    // did it happen? / recorded, recap coming
+    const chk = [...log.map(p => ({ p, t: "Did it happen? " + fmtT(p.st.s.callBooked.call_at), b: `<button class="pill-2" data-act="call-missed" data-pid="${esc(p.id)}">No</button><button class="pill-2" data-act="call-done" data-pid="${esc(p.id)}">Yes</button>` })),
+      ...recd.map(({ p, e }) => ({ p, t: `Recorded ${fmtT(e.at)} · recap coming`, b: `<button class="pill-2" data-act="rec-undo" data-pid="${esc(p.id)}" data-eid="${esc(e.id)}">Didn't happen</button>` }))];
+    if (chk.length) out.push(`<div class="cl-h">To check</div><div class="cl-card">${chk.map(c => `<div class="cl-r"><div class="cl-g"><div class="cl-rn" data-person="${esc(c.p.id)}">${esc(c.p.name)}</div><div class="cl-s">${esc(c.t)}</div></div>${c.b}</div>`).join("")}</div>`);
+    if (!out.length) out.push(`<div class="cl-empty">No call booked.</div>`);
+    // 3. past: small, grey timeline
+    const q = (st.cdq || "").toLowerCase(), list = done.filter(p => !q || (p.name + " " + (p.firm || "")).toLowerCase().includes(q)), shown = st.open === "cl-all" || q ? list : list.slice(0, 6);
+    out.push(`<div class="cl-past-h">Past</div><div class="cl-tl">${shown.map(p => { const rc = recapsOf(p)[0];
+      return `<div class="cl-pr"><span class="d">${esc((p.st.s.callDone.approx ? "~" : "") + fmt(p.st.s.callDone.at))}</span><span class="x" data-person="${esc(p.id)}"><b>${esc(p.name)}</b> · ${esc(firmCase(p.firm || ""))}</span>${rc ? `<a data-recapof="${esc(p.id)}">Recap ›</a>` : `<a class="miss" data-recapof="${esc(p.id)}">No recap</a>`}</div>`; }).join("") || `<div class="cl-pr"><span class="x">${q ? "No call matches." : "None yet."}</span></div>`}</div>
+      <div class="cl-foot">${list.length > 6 && st.open !== "cl-all" && !q ? `<a data-open="cl-all">${list.length - 6} more</a> · ` : ""}<input class="cl-q" data-cdq placeholder="search" value="${esc(st.cdq || "")}"></div>`);
+    return `<div class="cl">${out.join("")}</div>`;
   };
+  // the same Record button everywhere (Calls, Courses): red pill, first in the card; Stop at the same place while recording
+  const recPill = (pid, on) => on ? `<button class="rec-pill on" data-rec="${esc(pid)}"><i></i>Stop</button>` : `<button class="rec-pill" data-rec="${esc(pid)}" ${st.rec ? "disabled" : ""}><i></i>Record</button>`;
 
   /* Advice from the call recaps: the "Retour Conseils" block ([Catégorie] lines), else the "Conseils" bullets */
   function adviceFromRecaps() {
@@ -2028,6 +2047,7 @@ const Networking = (() => {
     const t = e.target;
     const bl = t.closest("[data-block]");
     if (bl) { st.deckBlock = bl.dataset.block || null; st.deckTotal = null; st.deckAnim = true; st.open = null; render(); window.scrollTo(0, 0); return; }
+    const sx = t.closest("[data-schedx]"); if (sx) return setOv("sched_x", sx.dataset.schedx, todayIso(), "no call to schedule");
     const dl = t.closest("[data-deck]"); if (dl) st.deckAnim = true;
     if (dl && dl.dataset.deck === "later") { return setOv("deck_later", dl.dataset.k, NetEngine.addDays(todayIso(), 1), "later"); }
     if (dl && dl.dataset.deck === "prep-later") { st.prepLater = true; return render(); }

@@ -80,12 +80,12 @@ const Courses = (() => {
   // the Record button of a class: on from 2 h before the start until the end
   function recBtn(c, x) {
     const recOn = st.rec && st.rec.course === c.id;
-    if (recOn) return `<button class="btn mini rec on" data-crec="${esc(c.id)}">■ Stop · <span id="crec-t">0:00</span></button><button class="btn ghost mini" data-crecx title="Discard this recording">✕</button>`;
+    if (recOn) return `<button class="rec-pill on" data-crec="${esc(c.id)}"><i></i>Stop · <span id="crec-t">0:00</span></button><button class="btn ghost mini" data-crecx title="Discard this recording">✕</button>`;
     const T = today(), open = x && x.date === T && nowM() >= mins(x.start) - RECORD_BEFORE && nowM() <= mins(x.end);
-    if (x && x.date > T) { const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn mini rec" disabled title="Record turns on 2 h before the class">● From ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}${x.date === new Date(Date.now() + 864e5).toLocaleDateString("sv-SE") ? " tomorrow" : ""}</button>`; }
+    if (x && x.date > T) { const at = mins(x.start) - RECORD_BEFORE; return `<button class="rec-pill" disabled title="Record turns on 2 h before the class"><i></i>From ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}${x.date === new Date(Date.now() + 864e5).toLocaleDateString("sv-SE") ? " tomorrow" : ""}</button>`; }
     if (x && !open && x.date === T && nowM() < mins(x.start)) {
-      const at = mins(x.start) - RECORD_BEFORE; return `<button class="btn mini rec" disabled>● Record from ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}</button>`; }
-    return `<button class="btn mini rec" data-crec="${esc(c.id)}" ${st.rec ? "disabled" : ""}>● Record</button>`;
+      const at = mins(x.start) - RECORD_BEFORE; return `<button class="rec-pill" disabled><i></i>Record from ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}</button>`; }
+    return `<button class="rec-pill" data-crec="${esc(c.id)}" ${st.rec ? "disabled" : ""}><i></i>Record</button>`;
   }
   const openWord = (c, what) => `myapp://open?course=${encodeURIComponent(c.id)}&what=${what}`;
 
@@ -214,12 +214,13 @@ const Courses = (() => {
       const day = dayOf(c, T), cur = cls.find(x => nowM() >= mins(x.start) - RECORD_BEFORE && nowM() <= mins(x.end)) || cls.find(x => mins(x.end) >= nowM());
       const ds = dayStatus(c, cls, day), k2 = st.k2[c.id] || {}, k2n = (k2.files || []).filter(f => (f.at || "") >= T).length;
       const ph = (day.photos || []).length;
-      return `<div class="cbox cday"><div class="cday-h"><span class="cdot" style="background:${colOf(c)}"></span><a class="cday-t" href="#courses/${esc(c.id)}">${esc(c.name)}</a>${cur ? recBtn(c, cur) : ""}</div>
+      return `<div class="cbox cday"><div class="cday-h"><span class="cdot" style="background:${colOf(c)}"></span><a class="cday-t" href="#courses/${esc(c.id)}">${esc(c.name)}</a></div>
         <div class="cday-cls">${cls.map(x => { const a = audioOf(c, x); return `<div class="cday-row"><b>${esc(x.start)}–${esc(x.end)}</b><span class="muted small">${esc(x.room || "")}</span><span class="st st-${a.k}">${esc(a.t)}</span>${a.k === "miss" ? `<button class="btn mini ghost" data-cnoaudio="${esc(c.id)}|${esc(x.start)}" title="The class happened without a recording: the notes will use the slides and your notes">No audio</button>` : ""}</div>`; }).join("")}</div>
         <div class="cday-row"><b>Paper notes</b><span class="st ${day.paper ? "st-ok" : ""}">${day.paper === "none" ? "none" : ph - (day.board || 0) ? `✓ ${ph - (day.board || 0)} photo${ph - (day.board || 0) > 1 ? "s" : ""}` : "—"}${day.board ? ` · ${day.board} from your camera in class` : ""}</span>
           <label class="btn mini"><i class="ic ic-camera"></i> Add photos<input type="file" accept="image/*" multiple hidden data-cphoto="${esc(c.id)}"></label>${day.paper ? "" : `<button class="btn mini ghost" data-cnopaper="${esc(c.id)}">No paper notes</button>`}</div>
         <div class="cday-row"><b>K2</b><span class="muted small">${k2.checked_at ? `checked ${esc(new Date(k2.checked_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}${k2n ? ` · ${k2n} new file${k2n > 1 ? "s" : ""} today` : " · nothing new today"}` : "your Mac checks it when the class ends"}</span></div>
-        <div class="cday-st st-${ds.k}">${esc(ds.t)}${ds.ask ? ` <button class="btn mini ghost" data-cforce="${esc(c.id)}|${esc(T)}">Write without it</button>` : ""}</div></div>`;
+        <div class="cday-st st-${ds.k}">${esc(ds.t)}${ds.ask ? ` <button class="btn mini ghost" data-cforce="${esc(c.id)}|${esc(T)}">Write without it</button>` : ""}</div>
+        ${cur ? `<div class="cday-act">${recBtn(c, cur)}</div>` : ""}</div>`;
     }).join("");
   }
   // photos are made smaller on the phone first (2,000 px, JPEG): faster to send, still sharp for the notes

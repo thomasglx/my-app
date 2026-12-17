@@ -1529,3 +1529,40 @@ details.dk-send { margin: 0; } details.dk-send > summary { list-style: none; } d
 .dk-av.sq { width: 34px; height: 34px; border-radius: 9px; font-size: 13px; }
 .dk-team { font-weight: 400; color: #8a8a8a; margin-left: 4px; }
 .dk-fn { color: #8a8a8a; font-size: 14px; font-variant-numeric: tabular-nums; } .dk-firm-row.ok b { color: #9a9a9a; font-weight: 400; } .dk-firm-row.ok .dk-fn { color: #1a1a1a; font-weight: 600; }
+/* ---------- Networking › Calls ---------- */
+.cl { max-width: 760px; }
+.cl-hero { position: relative; background: #1a1a1a; color: #fff; border-radius: 20px; padding: 26px 28px; }
+.cl-k { font-size: 12.5px; color: #aaa; letter-spacing: .05em; text-transform: uppercase; }
+.cl-w { font-size: 40px; font-weight: 600; margin-top: 8px; line-height: 1.1; } .cl-w span { font-size: 18px; color: #aaa; font-weight: 400; margin-left: 10px; }
+.cl-n { font-size: 22px; font-weight: 600; margin-top: 14px; cursor: pointer; } .cl-f { font-size: 15px; color: #bbb; margin-top: 3px; }
+.cl-bt { display: flex; gap: 10px; margin-top: 22px; align-items: center; }
+.cl-soon { font-size: 13px; color: #999; }
+.cl-dt { margin-top: 12px; } .cl-dt .dt { background: #fff; }
+.cl-more { position: absolute; right: 20px; top: 14px; } .cl-more summary { list-style: none; cursor: pointer; color: #999; font-size: 22px; letter-spacing: 1px; padding: 2px 6px; } .cl-more summary::-webkit-details-marker { display: none; }
+.cl-menu { position: absolute; right: 0; top: 34px; background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.18); padding: 6px; display: flex; flex-direction: column; min-width: 180px; z-index: 5; }
+.cl-menu button { text-align: left; background: none; border: 0; padding: 9px 12px; border-radius: 8px; font: inherit; font-size: 14px; cursor: pointer; color: #1a1a1a; } .cl-menu button:hover { background: #f2f2f2; }
+.cl-sheet { background: #fff; border-radius: 16px; padding: 18px 22px; margin-top: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06); font-size: 14px; }
+.cl-h { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
+.cl-card { background: #fff; border-radius: 16px; padding: 4px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+.cl-r { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid #f0f0f0; } .cl-r:first-child { border-top: 0; }
+.cl-rt { width: 78px; flex: none; } .cl-rt b { display: block; font-size: 18px; font-weight: 600; } .cl-rt span { font-size: 12.5px; color: #8a8a8a; }
+.cl-g { flex: 1; min-width: 0; } .cl-rn { font-size: 15.5px; font-weight: 600; cursor: pointer; } .cl-rn span { font-weight: 400; color: #8a8a8a; }
+.cl-s { font-size: 13.5px; color: #666; margin-top: 3px; } .cl-g .dt { margin-top: 8px; }
+.cl-empty { color: #8a8a8a; font-size: 15px; padding: 18px 2px; }
+.cl-past-h { font-size: 12px; color: #8a8a8a; letter-spacing: .05em; text-transform: uppercase; margin: 32px 0 8px; }
+.cl-tl { margin-left: 6px; padding-left: 22px; border-left: 1.5px solid #e0e0e0; }
+.cl-pr { position: relative; display: flex; gap: 14px; padding: 8px 0; font-size: 13.5px; color: #888; align-items: baseline; }
+.cl-pr:before { content: ""; position: absolute; left: -28px; top: 12px; width: 9px; height: 9px; border-radius: 50%; background: #F7F7F7; border: 1.5px solid #c6c6c6; }
+.cl-pr .d { width: 56px; flex: none; } .cl-pr .x { flex: 1; cursor: pointer; } .cl-pr .x b { font-weight: 400; color: #555; }
+.cl-pr a { color: #aaa; cursor: pointer; text-decoration: none; } .cl-pr a:hover { color: #1a1a1a; } .cl-pr a.miss { color: #C0392B; }
+.cl-foot { margin: 8px 0 0 28px; font-size: 13px; color: #8a8a8a; display: flex; gap: 6px; align-items: center; } .cl-foot a { cursor: pointer; text-decoration: underline; }
+.cl-q { border: 0; border-bottom: 1px solid #ddd; background: none; font: inherit; font-size: 13px; padding: 2px 0; width: 160px; outline: none; }
+/* shared buttons: Record (red pill, same in Calls and Courses) and the secondary pill */
+.rec-pill { height: 42px; display: inline-flex; align-items: center; gap: 8px; border-radius: 21px; padding: 0 18px; font: inherit; font-size: 14.5px; background: #E5484D; color: #fff; border: 0; cursor: pointer; }
+.rec-pill i { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+.rec-pill.on i { border-radius: 2px; animation: recblink 1s infinite; } .rec-pill:disabled { opacity: .4; cursor: default; }
+.pill-2 { height: 42px; display: inline-flex; align-items: center; border-radius: 21px; padding: 0 18px; font: inherit; font-size: 14.5px; background: #fff; color: #1a1a1a; border: 1.5px solid #d6d6d6; cursor: pointer; }
+.pill-2.on, .pill-2:hover { border-color: #1a1a1a; }
+.cl-card .pill-2 { height: 36px; padding: 0 14px; font-size: 14px; }
+.cday-act { display: flex; gap: 10px; margin-top: 14px; } .ch-rec .rec-pill { margin-bottom: 6px; }
+.cl-x { background: none; border: 0; color: #aaa; font-size: 16px; cursor: pointer; padding: 0 6px; } .cl-x:hover { color: #1a1a1a; }
