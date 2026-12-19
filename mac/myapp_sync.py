@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 93
+VERSION = 94
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -1851,6 +1851,41 @@ def _sk_js(wid, js, timeout=30):
     return r.stdout.strip()
 
 
+BOT_CLOSE = """
+on run argv
+  tell application "Safari"
+    repeat with a in argv
+      try
+        close window id (a as integer)
+      end try
+    end repeat
+  end tell
+end run
+"""
+LI_CLOSE = """
+on run argv
+  tell application "Safari"
+    try
+      set w to window id ((item 1 of argv) as integer)
+      if (count of tabs of w) is 1 and ((URL of current tab of w) as text) contains "linkedin.com/messaging" then close w
+    end try
+  end tell
+end run
+"""
+
+
+def close_bot_windows(state, also_li=False):
+    """Close every Safari window MyApp opened (SKEMA, tour) and, once, the old LinkedIn Messaging window."""
+    ids = [str(i) for i in dict.fromkeys(state.get("bot_wins") or []) if i]
+    if ids:
+        subprocess.run(["/usr/bin/osascript", "-e", BOT_CLOSE] + ids, capture_output=True, timeout=30)
+        state["bot_wins"] = []
+    if also_li and state.get("li_win"):
+        subprocess.run(["/usr/bin/osascript", "-e", LI_CLOSE, str(state["li_win"])], capture_output=True, timeout=20)
+        log("LinkedIn Messaging window closed (no window kept open any more)")
+        state["li_win"] = 0
+
+
 def _sk_open(state, url, settle=4):
     """Open url in the bot's Safari window and wait until that page (or a sign-in page) has really loaded.
        A new Safari window can first show Favorites: then the address is set again."""
@@ -1861,6 +1896,7 @@ def _sk_open(state, url, settle=4):
         out = (r.stdout or "").strip()
         if r.returncode != 0 or not out: raise RuntimeError("Safari: " + (r.stderr or "").strip()[:200])
         state["skema_win"] = wid = int(out.split()[-1])
+        state.setdefault("bot_wins", []).append(wid)
         for _ in range(45):
             time.sleep(1)
             try:
@@ -2042,6 +2078,7 @@ def _sk_close(state):
     if state.get("skema_win"):
         subprocess.run(["/usr/bin/osascript", "-e", SKEMA_CLOSE, str(state["skema_win"])], capture_output=True, timeout=20)
         state["skema_win"] = 0
+    close_bot_windows(state)
 
 
 SIGNIN_JS = r"""(function(){
@@ -2966,6 +3003,9 @@ def skill_sync(state):
 def process_tour(state):
     """Assisted tour, run by your Mac (MyApp itself can't steer a Safari window): every 1-3 minutes, the next profile opens
        in one Safari window kept for the tour, so your Safari script saves it. MyApp starts and stops it (state/tour.json)."""
+    if state.get("tour_win") and time.time() - state.get("tour_opened", 0) > 45:
+        subprocess.run(["/usr/bin/osascript", "-e", BOT_CLOSE, str(state["tour_win"])], capture_output=True, timeout=20)
+        state["tour_win"] = 0
     doc, _ = gh_doc("state/tour.json")
     if not doc or not doc.get("on"): return "ok (off)"
     now = datetime.now(timezone.utc)
@@ -2981,7 +3021,7 @@ def process_tour(state):
     out = (r.stdout or "").strip()
     if r.returncode != 0 or not out:
         log("tour: Safari refused", r.stderr[:200]); return "error: Safari did not open the profile"
-    state["tour_win"] = int(out.split()[-1])
+    state["tour_win"] = int(out.split()[-1]); state["tour_opened"] = time.time()
     wait = random.randint(60, 150)
     def mut(d, nxt=nxt, wait=wait):
         d = d or {}
@@ -4328,12 +4368,13 @@ def main():
         except Exception as e: sources["news_pdf"] = "error: " + str(e)[:120]
         try: sources["archive"] = process_archive(state)
         except Exception as e: sources["archive"] = "error: " + str(e)[:120]; log("archive failed:", repr(e))
-        try: state["tab_status"] = keep_linkedin_tab(state)
-        except Exception as e: state["tab_status"] = "error: " + str(e)[:80]
+        # 19/12: no Safari window is kept open any more (Thomas closes them by hand all day). The old Messaging window goes once.
+        try: close_bot_windows(state, also_li=True)
+        except Exception as e: log("close windows failed:", repr(e)[:200])
     sources["connections"] = conn_status or f"ok ({len(conns)})"
     events += state.get("live_events", [])
     ls = state.get("live_status") or ""
-    sources["live"] = ("Safari closed: no live LinkedIn" if state.get("tab_status") == "safari closed" else f"ok ({ls})" if "_ok" in ls else ls or "waiting for the LinkedIn tab in Safari") + (f" · last message {state['live_at'][11:16]} UTC" if state.get("live_at") else "")
+    sources["live"] = (f"ok ({ls})" if "_ok" in ls else "when you open LinkedIn yourself") + (f" · last message {state['live_at'][11:16]} UTC" if state.get("live_at") else "")
     try:
         sources["profiles"] = enrich_profiles(state)
     except Exception as e:
