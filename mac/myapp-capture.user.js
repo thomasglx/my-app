@@ -10,7 +10,7 @@
 // @connect      api.github.com
 // @run-at       document-idle
 // @noframes
-// @version      28
+// @version      29
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -181,7 +181,7 @@
     const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v28: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v29: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -191,14 +191,14 @@
   // one conversation pane (the Messaging page, or a chat window opened from a profile) → MyApp, only if the person is in MyApp
   async function savePane(th, pane, threadUrl) {
     const link = [...pane.querySelectorAll('a[href*="/in/"]')].map(a => a.href).find(h => slug(h) && !/\/in\/me\b/.test(h)) || "";
-    const head = pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile, [class*='bubble-header__title'], [class*='overlay-bubble-header'] a");
+    const head = [...pane.querySelectorAll("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile, [class*='bubble-header__title'], [class*='overlay-bubble-header'] a, [class*='entity-lockup__entity-title'], [class*='thread__link-to-profile']")].find(h => !/conversation list|messaging/i.test(h.innerText || "")) || pane.querySelector("h2, .msg-entity-lockup__entity-title, .msg-thread__link-to-profile, [class*='bubble-header__title'], [class*='overlay-bubble-header'] a");
     const name = (head && head.innerText || "").split("\n")[0].split(/,| [–—-] /)[0].trim();   // "Daniel Mullarkey, CFA" → "Daniel Mullarkey"
     const full = pane.innerText || "", text = full.slice(-20000);
     if (text.length < 80) return diag(th, "empty_pane");
     if (text.length < (lastLenBy[th] || 0) + 40) return;
     const tp = await trackedPeople(); if (!tp) return diag(th, "no_tracked_list");
     // Who is it? LinkedIn's messaging links often use internal ids, so also look for a known name at the top of the pane
-    const sl = (slug(link) || "").toLowerCase(), top = " " + nk((head && head.innerText || "") + " " + full.slice(0, 800)) + " ";
+    const sl = (slug(link) || "").toLowerCase(), top = " " + nk(head && head.innerText || "") + " ";
     const who = (sl && tp.slugs.includes(sl)) ? name : (name && tp.names.includes(nk(name))) ? name : tp.names.find(n => n.includes(" ") && top.includes(" " + n + " "));
     if (!who) { if (lastLenBy[th] !== 1e9) { lastLenBy[th] = 1e9; ping("not_tracked"); } return; }   // not someone in MyApp: no name, no text leaves Safari
     lastLenBy[th] = text.length;
@@ -218,12 +218,15 @@
     const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1];
     if (th) {
       if (th !== lastThread) { console.log("[MyApp] conversation open:", th.slice(0, 12)); lastThread = th; }
-      // 30/12: LinkedIn changed the Messaging page (the old pane came back empty): take the candidate with the most text,
-      // also inside same-origin frames
-      const docs = [document]; for (const f of document.querySelectorAll("iframe")) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) {} }
-      const sel = ".msg-convo-wrapper, .msg-thread, .msg-s-message-list, [class*='msg-s-message-list'], [class*='message-list'], .scaffold-layout__detail, [class*='conversation-detail'], [role='main'], main";
-      const cands = docs.flatMap(d => [...d.querySelectorAll(sel)]);
-      const pane = cands.sort((a, b) => (b.innerText || "").length - (a.innerText || "").length)[0];
+      // 30/12 (v29): the open conversation only, never the conversation list next to it (v28 took the whole page)
+      const LIST = ".msg-conversations-container, [class*='msg-conversations-container'], [class*='conversation-list'], [class*='conversations-list']";
+      const ml = document.querySelector(".msg-s-message-list, [class*='msg-s-message-list']");
+      let pane = document.querySelector(".msg-convo-wrapper, .msg-thread");
+      if (ml && (!pane || (pane.innerText || "").length < 80)) {
+        pane = ml;
+        while (pane.parentElement && pane.parentElement !== document.body && !pane.parentElement.querySelector(LIST)) pane = pane.parentElement;
+      }
+      if (pane && pane.querySelector(LIST)) pane = null;   // still holds the list: save nothing
       if (!pane) diag(th, "no_pane"); else await savePane(th, pane, location.href.split("?")[0]);
     }
     // 2. chat windows opened anywhere on LinkedIn (e.g. "Message" on a profile), bottom right of the page
