@@ -745,7 +745,7 @@ const Networking = (() => {
   const CAL_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>`;
   function toSchedule() {
     const T = todayIso(), schedX = st.ov.sched_x || {}, tbc = NetEngine.proposals(st.m, T, st.ov.proposals_done);
-    const CALLW = /\b(call|calls|appel|appeler|s'appeler|t'appeler|vous appeler|s’appeler|t’appeler|dispo|disponible|créneau|téléphone|numéro|whatsapp)\b|(?:\+33|0)\s*[67](?:[\s.]*\d\d){4}/i;
+    const CALLW = /\b(call|calls|appel|appeler|s'appeler|t'appeler|vous appeler|s’appeler|t’appeler|dispo|disponible|disponibilités|créneau|téléphone|numéro|whatsapp|caler|calons|cale|échanger|discuter|avec plaisir|semaine prochaine|happy to|next week)\b|(?:\+33|0)\s*[67](?:[\s.]*\d\d){4}/i;
     return st.m.P.filter(p => !["call", "call_log", "thanks", "closed"].includes(p.st.stage) && !p.passive && !schedX[p.id] && !tbc.some(x => x.p.id === p.id)
       && !(p.st.s.callDone && NetEngine.diff(NetEngine.day(p.st.s.callDone.at), T) < 10)).map(p => {
         const m = p.evs.filter(e => e.type === "message_received" && e.text && NetEngine.diff(NetEngine.day(e.at), T) <= 10);

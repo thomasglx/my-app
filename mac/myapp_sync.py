@@ -16,7 +16,7 @@ from email.header import decode_header
 import email.header
 from email.utils import parsedate_to_datetime
 
-VERSION = 94
+VERSION = 95
 REPO = "thomasglx/MyOffers"
 OUT = "state/networking_inbox_mac.json"
 HOME = os.path.expanduser("~")
@@ -3525,7 +3525,8 @@ def process_reader(state):
         before = {f: p.get(f, "") or "" for f in patch}
         last_in = [e for e in E if e.get("type") == "message_received"]
         last_out = [e for e in E if e.get("type") == "message_sent"]
-        if j.get("reply_needed") is False and last_in and (not last_out or str(last_out[-1]["at"]) < str(last_in[-1]["at"])) and "wait_until" not in patch:
+        # 30/12: a reply whose text we don't have (LinkedIn e-mail notice, empty capture) is never "no reply needed"
+        if j.get("reply_needed") is False and last_in and (last_in[-1].get("text") or "").strip() and (not last_out or str(last_out[-1]["at"]) < str(last_in[-1]["at"])) and "wait_until" not in patch:
             new_evs.append({"id": nid + "-noreply", "person": pid, "type": "handled", "at": now, "source": "claude-reader", "note": "No reply needed: " + str(j.get("reply_why") or "")[:80]})
         for i, t in enumerate(j.get("tasks") or []):
             txt = str(t.get("text") or "").strip()

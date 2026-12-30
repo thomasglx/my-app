@@ -10,7 +10,7 @@
 // @connect      api.github.com
 // @run-at       document-idle
 // @noframes
-// @version      27
+// @version      28
 // @updateURL    https://thomasglx.github.io/my-app/myapp-capture.user.js
 // @downloadURL  https://thomasglx.github.io/my-app/myapp-capture.user.js
 // ==/UserScript==
@@ -181,7 +181,7 @@
     const body = JSON.stringify({ kind: "ping", status, n: who || "", at: new Date().toISOString(), v: 18 });
     gmPut({ method: "PUT", url: `https://api.github.com/repos/${REPO}/contents/state/captures/${Date.now()}-ping.json`,
       headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      data: JSON.stringify({ message: "Ping v27: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
+      data: JSON.stringify({ message: "Ping v28: " + status, content: b64(body), committer: { name: "MyApp Safari", email: "myapp@users.noreply.github.com" } }),
       onload: r => { console.log("[MyApp] ping", status, "→ GitHub", r.status); if (r.status === 401) GM.setValue("token", ""); },
       onerror: e => console.log("[MyApp] ping", status, "failed", e) });
   };
@@ -218,7 +218,12 @@
     const th = (location.pathname.match(/\/messaging\/thread\/([^/]+)/) || [])[1];
     if (th) {
       if (th !== lastThread) { console.log("[MyApp] conversation open:", th.slice(0, 12)); lastThread = th; }
-      const pane = document.querySelector(".msg-convo-wrapper") || document.querySelector(".msg-thread") || document.querySelector(".scaffold-layout__detail") || document.querySelector("main");
+      // 30/12: LinkedIn changed the Messaging page (the old pane came back empty): take the candidate with the most text,
+      // also inside same-origin frames
+      const docs = [document]; for (const f of document.querySelectorAll("iframe")) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) {} }
+      const sel = ".msg-convo-wrapper, .msg-thread, .msg-s-message-list, [class*='msg-s-message-list'], [class*='message-list'], .scaffold-layout__detail, [class*='conversation-detail'], [role='main'], main";
+      const cands = docs.flatMap(d => [...d.querySelectorAll(sel)]);
+      const pane = cands.sort((a, b) => (b.innerText || "").length - (a.innerText || "").length)[0];
       if (!pane) diag(th, "no_pane"); else await savePane(th, pane, location.href.split("?")[0]);
     }
     // 2. chat windows opened anywhere on LinkedIn (e.g. "Message" on a profile), bottom right of the page
